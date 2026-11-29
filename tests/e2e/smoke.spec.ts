@@ -267,7 +267,8 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
       }
     })
 
-    await page.getByRole('button', { name: '翻译' }).click()
+    const translateBtn = page.locator('[data-ui=MR14]')
+    await translateBtn.click()
     await expect.poll(() => translateRequests).toHaveLength(1)
     const firstPayload = translateRequests[0] as { segments: string[] }
     expect(firstPayload.segments.length).toBeGreaterThan(0)
@@ -279,7 +280,7 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
     expect(translatedSrcdoc).toContain('已翻译：')
     expect(translatedSrcdoc).toContain("default-src 'none'")
 
-    await page.getByRole('button', { name: '看原文' }).click()
+    await translateBtn.click()
     await expect(page.getByText(/译文 · 简体中文/)).not.toBeVisible()
     await expect.poll(() => translateRequests).toHaveLength(1)
     const originalSrcdoc = await iframe.getAttribute('srcdoc')

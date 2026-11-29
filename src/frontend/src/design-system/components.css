@@ -1479,30 +1479,6 @@
   color: var(--red);
 }
 
-.reader-translation-controls {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-left: 6px;
-}
-
-.reader-inline-action {
-  min-height: 24px;
-  padding: 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--surface);
-  color: var(--primary);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.reader-inline-action:disabled {
-  opacity: 0.7;
-  cursor: default;
-}
-
 .reader-translation-lang {
   color: var(--muted);
   font-size: 11px;

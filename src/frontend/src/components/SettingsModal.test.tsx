@@ -177,6 +177,23 @@ describe('<SettingsModal />', () => {
     ]))
   })
 
+  it('saves translation service settings through the settings API', async () => {
+    settingsResponse = { translation_enabled: '0', translation_endpoint: '' }
+    const { container } = await render(<SettingsPage />)
+    await click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('通用')) || null)
+
+    const card = container.querySelector('[data-ui=ST17]') as HTMLElement
+    await waitFor(() => expect(card).not.toBeNull())
+    const endpointInput = card.querySelector('input[type=url]') as HTMLInputElement
+    await typeInto(endpointInput, 'https://runtime.example/v1/chat/completions')
+    const saveBtn = [...card.querySelectorAll('button')].find((button) => button.textContent === '保存') || null
+    await click(saveBtn)
+
+    await waitFor(() => expect(puts).toEqual([
+      { url: '/api/settings', body: { settings: { translation_endpoint: 'https://runtime.example/v1/chat/completions' } } },
+    ]))
+  })
+
   it('consumes an App-delivered OAuth return when no active flow exists', async () => {
     const activeFlowCalls: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {

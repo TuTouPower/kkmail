@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Mail, MailOpen, Trash2, Flag, ArrowLeft, RefreshCw, Sun, Moon } from 'lucide-react'
+import { Mail, MailOpen, Trash2, Flag, ArrowLeft, RefreshCw, Sun, Moon, Languages } from 'lucide-react'
 import { findCachedMail, flagOptimistic, invalidateMailListQueries, invalidateMailStatsQueries, isMailListQueryKey, setReadOptimistic, queryClient, removeCachedMail, type MailDetail, type MailItem } from '../api/queries'
 import {
   allowMessageRemoteImages,
@@ -10,10 +10,9 @@ import {
   mailCoreToMailDetail,
   postMailCoreMessageTrash,
   postMailCoreSyncMessageBody,
-  translateMessage,
 } from '../api/mailCore'
-import { translateInBrowser } from '../lib/browserTranslation'
 import { useMenu } from '../design-system/useMenu'
+import { translateSegments, TranslationNotConfiguredError } from '../lib/translationProvider'
 import { mailKey } from '../lib/mailKey'
 import {
   applyTranslationsToHtml,
@@ -172,6 +171,7 @@ const MessageReader = memo(function MessageReader() {
     engine: 'browser' | 'server'
     error: string | null
     notConfigured: boolean
+    progress: number | null
   }
   const [translationStates, setTranslationStates] = useState<Record<string, TranslationViewState>>({})
   const [showOriginal, setShowOriginal] = useState(false)
@@ -396,7 +396,7 @@ const MessageReader = memo(function MessageReader() {
         ...prev,
         [targetMsgId]: {
           messageId: targetMsgId, status: 'error', translatedBody: null,
-          targetLang: '', engine: 'browser', error: '正文没有可翻译的文字。', notConfigured: false,
+          targetLang: '', engine: 'browser', error: '正文没有可翻译的文字。', notConfigured: false, progress: null,
         },
       }))
       return
@@ -406,29 +406,27 @@ const MessageReader = memo(function MessageReader() {
       ...prev,
       [targetMsgId]: {
         messageId: targetMsgId, status: 'loading', translatedBody: null,
-        targetLang: '', engine: 'browser', error: null, notConfigured: false,
+        targetLang: '', engine: 'browser', error: null, notConfigured: false, progress: null,
       },
     }))
     try {
-      // On-device first: supported desktop browsers translate without sending
-      // body text anywhere. Unsupported / failed paths fall back to the server.
-      const browserTranslations = await translateInBrowser(segments)
+      const outcome = await translateSegments(
+        segments,
+        targetMsgId,
+        controller.signal,
+        (progress) => {
+          if (controller.signal.aborted || !isCurrent()) return
+          const ratio = progress.total ? progress.loaded / progress.total : progress.loaded
+          setTranslationStates((prev) => {
+            const current = prev[targetMsgId]
+            if (!current || current.status !== 'loading') return prev
+            return { ...prev, [targetMsgId]: { ...current, progress: Math.max(0, Math.min(1, ratio)) } }
+          })
+        },
+      )
       if (controller.signal.aborted || !isCurrent()) return
 
-      let translations: string[]
-      let targetLang: string
-      let engine: 'browser' | 'server'
-      if (browserTranslations) {
-        translations = browserTranslations
-        targetLang = 'zh-CN'
-        engine = 'browser'
-      } else {
-        const result = await translateMessage(targetMsgId, segments, controller.signal)
-        if (controller.signal.aborted || !isCurrent()) return
-        translations = result.translations
-        targetLang = result.target_lang
-        engine = 'server'
-      }
+      const { translations, targetLang, engine } = outcome
       let translatedBody: string
       if (html) {
         translatedBody = applyTranslationsToHtml(preparedMailHtml!.sanitizedHtml, translations)
@@ -439,13 +437,13 @@ const MessageReader = memo(function MessageReader() {
         ...prev,
         [targetMsgId]: {
           messageId: targetMsgId, status: 'done', translatedBody,
-          targetLang, engine, error: null, notConfigured: false,
+          targetLang, engine, error: null, notConfigured: false, progress: null,
         },
       }))
       setShowOriginal(false)
     } catch (err) {
       if (controller.signal.aborted || !isCurrent()) return
-      const notConfigured = (err as { status?: number })?.status === 503
+      const notConfigured = err instanceof TranslationNotConfiguredError
       setTranslationStates((prev) => ({
         ...prev,
         [targetMsgId]: {
@@ -455,9 +453,10 @@ const MessageReader = memo(function MessageReader() {
           targetLang: '',
           engine: 'browser',
           error: notConfigured
-            ? '当前浏览器不支持端侧翻译，且部署未配置翻译服务。'
+            ? '端侧翻译不可用，且未配置翻译服务。可在「设置 → 通用 → 翻译服务」填写端点与模型后重试，或在支持端侧翻译的浏览器中使用。'
             : '翻译失败，请重试。',
           notConfigured,
+          progress: null,
         },
       }))
     }
@@ -517,6 +516,27 @@ const MessageReader = memo(function MessageReader() {
         <button className="reader-action mobile-only" title="返回列表" aria-label="返回列表" onClick={() => setMobileView('list')}><ArrowLeft size={18} /></button>
         <div className="reader-location app-toolbar-primary"><CopyAddress address={selected.accountEmail}>{selected.accountEmail}</CopyAddress></div>
         <div className="reader-toolbar-actions app-toolbar-actions">
+          {detail && body && (
+            <button
+              data-ui="MR14"
+              className="reader-action"
+              title={translationStatus === 'loading'
+                ? currentTranslation?.progress != null
+                  ? `正在下载语言包 ${Math.round(currentTranslation.progress * 100)}%`
+                  : '翻译中…'
+                : translationStatus === 'done'
+                  ? showOriginal ? '看译文' : '看原文'
+                  : currentTranslation?.status === 'error' && !currentTranslation.notConfigured
+                    ? '重试翻译'
+                    : '翻译'}
+              aria-label="翻译邮件正文"
+              disabled={translationStatus === 'loading'}
+              aria-pressed={translationStatus === 'done' ? !showOriginal : undefined}
+              onClick={translationStatus === 'done'
+                ? () => setShowOriginal((value) => !value)
+                : handleTranslate}
+            ><Languages size={18} /></button>
+          )}
           {showDarkToggle && (
             <button
               data-ui="MR11"
@@ -558,37 +578,10 @@ const MessageReader = memo(function MessageReader() {
           <div className="detail-sender-line" style={{ fontSize: 12, marginBottom: 8, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
             <strong data-ui="MR06">{displayName(senderDisplay)}</strong>
             <span style={{ color: 'var(--muted)' }}> · {formatReaderDate(detail ? detail.date : selected.date)}</span>
-            {detail && body && (
-              <span data-ui="MR14" className="reader-translation-controls">
-                {translationStatus !== 'done' && (
-                  <button
-                    type="button"
-                    className="reader-inline-action"
-                    disabled={translationStatus === 'loading'}
-                    onClick={handleTranslate}
-                  >
-                    {translationStatus === 'loading'
-                      ? '翻译中…'
-                      : currentTranslation?.status === 'error' && !currentTranslation.notConfigured
-                        ? '重试'
-                        : '翻译'}
-                  </button>
-                )}
-                {translationStatus === 'done' && currentTranslation?.translatedBody && (
-                  <button
-                    type="button"
-                    className="reader-inline-action"
-                    onClick={() => setShowOriginal((value) => !value)}
-                  >
-                    {showOriginal ? '看译文' : '看原文'}
-                  </button>
-                )}
-                {showingTranslation && (
-                  <span data-ui="MR15" className="reader-translation-lang">
-                    译文 · {currentTranslation!.targetLang === 'zh-CN' ? '简体中文' : currentTranslation!.targetLang}
-                    {currentTranslation!.engine === 'browser' ? ' · 本机' : ' · 服务'}
-                  </span>
-                )}
+            {detail && body && showingTranslation && (
+              <span data-ui="MR15" className="reader-translation-lang">
+                译文 · {currentTranslation!.targetLang === 'zh-CN' ? '简体中文' : currentTranslation!.targetLang}
+                {currentTranslation!.engine === 'browser' ? ' · 本机' : ' · 服务'}
               </span>
             )}
           </div>

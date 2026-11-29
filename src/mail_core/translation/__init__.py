@@ -7,6 +7,7 @@ from mail_core.translation.service import (
     TranslationResult,
     TranslationService,
     TranslationServiceUnavailable,
+    translation_config_from_settings,
 )
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "TranslationResult",
     "TranslationService",
     "TranslationServiceUnavailable",
+    "translation_config_from_settings",
 ]

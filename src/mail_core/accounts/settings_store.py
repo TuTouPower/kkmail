@@ -15,9 +15,19 @@ PUBLIC_SETTING_KEYS = frozenset(
     {
         "app_timezone",
         "mail_fetch_timeout_seconds",
+        "translation_enabled",
+        "translation_endpoint",
+        "translation_model",
+        "translation_credential_ref",
+        "translation_target_lang",
+        "translation_max_chars",
+        "translation_timeout_s",
     }
 )
 MAX_FETCH_TIMEOUT_SECONDS = 600.0
+MAX_TRANSLATION_TIMEOUT_SECONDS = 600.0
+MIN_TRANSLATION_MAX_CHARS = 1
+MAX_TRANSLATION_MAX_CHARS = 2_000_000
 
 # Never return these even if somehow present in the table.
 SECRET_SETTING_PREFIXES = (
@@ -71,6 +81,24 @@ def get_fetch_timeout_seconds(session: Session, default: float = 30.0) -> float:
     return seconds if seconds is not None else default
 
 
+TRANSLATION_SETTING_KEYS = frozenset(
+    {
+        "translation_enabled",
+        "translation_endpoint",
+        "translation_model",
+        "translation_credential_ref",
+        "translation_target_lang",
+        "translation_max_chars",
+        "translation_timeout_s",
+    }
+)
+
+
+def get_translation_settings(session: Session) -> dict[str, str]:
+    """Effective translation overrides stored in the app_settings table."""
+    return {key: value for key, value in get_public_settings(session).items() if key in TRANSLATION_SETTING_KEYS}
+
+
 def update_public_settings(session: Session, patch: dict[str, str]) -> dict[str, str]:
     """Apply a patch of public settings. Unknown or secret keys raise ValueError."""
     rejected = sorted(k for k in patch if k not in PUBLIC_SETTING_KEYS or _is_secret_key(k))
@@ -90,6 +118,29 @@ def update_public_settings(session: Session, patch: dict[str, str]) -> dict[str,
                 zoneinfo.ZoneInfo(tz_name)
             except Exception:
                 raise ValueError(f"invalid IANA timezone: {tz_name}")
+
+    if "translation_enabled" in patch and patch["translation_enabled"] not in {"0", "1"}:
+        raise ValueError("translation_enabled must be '0' or '1'")
+
+    if "translation_max_chars" in patch:
+        try:
+            chars = int(patch["translation_max_chars"])
+        except (TypeError, ValueError):
+            raise ValueError("translation_max_chars must be a positive integer")
+        if chars < MIN_TRANSLATION_MAX_CHARS or chars > MAX_TRANSLATION_MAX_CHARS:
+            raise ValueError("translation_max_chars must be a positive integer")
+
+    if "translation_timeout_s" in patch:
+        try:
+            seconds = float(patch["translation_timeout_s"])
+        except (TypeError, ValueError):
+            raise ValueError("translation_timeout_s must be a positive number")
+        if (
+            not math.isfinite(seconds)
+            or seconds <= 0
+            or seconds > MAX_TRANSLATION_TIMEOUT_SECONDS
+        ):
+            raise ValueError("translation_timeout_s must be a positive number")
 
     for key, value in patch.items():
         row = session.get(AppSetting, key)

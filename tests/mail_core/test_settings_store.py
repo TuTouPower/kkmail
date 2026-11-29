@@ -25,6 +25,23 @@ def test_secret_keys_detected():
 def test_public_allowlist():
     assert "app_timezone" in PUBLIC_SETTING_KEYS
     assert "mail_fetch_timeout_seconds" in PUBLIC_SETTING_KEYS
+    assert "translation_enabled" in PUBLIC_SETTING_KEYS
+    assert "translation_endpoint" in PUBLIC_SETTING_KEYS
+    assert "translation_credential_ref" in PUBLIC_SETTING_KEYS
+    assert not _is_secret_key("translation_credential_ref")
+
+
+def test_translation_settings_validation():
+    session = MagicMock()
+    for value in ("2", "yes", "-1"):
+        with pytest.raises(ValueError, match="translation_enabled"):
+            update_public_settings(session, {"translation_enabled": value})
+    for value in ("0", "-5", "2000001", "abc"):
+        with pytest.raises(ValueError):
+            update_public_settings(session, {"translation_max_chars": value})
+    for value in ("0", "-1", "601", "abc"):
+        with pytest.raises(ValueError):
+            update_public_settings(session, {"translation_timeout_s": value})
 
 
 def test_update_public_settings_rejects_unknown_or_secret():

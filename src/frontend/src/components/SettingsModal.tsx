@@ -124,6 +124,14 @@ export default function SettingsPage({
   const saved = settingsQuery.data || {}
   const timezone = draft.app_timezone ?? saved.app_timezone ?? ''
   const timeoutSeconds = draft.mail_fetch_timeout_seconds ?? saved.mail_fetch_timeout_seconds ?? ''
+  const translation = {
+    enabled: draft.translation_enabled ?? saved.translation_enabled ?? '0',
+    endpoint: draft.translation_endpoint ?? saved.translation_endpoint ?? '',
+    model: draft.translation_model ?? saved.translation_model ?? '',
+    credentialRef: draft.translation_credential_ref ?? saved.translation_credential_ref ?? '',
+    maxChars: draft.translation_max_chars ?? saved.translation_max_chars ?? '20000',
+    timeoutS: draft.translation_timeout_s ?? saved.translation_timeout_s ?? '30',
+  }
   const query = search.trim().toLowerCase()
   const domains = [...new Set(accounts.map(account => accountDomain(account.email)).filter(Boolean))].sort((a, b) => a.localeCompare(b))
   const filtered = accounts.filter(a =>
@@ -619,6 +627,38 @@ export default function SettingsPage({
                 if (timeoutPatch !== undefined && (!Number.isFinite(Number(timeoutPatch)) || Number(timeoutPatch) <= 0)) { report('general', '拉信超时必须为正数', true); return }
                 void run('general', '保存设置', async () => { await api.updateSettings(patch); await qc.invalidateQueries({ queryKey: queryKeys.settings }); setDraft({}) }, '设置已保存')
               }}><fieldset disabled={pendingGeneral || !settingsQuery.isSuccess}><div className="settings-fields"><label className="settings-field" htmlFor="settings-timezone"><span>时区</span><Combobox id="settings-timezone" value={timezone} onChange={value => setDraft(current => ({ ...current, app_timezone: value }))} placeholder="Asia/Shanghai" options={['Asia/Shanghai', 'Asia/Tokyo', 'America/New_York', 'Europe/London', 'UTC'].map(value => ({ value, label: '' }))} /><small>使用 IANA 时区名称</small></label><label className="settings-field" htmlFor="settings-timeout"><span>拉信超时（秒）</span><input id="settings-timeout" type="number" step="any" value={timeoutSeconds} onChange={event => setDraft(current => ({ ...current, mail_fetch_timeout_seconds: event.target.value }))} placeholder="30" /><small>单次网络请求的等待上限（未设置时默认 30 秒）</small></label></div><button className="settings-button is-primary" type="submit">保存</button></fieldset></form><Status value={feedback.general} />
+            </section>
+            <section className="settings-card" data-ui="ST17"><h2>翻译服务</h2><p>配置服务端翻译；端侧翻译不可用时自动使用此服务。凭据引用只指向部署提供的密钥，密钥本身不会写入设置或日志。</p>
+              {settingsQuery.isError && <div className="settings-feedback is-error" role="alert">加载设置失败：{errorMessage(settingsQuery.error)} <button className="settings-text-button" type="button" onClick={() => void settingsQuery.refetch()}>重试</button></div>}
+              <form onSubmit={event => {
+                event.preventDefault()
+                const patch: Record<string, string> = {}
+                const fields: Array<[keyof typeof translation, string]> = [
+                  ['enabled', 'translation_enabled'],
+                  ['endpoint', 'translation_endpoint'],
+                  ['model', 'translation_model'],
+                  ['credentialRef', 'translation_credential_ref'],
+                  ['maxChars', 'translation_max_chars'],
+                  ['timeoutS', 'translation_timeout_s'],
+                ]
+                for (const [local, key] of fields) {
+                  if (!(key in draft)) continue
+                  const value = translation[local].trim()
+                  if (value !== (saved[key] || '')) patch[key] = value
+                }
+                if (!Object.keys(patch).length) { report('general', '没有改动'); return }
+                if (patch.translation_enabled !== undefined && !['0', '1'].includes(patch.translation_enabled)) { report('general', '启用状态无效', true); return }
+                if (patch.translation_max_chars !== undefined && (!Number.isInteger(Number(patch.translation_max_chars)) || Number(patch.translation_max_chars) <= 0)) { report('general', '字符上限必须为正整数', true); return }
+                if (patch.translation_timeout_s !== undefined && (!Number.isFinite(Number(patch.translation_timeout_s)) || Number(patch.translation_timeout_s) <= 0)) { report('general', '超时必须为正数', true); return }
+                void run('general', '保存翻译设置', async () => { await api.updateSettings(patch); await qc.invalidateQueries({ queryKey: queryKeys.settings }); setDraft({}) }, '翻译设置已保存')
+              }}><fieldset disabled={pendingGeneral || !settingsQuery.isSuccess}><div className="settings-fields">
+                <div className="settings-field"><span>启用服务端翻译</span><Select value={translation.enabled} onChange={value => setDraft(current => ({ ...current, translation_enabled: value }))} options={[{ value: '0', label: '关闭' }, { value: '1', label: '启用' }]} ariaLabel="启用服务端翻译" /><small>关闭后端侧翻译不可用时保留原文</small></div>
+                <label className="settings-field"><span>服务端点</span><input type="url" value={translation.endpoint} onChange={event => setDraft(current => ({ ...current, translation_endpoint: event.target.value }))} placeholder="https://api.example.com/v1/chat/completions" /><small>OpenAI 兼容的 chat completions 地址</small></label>
+                <label className="settings-field"><span>模型</span><input value={translation.model} onChange={event => setDraft(current => ({ ...current, translation_model: event.target.value }))} placeholder="gpt-4o-mini" /></label>
+                <label className="settings-field"><span>凭据引用</span><input value={translation.credentialRef} onChange={event => setDraft(current => ({ ...current, translation_credential_ref: event.target.value }))} placeholder="env:TRANSLATION_API_KEY" /><small>只填引用名；密钥本体由部署环境提供</small></label>
+                <label className="settings-field"><span>单批字符上限</span><input type="number" step="1" min="1" value={translation.maxChars} onChange={event => setDraft(current => ({ ...current, translation_max_chars: event.target.value }))} /></label>
+                <label className="settings-field"><span>超时（秒）</span><input type="number" step="any" min="1" value={translation.timeoutS} onChange={event => setDraft(current => ({ ...current, translation_timeout_s: event.target.value }))} /></label>
+              </div><button className="settings-button is-primary" type="submit">保存</button></fieldset></form><Status value={feedback.general} />
             </section>
             <section className="settings-card"><h2>登录安全</h2><p>修改应用登录密码，不会修改邮箱服务商密码。</p>
               <form data-ui="ST09" onSubmit={event => {

@@ -34,9 +34,14 @@ interface TranslatorInstance {
   destroy(): void
 }
 
+interface Monitor {
+  addEventListener: (type: string, listener: (event: { loaded: number; total?: number }) => void) => void
+}
+
 interface TranslatorOptions {
   sourceLanguage: string
   targetLanguage: string
+  monitor?: (monitor: Monitor) => void
 }
 
 interface TranslatorConstructor {
@@ -52,11 +57,12 @@ type BuiltInAiHost = {
 const host = self as unknown as BuiltInAiHost
 const TARGET_LANGUAGE = 'zh'
 const STEP_TIMEOUT_MS = 8000
+const DOWNLOAD_TIMEOUT_MS = 300_000
 
 /** Bound every on-device step so a hung browser API falls back to the server. */
-function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, label: string, timeoutMs = STEP_TIMEOUT_MS): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`browser translation ${label} timed out`)), STEP_TIMEOUT_MS)
+    const timer = setTimeout(() => reject(new Error(`browser translation ${label} timed out`)), timeoutMs)
     promise.then(
       (value) => { clearTimeout(timer); resolve(value) },
       (error) => { clearTimeout(timer); reject(error) },
@@ -91,11 +97,18 @@ export async function detectSourceLanguage(sample: string): Promise<string | nul
   }
 }
 
+export type TranslationProgress = { loaded: number; total: number | null }
+
 /**
  * Translate visible text segments on-device.
  * Returns null (no fallback signal) when unsupported or when any step fails.
+ * `downloadable` / `downloading` trigger the language-pack download via
+ * create() (the caller's click supplies user activation) with progress feedback.
  */
-export async function translateInBrowser(segments: string[]): Promise<string[] | null> {
+export async function translateInBrowser(
+  segments: string[],
+  onProgress?: (progress: TranslationProgress) => void,
+): Promise<string[] | null> {
   const Translator = host.Translator
   if (!Translator || segments.length === 0) return null
 
@@ -109,13 +122,22 @@ export async function translateInBrowser(segments: string[]): Promise<string[] |
       Translator.availability({ sourceLanguage, targetLanguage: TARGET_LANGUAGE }),
       'availability',
     )
-    // Only use an already-ready model. A first-time download can be hundreds of
-    // MB and would block the reader; fall back to the configured service instead.
-    if (availability !== 'available') return null
+    if (availability === 'unavailable') return null
+
+    const downloadMonitor = (monitor: Monitor) => {
+      monitor.addEventListener('downloadprogress', (event) => {
+        onProgress?.({ loaded: event.loaded, total: event.total ?? null })
+      })
+    }
 
     translator = await withTimeout(
-      Translator.create({ sourceLanguage, targetLanguage: TARGET_LANGUAGE }),
+      Translator.create({
+        sourceLanguage,
+        targetLanguage: TARGET_LANGUAGE,
+        monitor: downloadMonitor,
+      }),
       'create',
+      availability === 'available' ? STEP_TIMEOUT_MS : DOWNLOAD_TIMEOUT_MS,
     )
 
     const { segments: protectedSegments, literals } = protectLiterals(segments)
