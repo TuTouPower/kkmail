@@ -174,6 +174,31 @@ class _SlowCloseProvider:
         self.close_release.wait(timeout=30.0)
 
 
+class _AbortableReaderProvider:
+    """Execution thread exits at once; reader lingers until abort()."""
+
+    def __init__(self) -> None:
+        self.reader_release = threading.Event()
+        self.aborted = threading.Event()
+        self.reader_thread = threading.Thread(
+            target=lambda: self.reader_release.wait(timeout=30.0),
+            name="imap-idle-reader-p110",
+            daemon=True,
+        )
+        self.reader_thread.start()
+
+    def wait_for_change(self, *, timeout_s: float, stop_event: threading.Event) -> str:
+        stop_event.wait(min(timeout_s, 0.05))
+        return "stopped" if stop_event.is_set() else "timeout"
+
+    def close(self) -> None:
+        return None
+
+    def abort(self) -> None:
+        self.aborted.set()
+        self.reader_release.set()
+
+
 def test_seat_handover_waits_for_thread_and_reader_exit():
     """AC-002: the seat changes hands only once the retired session's
     execution thread and reader thread have both exited; meanwhile
@@ -224,6 +249,52 @@ def test_seat_handover_waits_for_thread_and_reader_exit():
     finally:
         slow.close_release.set()
         slow.reader_release.set()
+        manager.stop()
+
+
+def test_stop_waits_for_lingering_reader_after_execution_thread_exited():
+    """A closing resource whose execution thread already exited still has
+    its provider reader aborted and joined by stop(); stop() must not
+    return while that reader is alive."""
+    from mail_core.sync.idle_watcher import IdleWatchSession
+
+    acc_id, folder_id = uuid.uuid4(), uuid.uuid4()
+    accounts = {acc_id: _account(acc_id)}
+    folders = {folder_id: _folder(folder_id, acc_id)}
+    provider = _AbortableReaderProvider()
+    manager = _manager(accounts, folders, lambda account, folder_row: provider)
+    session = IdleWatchSession(
+        account_id=acc_id,
+        folder_id=folder_id,
+        fingerprint="fp-p110",
+        account_snapshot=accounts[acc_id],
+        folder_snapshot=folders[folder_id],
+        session_factory=lambda: _FakeDbSession(accounts, folders),
+        idle_session_factory=lambda account, folder_row: provider,
+        config=IdleWatcherConfig(enabled=True, backoff_base_s=0.01, backoff_max_s=0.02),
+        host=manager,
+    )
+    session._enqueue_catchup = lambda: True  # noqa: SLF001
+    session.start()
+    try:
+        assert _wait_until(lambda: session.provider_session is not None)
+        session.request_stop()
+        assert _wait_until(lambda: session.thread is not None and not session.thread.is_alive())
+        manager._record_closing_locked(session)  # noqa: SLF001
+        assert len(manager._closing) == 1  # noqa: SLF001
+        assert provider.reader_thread.is_alive()
+
+        stop_done = threading.Event()
+        threading.Thread(
+            target=lambda: (manager.stop(), stop_done.set()),
+            name="p110-stop",
+            daemon=True,
+        ).start()
+        assert stop_done.wait(timeout=2.0), "stop() did not return"
+        assert provider.aborted.is_set(), "lingering reader was not aborted"
+        assert not provider.reader_thread.is_alive(), "stop() returned with a live reader"
+    finally:
+        provider.reader_release.set()
         manager.stop()
 
 

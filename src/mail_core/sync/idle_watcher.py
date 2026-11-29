@@ -146,6 +146,7 @@ class IdleWatchSession:
         # by this watch's execution thread; the manager reads them to
         # abort a stuck close and to know when the seat is truly free.
         self.provider_session: Any | None = None
+        self.last_provider: Any | None = None
         self.last_reader: threading.Thread | None = None
         self.state = "connecting"
 
@@ -163,7 +164,8 @@ class IdleWatchSession:
         self.stop_event.set()
 
     def abort_provider(self) -> None:
-        abort = getattr(self.provider_session, "abort", None)
+        provider = self.provider_session if self.provider_session is not None else self.last_provider
+        abort = getattr(provider, "abort", None)
         if callable(abort):
             try:
                 abort()
@@ -222,6 +224,7 @@ class IdleWatchSession:
 
             reader = getattr(provider, "reader_thread", None)
             self.provider_session = provider
+            self.last_provider = provider
             if isinstance(reader, threading.Thread):
                 self.last_reader = reader
             catchup_ok = True
@@ -360,8 +363,24 @@ class _ClosingResource:
     def is_exited(self) -> bool:
         return not self.watch.has_live_threads()
 
-    def abort_provider(self) -> None:
+    def join(self, deadline: float) -> None:
+        """Abort the provider, then join both threads before ``deadline``.
+
+        A retired watch may have lost its execution thread while its
+        provider reader still lingers. Stop must wake and wait for that
+        reader too, otherwise it returns with a live reader behind.
+        """
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
         self.watch.abort_provider()
+        for thread in (self.watch.thread, self.watch.reader_thread()):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            if thread is None or thread.ident is None or not thread.is_alive():
+                continue
+            thread.join(timeout=remaining)
 
 
 class IdleWatcherManager:
@@ -472,13 +491,7 @@ class IdleWatcherManager:
                 session.abort_provider()
                 thread.join(timeout=max(0.0, deadline - time.monotonic()))
         for resource in closing:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            thread = resource.watch.thread
-            if thread is not None and thread.ident is not None and thread.is_alive():
-                resource.abort_provider()
-                thread.join(timeout=remaining)
+            resource.join(deadline)
         with self._lock:
             for session in sessions:
                 if session.has_live_threads():
