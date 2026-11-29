@@ -15,6 +15,7 @@ import type {
   RemoteImagesAllowedOut,
   SenderRemoteImageAllowOut,
   SyncBodyAcceptedOut,
+  TranslateOut,
 } from './schemaTypes'
 
 export type {
@@ -29,6 +30,7 @@ export type {
   RemoteImagesAllowedOut,
   SenderRemoteImageAllowOut,
   SyncBodyAcceptedOut,
+  TranslateOut,
 } from './schemaTypes'
 
 export interface MailCoreInboxQuery {
@@ -226,6 +228,19 @@ export async function allowSenderRemoteImages(messageId: string, signal?: AbortS
     signal ? { signal } : undefined,
   )
   return res.success && res.remote_images_allowed
+}
+
+/** Translate visible body segments of one message into the UI language. */
+export async function translateMessage(
+  messageId: string,
+  segments: string[],
+  signal?: AbortSignal,
+): Promise<TranslateOut> {
+  return postJson<TranslateOut>(
+    `/api/mail/messages/${encodeURIComponent(messageId)}/translate`,
+    { segments },
+    signal ? { signal } : undefined,
+  )
 }
 
 /** List all globally allowed senders. */

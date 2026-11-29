@@ -658,6 +658,20 @@ export async function setupStubApi(page: Page, options: SetupStubApiOptions = {}
       return route.fulfill({ status: 200, json: { success: true, remote_images_allowed: true } })
     }
 
+    // 7.1b Body translation endpoint (t103)
+    const translateMatch = path.match(/^\/api\/mail\/messages\/([^/]+)\/translate$/)
+    if (translateMatch && method === 'POST') {
+      const body = (req.postDataJSON() || {}) as { segments?: string[] }
+      const segments = Array.isArray(body.segments) ? body.segments : []
+      return route.fulfill({
+        status: 200,
+        json: {
+          translations: segments.map((text) => `已翻译：${text}`),
+          target_lang: 'zh-CN',
+        },
+      })
+    }
+
     if (path === '/api/mail/senders/allow-remote-images' && method === 'POST') {
       const body = (req.postDataJSON() || {}) as { message_id?: string }
       if (body.message_id) {

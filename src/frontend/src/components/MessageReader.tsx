@@ -10,8 +10,16 @@ import {
   mailCoreToMailDetail,
   postMailCoreMessageTrash,
   postMailCoreSyncMessageBody,
+  translateMessage,
 } from '../api/mailCore'
+import { translateInBrowser } from '../lib/browserTranslation'
 import { mailKey } from '../lib/mailKey'
+import {
+  applyTranslationsToHtml,
+  extractVisibleTextSegments,
+  joinPlainText,
+  splitPlainText,
+} from '../lib/mailTranslation'
 import { useMailStore } from '../store/mailStore'
 import { confirmAction, errorMessage } from '../lib/actions'
 import {
@@ -155,6 +163,55 @@ const MessageReader = memo(function MessageReader() {
   const loadRemoteImages = Boolean(detail?.remote_images_allowed)
   const canAllowSender = Boolean(detail?.can_allow_sender)
 
+  interface TranslationViewState {
+    messageId: string
+    status: 'idle' | 'loading' | 'done' | 'error'
+    translatedBody: string | null
+    targetLang: string
+    engine: 'browser' | 'server'
+    error: string | null
+    notConfigured: boolean
+  }
+  const [translationStates, setTranslationStates] = useState<Record<string, TranslationViewState>>({})
+  const [showOriginal, setShowOriginal] = useState(false)
+  const translationGenerationRef = useRef(0)
+  const translationAbortRef = useRef<AbortController | null>(null)
+  const [imageMenuOpen, setImageMenuOpen] = useState(false)
+  const imageMenuRef = useRef<HTMLDivElement | null>(null)
+  const imageMenuTriggerRef = useRef<HTMLButtonElement | null>(null)
+
+  const currentTranslation = selected?.id ? translationStates[selected.id] : undefined
+  const translationStatus = currentTranslation?.status ?? 'idle'
+  const showingTranslation = currentTranslation?.status === 'done' && !showOriginal && Boolean(currentTranslation.translatedBody)
+  const displayBody = showingTranslation ? currentTranslation!.translatedBody! : body
+
+  useEffect(() => {
+    if (!imageMenuOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setImageMenuOpen(false)
+      imageMenuTriggerRef.current?.focus()
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (!imageMenuRef.current?.contains(event.target as Node)) setImageMenuOpen(false)
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  }, [imageMenuOpen])
+
+  const openImageMenu = () => {
+    setImageMenuOpen(true)
+    requestAnimationFrame(() => {
+      imageMenuRef.current?.querySelector<HTMLButtonElement>('button')?.focus()
+    })
+  }
+
   const handleAllowMessageImages = async () => {
     if (!selected?.id || !selectedKey) return
     const targetKey = selectedKey
@@ -284,6 +341,17 @@ const MessageReader = memo(function MessageReader() {
     bodySyncAbortRef.current = null
     setBodySync(null)
     autoSyncedMsgIdRef.current = null
+    translationGenerationRef.current += 1
+    translationAbortRef.current?.abort()
+    translationAbortRef.current = null
+    // Drop only in-flight (loading) entries so a message revisited mid-request
+    // never stays stuck on "翻译中…" with a disabled button. Completed/error
+    // entries stay as the session cache.
+    setTranslationStates((prev) => Object.fromEntries(
+      Object.entries(prev).filter(([, state]) => state.status !== 'loading'),
+    ))
+    setShowOriginal(false)
+    setImageMenuOpen(false)
   }, [selectedKey])
   // oxlint-enable react/set-state-in-effect
 
@@ -308,8 +376,8 @@ const MessageReader = memo(function MessageReader() {
   // classification (for the iframe path); a plain-text body is rendered
   // as text and must not pay for — or be altered by — that pipeline.
   const preparedMailHtml = useMemo(
-    () => (body && html ? prepareMailHtml(body, detail?.attachments, detail?.remote_images) : null),
-    [body, html, detail?.attachments, detail?.remote_images],
+    () => (displayBody && html ? prepareMailHtml(displayBody, detail?.attachments, detail?.remote_images) : null),
+    [displayBody, html, detail?.attachments, detail?.remote_images],
   )
   const mailThemeClass = html ? preparedMailHtml?.classification ?? 'plain' : 'plain'
 
@@ -321,8 +389,8 @@ const MessageReader = memo(function MessageReader() {
   const showDarkToggle = resolvedTheme === 'dark' && Boolean(html) && isLightMail
 
   const mailSrcdoc = useMemo(
-    () => (body && preparedMailHtml
-      ? buildMailSrcdoc(body, {
+    () => (displayBody && preparedMailHtml
+      ? buildMailSrcdoc(displayBody, {
           loadRemoteImages,
           theme: resolvedTheme,
           classification: preparedMailHtml.classification,
@@ -330,8 +398,98 @@ const MessageReader = memo(function MessageReader() {
           darkModeInvert: isDarkInverted,
         })
       : ''),
-    [body, loadRemoteImages, preparedMailHtml, resolvedTheme, isDarkInverted],
+    [displayBody, loadRemoteImages, preparedMailHtml, resolvedTheme, isDarkInverted],
   )
+
+  const handleTranslate = async () => {
+    if (!selected?.id || !detail || !body || translationStatus === 'loading') return
+    const targetMsgId = selected.id
+    const generation = ++translationGenerationRef.current
+    translationAbortRef.current?.abort()
+    const controller = new AbortController()
+    translationAbortRef.current = controller
+    const isCurrent = () =>
+      selectedIdRef.current === targetMsgId && translationGenerationRef.current === generation
+
+    let segments: string[]
+    try {
+      segments = html
+        ? extractVisibleTextSegments(preparedMailHtml?.sanitizedHtml ?? '')
+        : splitPlainText(body).segments
+    } catch {
+      return
+    }
+    if (segments.length === 0) {
+      setTranslationStates((prev) => ({
+        ...prev,
+        [targetMsgId]: {
+          messageId: targetMsgId, status: 'error', translatedBody: null,
+          targetLang: '', engine: 'browser', error: '正文没有可翻译的文字。', notConfigured: false,
+        },
+      }))
+      return
+    }
+
+    setTranslationStates((prev) => ({
+      ...prev,
+      [targetMsgId]: {
+        messageId: targetMsgId, status: 'loading', translatedBody: null,
+        targetLang: '', engine: 'browser', error: null, notConfigured: false,
+      },
+    }))
+    try {
+      // On-device first: supported desktop browsers translate without sending
+      // body text anywhere. Unsupported / failed paths fall back to the server.
+      const browserTranslations = await translateInBrowser(segments)
+      if (controller.signal.aborted || !isCurrent()) return
+
+      let translations: string[]
+      let targetLang: string
+      let engine: 'browser' | 'server'
+      if (browserTranslations) {
+        translations = browserTranslations
+        targetLang = 'zh-CN'
+        engine = 'browser'
+      } else {
+        const result = await translateMessage(targetMsgId, segments, controller.signal)
+        if (controller.signal.aborted || !isCurrent()) return
+        translations = result.translations
+        targetLang = result.target_lang
+        engine = 'server'
+      }
+      let translatedBody: string
+      if (html) {
+        translatedBody = applyTranslationsToHtml(preparedMailHtml!.sanitizedHtml, translations)
+      } else {
+        translatedBody = joinPlainText(translations, splitPlainText(body).separators)
+      }
+      setTranslationStates((prev) => ({
+        ...prev,
+        [targetMsgId]: {
+          messageId: targetMsgId, status: 'done', translatedBody,
+          targetLang, engine, error: null, notConfigured: false,
+        },
+      }))
+      setShowOriginal(false)
+    } catch (err) {
+      if (controller.signal.aborted || !isCurrent()) return
+      const notConfigured = (err as { status?: number })?.status === 503
+      setTranslationStates((prev) => ({
+        ...prev,
+        [targetMsgId]: {
+          messageId: targetMsgId,
+          status: 'error',
+          translatedBody: null,
+          targetLang: '',
+          engine: 'browser',
+          error: notConfigured
+            ? '当前浏览器不支持端侧翻译，且部署未配置翻译服务。'
+            : '翻译失败，请重试。',
+          notConfigured,
+        },
+      }))
+    }
+  }
 
   if (!selected) {
     return (
@@ -425,10 +583,46 @@ const MessageReader = memo(function MessageReader() {
       <div className="reader-scroll">
         <div data-ui="MR08" className="message-paper">
           <div data-ui="MR05" className="detail-subject">{detail?.subject || selected.subject}</div>
-          <div style={{ fontSize: 12, marginBottom: 8 }}>
+          <div className="detail-sender-line" style={{ fontSize: 12, marginBottom: 8, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
             <strong data-ui="MR06">{displayName(senderDisplay)}</strong>
             <span style={{ color: 'var(--muted)' }}> · {formatReaderDate(detail ? detail.date : selected.date)}</span>
+            {detail && body && (
+              <span data-ui="MR14" className="reader-translation-controls">
+                {translationStatus !== 'done' && (
+                  <button
+                    type="button"
+                    className="reader-inline-action"
+                    disabled={translationStatus === 'loading'}
+                    onClick={handleTranslate}
+                  >
+                    {translationStatus === 'loading'
+                      ? '翻译中…'
+                      : currentTranslation?.status === 'error' && !currentTranslation.notConfigured
+                        ? '重试'
+                        : '翻译'}
+                  </button>
+                )}
+                {translationStatus === 'done' && currentTranslation?.translatedBody && (
+                  <button
+                    type="button"
+                    className="reader-inline-action"
+                    onClick={() => setShowOriginal((value) => !value)}
+                  >
+                    {showOriginal ? '看译文' : '看原文'}
+                  </button>
+                )}
+                {showingTranslation && (
+                  <span data-ui="MR15" className="reader-translation-lang">
+                    译文 · {currentTranslation!.targetLang === 'zh-CN' ? '简体中文' : currentTranslation!.targetLang}
+                    {currentTranslation!.engine === 'browser' ? ' · 本机' : ' · 服务'}
+                  </span>
+                )}
+              </span>
+            )}
           </div>
+          {currentTranslation?.status === 'error' && (
+            <div role="status" className="reader-translation-error">{currentTranslation.error}</div>
+          )}
           <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 4, overflowWrap: 'anywhere' }}>
             {senderAddress ? <>发件人：<CopyAddress address={senderAddress}>{senderAddress}</CopyAddress></> : ''}
           </div>
@@ -570,44 +764,52 @@ const MessageReader = memo(function MessageReader() {
                   script) must not trigger the banner, and an unquoted
                   src= must still be recognised. */}
               {!loadRemoteImages && preparedMailHtml && hasRemoteImages(preparedMailHtml.sanitizedHtml) && (
-                <div style={{ fontSize: 12, marginBottom: 10, padding: '8px 10px', border: '1px solid var(--line)', borderRadius: 8, background: 'var(--surface-2)', color: 'var(--text)', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                  <span>远程图片已拦截（防追踪）。</span>
+                <div data-ui="MR12" className="remote-image-notice" role="status">
+                  <span className="remote-image-notice-label">远程图片已拦截</span>
                   <button
                     type="button"
-                    style={{
-                      padding: '3px 8px',
-                      borderRadius: 4,
-                      border: '1px solid var(--line)',
-                      background: 'var(--surface)',
-                      color: 'var(--text)',
-                      cursor: allowingImages ? 'wait' : 'pointer',
-                      fontSize: 12,
-                    }}
-                    disabled={allowingImages}
-                    onClick={handleAllowMessageImages}
-                  >
-                    仅此邮件允许加载
-                  </button>
-                  {canAllowSender && (
+                    className="remote-image-info"
+                    title="为保护隐私（防追踪），远程图片默认不加载；它们可能包含追踪像素。"
+                    aria-label="查看远程图片拦截说明"
+                  >?</button>
+                  <span data-ui="MR13" className="remote-image-split">
                     <button
                       type="button"
-                      style={{
-                        padding: '3px 8px',
-                        borderRadius: 4,
-                        border: '1px solid var(--line)',
-                        background: 'var(--surface)',
-                        color: 'var(--text)',
-                        cursor: allowingImages ? 'wait' : 'pointer',
-                        fontSize: 12,
-                      }}
+                      className="remote-image-main"
                       disabled={allowingImages}
-                      onClick={handleAllowSenderImages}
-                    >
-                      总是允许来自此发件人的图片
-                    </button>
-                  )}
+                      onClick={handleAllowMessageImages}
+                    >加载图片</button>
+                    {canAllowSender && (
+                      <>
+                        <button
+                          ref={imageMenuTriggerRef}
+                          type="button"
+                          className="remote-image-arrow"
+                          aria-label="更多图片选项"
+                          aria-haspopup="menu"
+                          aria-expanded={imageMenuOpen}
+                          disabled={allowingImages}
+                          onClick={openImageMenu}
+                        >▾</button>
+                        {imageMenuOpen && (
+                          <div className="remote-image-menu" role="menu" ref={imageMenuRef}>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={allowingImages}
+                              onClick={() => {
+                                setImageMenuOpen(false)
+                                imageMenuTriggerRef.current?.focus()
+                                void handleAllowSenderImages()
+                              }}
+                            >始终加载此发件人的图片</button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </span>
                   {allowImagesError && (
-                    <span style={{ color: 'var(--red, #ff4d4f)', fontSize: 12 }}>{allowImagesError}</span>
+                    <span className="remote-image-error" role="alert">{allowImagesError}</span>
                   )}
                 </div>
               )}
@@ -656,9 +858,9 @@ const MessageReader = memo(function MessageReader() {
                 />
               )}
             </>
-          ) : body ? (
-            <div className="email-body email-body-text" style={{ flex: 1, minHeight: 'calc(100vh - 240px)' }}>{body}</div>
-          ) : null}
+            ) : displayBody ? (
+              <div className="email-body email-body-text" style={{ flex: 1, minHeight: 'calc(100vh - 240px)' }}>{displayBody}</div>
+            ) : null}
             </>
           )}
           {(detail?.attachments || []).length > 0 && (

@@ -278,3 +278,9 @@ Google 仅提供 IMAP 应用专用密码（`imap.gmail.com`），不提供 Gmail
 1. **状态属检查点、过程属队列**：周期增量轮询的唯一权威水位为 `sync_checkpoints.last_delta_settled_at`（只读检查点并遵循三状态首次排期契约：无完整基线或重建中不排 delta、基线就绪且水位为空立即到期、水位已置按轮询间隔判定）；禁止在调度查询中扫描 `worker_jobs` 终态行反推同步时间。仅执行链真实结算态在结算事务内单调推进水位并受 `fencing_token` 约束，中间态不推进。
 2. **瞬态队列短保留与回收资格**：终态 `worker_jobs` 与已发布 `outbox` 固定保留 24 小时（代码常量 `COMPLETED_JOB_RETENTION` / `PUBLISHED_OUTBOX_RETENTION`，无产品级开关），每批回收上限 5,000 行；`worker_jobs` 回收必须排除仍关联 `queued`/`running` 同步请求目标的终态行；`outbox` 仅删除连续前缀中的超窗已发布行并同事务推进 `OutboxPublicationState.pruned_through_seq`，未发布行受保护，落后游标经 `client.resync_hint` 触发重同步收敛。
 3. **索引唯一性与按需统计刷新**：同表同列同操作符类禁止并存重复索引（`message_search.from_text` 仅保留唯一 `gin_trgm_ops` 索引）；`worker_jobs` 终态回收与活跃去重分别使用部分索引 `ix_worker_jobs_terminal_cleanup` 与 `ix_worker_jobs_dedupe_active`；大批量清理（单批 `>= 1000` 行）及大批量消息写入（累计 `>= 1000` 行且进程内受 300 秒最小间隔限频）按需执行 `ANALYZE`，禁止日常短 delta 重复刷新统计。
+
+## 十六、 正文翻译与图片提示交互约定 (t103)
+
+1. **翻译数据边界**：翻译默认关闭，仅由部署显式配置 OpenAI-compatible 端点、模型与 `env:` 凭据引用后启用；只有用户点击「翻译」才调用后端，前端只提交经净化的可见文字片段，后端校验纯文本、条数与单批字符上限，再转发到配置服务。原始 HTML、邮件头、附件、链接目标、脚本/样式/隐藏节点与翻译凭据永不外发；URL 与验证码以占位符保护后按原值还原。日志与用户可见错误均为固定脱敏文案，不含正文或凭据。
+2. **原位渲染规则**：译文只通过 `mailTranslation.ts` 的可见文本节点收集与 `textContent` 写回替换文字，保留段落、表格、列表、图片位置、链接目标、强调标签与深浅色渲染；写回结果必须再次经过 `prepareMailHtml` / `buildMailSrcdoc` 与同一 CSP/iframe sandbox，不新增 `allow-scripts` 或 `allow-same-origin`。切信晚到响应以 `{message_id, generation}` 过滤，原文/译文按邮件 ID 隔离并在会话内缓存。浏览器端侧翻译必须在宿主 top-level 页面执行（sandbox iframe 的 opaque origin 无 `Translator`），只在用户点击后调用。
+3. **图片提示交互**：远程图片拦截提示压缩为单行状态与「加载图片」分裂按钮；防追踪说明仅由状态提示（`title` / `aria-label`）承载；发件人长期放行收进相邻菜单，箭头只展开菜单，Escape 关闭并把焦点恢复到箭头；纯文本、仅内联图片与已放行邮件不显示提示。译文切换不得改变图片授权状态。

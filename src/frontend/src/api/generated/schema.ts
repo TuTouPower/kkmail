@@ -573,6 +573,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mail/messages/{message_id}/translate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Api Translate Message
+         * @description Translate visible body segments of one message into the UI language.
+         *
+         *     Only explicit user action reaches this endpoint, and only caller-provided
+         *     plain-text segments are forwarded. Fixed error strings keep message bodies
+         *     and translation credentials out of logs and user-visible errors.
+         */
+        post: operations["api_translate_message_api_mail_messages__message_id__translate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mail/messages/{message_id}/trash": {
         parameters: {
             query?: never;
@@ -1745,6 +1769,21 @@ export interface components {
             safe_message?: string | null;
             /** Target Id */
             target_id: string;
+        };
+        /** TranslateBody */
+        TranslateBody: {
+            /**
+             * Segments
+             * @description Visible plain-text body segments; no HTML, headers, link targets or hidden content.
+             */
+            segments: string[];
+        };
+        /** TranslateOut */
+        TranslateOut: {
+            /** Target Lang */
+            target_lang: string;
+            /** Translations */
+            translations: string[];
         };
         /** ValidationError */
         ValidationError: {
@@ -2927,6 +2966,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SyncBodyAcceptedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_translate_message_api_mail_messages__message_id__translate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TranslateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranslateOut"];
                 };
             };
             /** @description Validation Error */

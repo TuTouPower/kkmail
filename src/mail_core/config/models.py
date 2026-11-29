@@ -76,6 +76,16 @@ class MailCoreConfig:
     folder_patrol_max_probes: int = 200
     folder_patrol_max_unprobed_s: float = 2400.0
 
+    # Email body translation (t103). Off by default; deployment opts in with
+    # an endpoint and a credential ref. The API key is never stored in config.
+    translation_enabled: bool = False
+    translation_endpoint: str = ""
+    translation_model: str = ""
+    translation_api_key_ref: str = "env:MAIL_CORE_TRANSLATION_API_KEY"
+    translation_target_lang: str = "zh-CN"
+    translation_max_chars: int = 20000
+    translation_timeout_s: float = 30.0
+
     # Security & Rate Limiting
     secret_key: str = ""
     session_max_age: int = 30 * 86400
@@ -188,5 +198,23 @@ class MailCoreConfig:
                 f"invalid folder_patrol_max_unprobed_s: {self.folder_patrol_max_unprobed_s} "
                 "(must be finite and >= folder_patrol_interval_s)"
             )
+
+        if self.translation_max_chars <= 0:
+            raise ConfigError(
+                f"invalid translation_max_chars: {self.translation_max_chars} (must be > 0)"
+            )
+
+        if not math.isfinite(self.translation_timeout_s) or self.translation_timeout_s <= 0:
+            raise ConfigError(
+                f"invalid translation_timeout_s: {self.translation_timeout_s} (must be finite > 0)"
+            )
+
+        if self.translation_enabled:
+            if not self.translation_endpoint.strip():
+                raise ConfigError("translation_enabled requires MAIL_CORE_TRANSLATION_ENDPOINT")
+            if not self.translation_model.strip():
+                raise ConfigError("translation_enabled requires MAIL_CORE_TRANSLATION_MODEL")
+            if not self.translation_api_key_ref.strip():
+                raise ConfigError("translation_enabled requires MAIL_CORE_TRANSLATION_API_KEY_REF")
 
         self._validate_outbound_settings()

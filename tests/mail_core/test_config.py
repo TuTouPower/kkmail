@@ -75,6 +75,45 @@ def test_ac004_and_ac005_worker_and_inbox_override():
     assert cfg.schedule_interval_s == 30.0
 
 
+def test_translation_config_defaults_and_override():
+    cfg = load_config({})
+    assert cfg.translation_enabled is False
+    assert cfg.translation_endpoint == ""
+    assert cfg.translation_model == ""
+    assert cfg.translation_api_key_ref == "env:MAIL_CORE_TRANSLATION_API_KEY"
+    assert cfg.translation_target_lang == "zh-CN"
+    assert cfg.translation_max_chars == 20000
+    assert cfg.translation_timeout_s == 30.0
+
+    env = {
+        "MAIL_CORE_TRANSLATION_ENABLED": "1",
+        "MAIL_CORE_TRANSLATION_ENDPOINT": "https://translate.example.test/v1/chat/completions",
+        "MAIL_CORE_TRANSLATION_MODEL": "test-model",
+        "MAIL_CORE_TRANSLATION_API_KEY_REF": "env:KKMAIL_TEST_TRANSLATION_KEY",
+        "MAIL_CORE_TRANSLATION_MAX_CHARS": "4096",
+        "MAIL_CORE_TRANSLATION_TIMEOUT_S": "9.5",
+    }
+    cfg = load_config(env)
+    assert cfg.translation_enabled is True
+    assert cfg.translation_endpoint == "https://translate.example.test/v1/chat/completions"
+    assert cfg.translation_model == "test-model"
+    assert cfg.translation_api_key_ref == "env:KKMAIL_TEST_TRANSLATION_KEY"
+    assert cfg.translation_max_chars == 4096
+    assert cfg.translation_timeout_s == 9.5
+
+
+def test_translation_config_requires_endpoint_and_model_when_enabled():
+    with pytest.raises(ConfigError, match="MAIL_CORE_TRANSLATION_ENDPOINT"):
+        load_config({"MAIL_CORE_TRANSLATION_ENABLED": "1"})
+    with pytest.raises(ConfigError, match="MAIL_CORE_TRANSLATION_MODEL"):
+        load_config(
+            {
+                "MAIL_CORE_TRANSLATION_ENABLED": "1",
+                "MAIL_CORE_TRANSLATION_ENDPOINT": "https://translate.example.test/v1/chat/completions",
+            }
+        )
+
+
 def test_ac006_config_validation_errors():
     # 1. Invalid port
     with pytest.raises(ConfigError, match="port"):
