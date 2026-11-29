@@ -1,0 +1,133 @@
+/**
+ * t103: on-device translation via the browser Built-in AI Translator API.
+ *
+ * Available on desktop Chrome 138+ / Edge 148+ only. Once the language pack is
+ * downloaded, text is translated on the device and never leaves it. This
+ * module is called from the host page (top-level): a sandboxed mail iframe has
+ * an opaque origin and has no Translator.
+ *
+ * Returns null when the browser or language pair is unsupported, or when the
+ * on-device path fails, so the caller can fall back to the configured server.
+ */
+
+import { protectLiterals, restoreLiterals } from './mailTranslation'
+
+type Availability = 'available' | 'downloadable' | 'downloading' | 'unavailable'
+
+interface LanguageDetectorResult {
+  detectedLanguage: string
+  confidence: number
+}
+
+interface LanguageDetectorInstance {
+  detect(input: string): Promise<LanguageDetectorResult[]>
+  destroy(): void
+}
+
+interface LanguageDetectorConstructor {
+  availability(): Promise<Availability>
+  create(options?: { monitor?: (monitor: { addEventListener: (type: string, listener: () => void) => void }) => void }): Promise<LanguageDetectorInstance>
+}
+
+interface TranslatorInstance {
+  translate(input: string): Promise<string>
+  destroy(): void
+}
+
+interface TranslatorOptions {
+  sourceLanguage: string
+  targetLanguage: string
+}
+
+interface TranslatorConstructor {
+  availability(options: TranslatorOptions): Promise<Availability>
+  create(options: TranslatorOptions): Promise<TranslatorInstance>
+}
+
+type BuiltInAiHost = {
+  Translator?: TranslatorConstructor
+  LanguageDetector?: LanguageDetectorConstructor
+}
+
+const host = self as unknown as BuiltInAiHost
+const TARGET_LANGUAGE = 'zh'
+const STEP_TIMEOUT_MS = 8000
+
+/** Bound every on-device step so a hung browser API falls back to the server. */
+function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`browser translation ${label} timed out`)), STEP_TIMEOUT_MS)
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value) },
+      (error) => { clearTimeout(timer); reject(error) },
+    )
+  })
+}
+
+/** Map detected BCP 47 codes to the codes Chrome's Translator understands. */
+function normalizeLanguage(code: string | undefined): string | null {
+  if (!code) return null
+  const lower = code.toLowerCase()
+  if (lower.startsWith('zh-hant') || lower === 'zh-tw' || lower === 'zh-hk') return 'zh-Hant'
+  if (lower.startsWith('zh')) return 'zh'
+  const base = lower.split('-')[0]
+  return /^[a-z]{2,3}$/.test(base) ? base : null
+}
+
+export async function detectSourceLanguage(sample: string): Promise<string | null> {
+  const Detector = host.LanguageDetector
+  if (!Detector) return null
+  try {
+    const detector = await Detector.create()
+    try {
+      const results = await detector.detect(sample)
+      const best = results.sort((a, b) => b.confidence - a.confidence)[0]
+      return normalizeLanguage(best?.detectedLanguage)
+    } finally {
+      detector.destroy()
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Translate visible text segments on-device.
+ * Returns null (no fallback signal) when unsupported or when any step fails.
+ */
+export async function translateInBrowser(segments: string[]): Promise<string[] | null> {
+  const Translator = host.Translator
+  if (!Translator || segments.length === 0) return null
+
+  let translator: TranslatorInstance | null = null
+  try {
+    const sample = segments.join(' ').slice(0, 1000)
+    const sourceLanguage = await withTimeout(detectSourceLanguage(sample), 'language detection')
+    if (!sourceLanguage) return null
+
+    const availability = await withTimeout(
+      Translator.availability({ sourceLanguage, targetLanguage: TARGET_LANGUAGE }),
+      'availability',
+    )
+    // Only use an already-ready model. A first-time download can be hundreds of
+    // MB and would block the reader; fall back to the configured service instead.
+    if (availability !== 'available') return null
+
+    translator = await withTimeout(
+      Translator.create({ sourceLanguage, targetLanguage: TARGET_LANGUAGE }),
+      'create',
+    )
+
+    const { segments: protectedSegments, literals } = protectLiterals(segments)
+    const translations: string[] = []
+    for (const segment of protectedSegments) {
+      translations.push(await withTimeout(translator.translate(segment), 'translate'))
+    }
+    if (translations.length !== protectedSegments.length) return null
+    return restoreLiterals(translations, literals)
+  } catch {
+    return null
+  } finally {
+    translator?.destroy()
+  }
+}

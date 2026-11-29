@@ -13,6 +13,21 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
+function stubBrowserTranslator(translations: string[]) {
+  const translate = vi.fn(async () => translations.shift() ?? '译文')
+  vi.stubGlobal('Translator', {
+    availability: vi.fn(async () => 'available'),
+    create: vi.fn(async () => ({ translate, destroy: vi.fn() })),
+  })
+  vi.stubGlobal('LanguageDetector', {
+    create: vi.fn(async () => ({
+      detect: vi.fn(async () => [{ detectedLanguage: 'en', confidence: 0.99 }]),
+      destroy: vi.fn(),
+    })),
+  })
+  return translate
+}
+
 const item: MailItem = {
   id: 'm-1',
   subject: 'Quarterly report',
@@ -147,15 +162,25 @@ const syncFailedItem: MailItem = {
 }
 
 const posts: Array<{ url: string; body: unknown }> = []
+const translateCalls: Array<{ url: string; body: { segments: string[] } }> = []
+let translateResponder: (body: { segments: string[] }) => Response | Promise<Response> = (body) =>
+  json({ translations: body.segments.map(() => '译文'), target_lang: 'zh-CN' })
 const nullDateItem = { ...item, id: 'm-null-date', date: '2026-10-20T08:00:00Z' }
 
 beforeEach(() => {
   posts.length = 0
+  translateCalls.length = 0
+  translateResponder = (body) => json({ translations: body.segments.map(() => '译文'), target_lang: 'zh-CN' })
   clearDiagnosticLogs()
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
     const u = String(url)
     if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
     if (u.startsWith('/api/accounts')) return json({ accounts: [], total: 0, limit: 200, offset: 0, has_more: false })
+    if (u.endsWith('/translate')) {
+      const body = init.body ? JSON.parse(String(init.body)) : { segments: [] }
+      translateCalls.push({ url: u, body })
+      return translateResponder(body)
+    }
     if (u.endsWith('/allow-remote-images')) {
       posts.push({ url: u, body: init.body ? JSON.parse(String(init.body)) : {} })
       return json({ success: true, remote_images_allowed: true })
@@ -635,51 +660,60 @@ describe('<MessageReader />', () => {
     await waitFor(() => expect(container.querySelector('[aria-label=取消标记]')).not.toBeNull())
   })
 
-  it('blocks remote images by default, allows only current message when opted in, and re-blocks on message switch (AC-004, AC-005)', async () => {
+  it('shows a compact image notice with split button and a sender menu that closes on Escape (t103 AC-001, AC-002, AC-003)', async () => {
     useMailStore.setState({ selectedKey: 'm-2' })
     const { container } = await render(<MessageReader />)
 
-    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截（防追踪）'))
-    let iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
-    expect(iframe).not.toBeNull()
-    expect(iframe.srcdoc).toContain("default-src 'none'")
-    expect(iframe.srcdoc).not.toContain('img-src https:')
+    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
+    expect(container.textContent).not.toContain('防追踪说明可通过状态提示查阅')
+    expect(container.querySelector('[data-ui=MR12]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="查看远程图片拦截说明"]')?.getAttribute('title')).toContain('防追踪')
+    expect(container.querySelector('[aria-label=更多图片选项]')).not.toBeNull()
+    expect(container.textContent).not.toContain('始终加载此发件人的图片')
 
-    const allowBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('仅此邮件允许加载'))
-    expect(allowBtn).toBeDefined()
-    await click(allowBtn!)
+    const arrow = container.querySelector('[aria-label=更多图片选项]') as HTMLButtonElement
+    await click(arrow)
+    await waitFor(() => expect(container.querySelector('[role=menu]')).not.toBeNull())
+    expect(arrow.getAttribute('aria-expanded')).toBe('true')
+    expect(container.textContent).toContain('始终加载此发件人的图片')
 
-    await waitFor(() => {
-      const updatedIframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
-      expect(updatedIframe.srcdoc).toContain("img-src 'self' data: cid:")
-      expect(updatedIframe.srcdoc).not.toContain("img-src 'self' https:")
-      expect(updatedIframe.srcdoc).toContain('/api/mail/messages/m-2/remote-images')
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
-    expect(container.textContent).not.toContain('远程图片已拦截（防追踪）')
+    await waitFor(() => expect(container.querySelector('[role=menu]')).toBeNull())
+    expect(arrow.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(arrow)
+
+    const main = container.querySelector('.remote-image-main') as HTMLButtonElement
+    await click(main)
+    await waitFor(() => {
+      expect(posts.some((p) => p.url === '/api/mail/messages/m-2/allow-remote-images')).toBe(true)
+      const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
+      expect(iframe.srcdoc).toContain('/api/mail/messages/m-2/remote-images')
+    })
+    expect(container.textContent).not.toContain('远程图片已拦截')
 
     useMailStore.setState({ selectedKey: 'm-3' })
-    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截（防追踪）'))
-    iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
+    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
+    const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
     expect(iframe.srcdoc).not.toContain('img-src https:')
   })
 
-  it('shows the remote-image banner for an unquoted img src, judged on the sanitized HTML (A277)', async () => {
+  it('shows the notice for an unquoted img src but not for markup stripped inside a script (A277)', async () => {
     useMailStore.setState({ selectedKey: 'm-5' })
     const { container } = await render(<MessageReader />)
-    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截（防追踪）'))
+    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
     const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
     expect(iframe.srcdoc).toContain('https://tracker.test/unquoted.png')
     expect(iframe.srcdoc).not.toContain('img-src https:')
-  })
 
-  it('does not show the remote-image banner when img markup exists only inside a stripped script (A277)', async () => {
     useMailStore.setState({ selectedKey: 'm-6' })
-    const { container } = await render(<MessageReader />)
-    await waitFor(() => expect(container.querySelector('iframe.email-body-frame')).not.toBeNull())
-    const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
-    expect(iframe.srcdoc).toContain('No real image')
-    expect(iframe.srcdoc).not.toContain('tracker.test')
-    expect(container.textContent).not.toContain('远程图片已拦截（防追踪）')
+    await waitFor(() => {
+      const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement | null
+      expect(iframe?.srcdoc).toContain('No real image')
+    })
+    expect(container.textContent).not.toContain('远程图片已拦截')
+    expect((container.querySelector('iframe.email-body-frame') as HTMLIFrameElement).srcdoc).not.toContain('tracker.test')
   })
 
   // t065: 保持此测试覆盖“保留原色纸张”时的白底纸张卡片渲染（AC-004/AC-006）
@@ -1078,13 +1112,14 @@ describe('<MessageReader />', () => {
     expect(container.textContent).not.toContain('同步邮件正文失败')
   })
 
-  it('allows sender remote images globally and triggers invalidation (t066 AC-005)', async () => {
+  it('allows sender remote images from the menu and triggers invalidation (t066 AC-005)', async () => {
     useMailStore.setState({ selectedKey: 'm-2' })
     const { container } = await render(<MessageReader />)
 
-    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截（防追踪）'))
-    const senderAllowBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('总是允许来自此发件人的图片'),
+    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
+    await click(container.querySelector('[aria-label=更多图片选项]')!)
+    const senderAllowBtn = Array.from(container.querySelectorAll('[role=menuitem]')).find((b) =>
+      b.textContent?.includes('始终加载此发件人的图片'),
     )
     expect(senderAllowBtn).toBeDefined()
     await click(senderAllowBtn!)
@@ -1092,6 +1127,7 @@ describe('<MessageReader />', () => {
     await waitFor(() => {
       expect(posts.some((p) => p.url === '/api/mail/senders/allow-remote-images')).toBe(true)
     })
+    expect(container.querySelector('[role=menu]')).toBeNull()
   })
 
   it('preserves per-message dark mode view override across message switching and unmounts in mailStore (t066 AC-017)', async () => {
@@ -1146,16 +1182,14 @@ describe('<MessageReader />', () => {
     expect(stored.state?.viewModeOverrides).toBeUndefined()
   })
 
-  it('hides sender allow button when can_allow_sender is false (t066 AC-006)', async () => {
-    // m-5 has unquoted remote image but invalid/missing can_allow_sender
+  it('hides the sender menu when can_allow_sender is false (t066 AC-006)', async () => {
+    // m-5 has an unquoted remote image but invalid/missing can_allow_sender
     useMailStore.setState({ selectedKey: 'm-5' })
     const { container } = await render(<MessageReader />)
 
-    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截（防追踪）'))
-    const senderAllowBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('总是允许来自此发件人的图片'),
-    )
-    expect(senderAllowBtn).toBeUndefined()
+    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
+    expect(container.querySelector('[aria-label=更多图片选项]')).toBeNull()
+    expect(container.textContent).not.toContain('始终加载此发件人的图片')
   })
 
   it('shows error when allow request fails and allows retry (t066 AC-013)', async () => {
@@ -1183,19 +1217,197 @@ describe('<MessageReader />', () => {
       useMailStore.setState({ selectedKey: 'm-2' })
       const { container } = await render(<MessageReader />)
 
-      await waitFor(() => expect(container.textContent).toContain('远程图片已拦截（防追踪）'))
-      const allowBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-        b.textContent?.includes('仅此邮件允许加载'),
-      )
-      expect(allowBtn).toBeDefined()
-      await click(allowBtn!)
+      await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
+      const main = container.querySelector('.remote-image-main') as HTMLButtonElement
+      await click(main)
 
-      // Error message appears
+      // Error message appears and the notice remains visible so the user can retry
       await waitFor(() => expect(container.textContent).toContain('Database error'))
-      // Banner remains visible so user can retry
-      expect(container.textContent).toContain('远程图片已拦截（防追踪）')
+      expect(container.textContent).toContain('远程图片已拦截')
+      expect(container.querySelector('.remote-image-main')).not.toBeNull()
     } finally {
       vi.stubGlobal('fetch', originalFetch)
     }
+  })
+
+  it('translates a plain-text body in place and toggles back to the original (t103 AC-004, AC-005)', async () => {
+    useMailStore.setState({ selectedKey: 'm-1' })
+    const { container } = await render(<MessageReader />)
+
+    await waitFor(() => expect(container.textContent).toContain('plain body text'))
+    expect(translateCalls).toHaveLength(0)
+    const translateBtn = container.querySelector('[data-ui=MR14] button') as HTMLButtonElement
+    expect(translateBtn).not.toBeNull()
+    await click(translateBtn)
+
+    await waitFor(() => expect(translateCalls).toHaveLength(1))
+    expect(translateCalls[0].url).toBe('/api/mail/messages/m-1/translate')
+    expect(translateCalls[0].body.segments).toEqual(['plain body text'])
+    await waitFor(() => expect(container.textContent).toContain('译文'))
+    expect(container.querySelector('[data-ui=MR15]')?.textContent).toContain('简体中文')
+    expect(container.textContent).not.toContain('plain body text')
+
+    await click(container.querySelector('[data-ui=MR14] button')!)
+    await waitFor(() => expect(container.textContent).toContain('plain body text'))
+    expect(translateCalls).toHaveLength(1)
+    await click(container.querySelector('[data-ui=MR14] button')!)
+    await waitFor(() => expect(container.textContent).not.toContain('plain body text'))
+    expect(translateCalls).toHaveLength(1)
+  })
+
+  it('does not leave a message stuck in loading after switching away and back (t103 AC-005)', async () => {
+    translateResponder = () => new Promise<Response>(() => {})
+    useMailStore.setState({ selectedKey: 'm-1' })
+    const { container } = await render(<MessageReader />)
+    await waitFor(() => expect(container.textContent).toContain('plain body text'))
+    await click(container.querySelector('[data-ui=MR14] button')!)
+    await waitFor(() => expect(container.querySelector('[data-ui=MR14] button')?.textContent).toContain('翻译中'))
+
+    await act(async () => { useMailStore.setState({ selectedKey: 'm-3' }) })
+    await act(async () => { useMailStore.setState({ selectedKey: 'm-1' }) })
+    await waitFor(() => expect(container.textContent).toContain('plain body text'))
+    expect(container.querySelector('[data-ui=MR14] button')?.textContent).toBe('翻译')
+    expect((container.querySelector('[data-ui=MR14] button') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('translates on-device without any request to the server when browser API is available (t103 AC-004, AC-008)', async () => {
+    const translate = stubBrowserTranslator(['本机译文'])
+    useMailStore.setState({ selectedKey: 'm-1' })
+    const { container } = await render(<MessageReader />)
+
+    await waitFor(() => expect(container.textContent).toContain('plain body text'))
+    await click(container.querySelector('[data-ui=MR14] button')!)
+
+    await waitFor(() => expect(translate).toHaveBeenCalledWith('plain body text'))
+    await waitFor(() => expect(container.textContent).toContain('本机译文'))
+    expect(translateCalls).toHaveLength(0)
+    expect(container.querySelector('[data-ui=MR15]')?.textContent).toContain('本机')
+  })
+
+  it('falls back to the configured server when on-device translation fails (t103 AC-004)', async () => {
+    vi.stubGlobal('Translator', {
+      availability: vi.fn(async () => 'available'),
+      create: vi.fn(async () => ({
+        translate: vi.fn(async () => { throw new Error('on-device failure') }),
+        destroy: vi.fn(),
+      })),
+    })
+    vi.stubGlobal('LanguageDetector', {
+      create: vi.fn(async () => ({
+        detect: vi.fn(async () => [{ detectedLanguage: 'en', confidence: 0.99 }]),
+        destroy: vi.fn(),
+      })),
+    })
+    useMailStore.setState({ selectedKey: 'm-1' })
+    const { container } = await render(<MessageReader />)
+
+    await waitFor(() => expect(container.textContent).toContain('plain body text'))
+    await click(container.querySelector('[data-ui=MR14] button')!)
+
+    await waitFor(() => expect(translateCalls).toHaveLength(1))
+    await waitFor(() => expect(container.textContent).toContain('译文'))
+    expect(container.querySelector('[data-ui=MR15]')?.textContent).toContain('服务')
+  })
+
+  it('translates HTML text nodes without touching remote image targets or introducing markup (t103 AC-006, AC-008)', async () => {
+    useMailStore.setState({ selectedKey: 'm-2' })
+    const { container } = await render(<MessageReader />)
+
+    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
+    await click(container.querySelector('[data-ui=MR14] button')!)
+    await waitFor(() => expect(translateCalls).toHaveLength(1))
+    expect(translateCalls[0].body.segments).toEqual(['Remote image mail'])
+    expect(JSON.stringify(translateCalls[0].body)).not.toContain('https://tracker.test')
+
+    await waitFor(() => {
+      const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
+      expect(iframe.srcdoc).toContain('译文')
+    })
+    const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
+    expect(iframe.srcdoc).not.toContain('<script')
+    expect(iframe.srcdoc).toContain('https://tracker.test/pixel.png')
+  })
+
+  it('keeps the original readable and deduplicates repeated clicks while translating (t103 AC-004)', async () => {
+    let resolveTranslate: ((response: Response) => void) | null = null
+    translateResponder = () => new Promise<Response>((resolve) => { resolveTranslate = resolve })
+    useMailStore.setState({ selectedKey: 'm-1' })
+    const { container } = await render(<MessageReader />)
+
+    await waitFor(() => expect(container.textContent).toContain('plain body text'))
+    const btn = container.querySelector('[data-ui=MR14] button') as HTMLButtonElement
+    await click(btn)
+    await waitFor(() => expect(btn.textContent).toContain('翻译中'))
+    expect(container.textContent).toContain('plain body text')
+    await click(btn)
+    expect(translateCalls).toHaveLength(1)
+
+    await act(async () => {
+      resolveTranslate!(json({ translations: ['正文译文'], target_lang: 'zh-CN' }))
+    })
+    await waitFor(() => expect(container.textContent).toContain('正文译文'))
+    expect(container.textContent).not.toContain('plain body text')
+  })
+
+  it('offers retry on failure and an inline notice when translation is not configured (t103 AC-007)', async () => {
+    useMailStore.setState({ selectedKey: 'm-1' })
+    const { container } = await render(<MessageReader />)
+    await waitFor(() => expect(container.textContent).toContain('plain body text'))
+
+    translateResponder = () => json({ detail: 'translation failed' }, 502)
+    await click(container.querySelector('[data-ui=MR14] button')!)
+    await waitFor(() => expect(container.textContent).toContain('翻译失败，请重试。'))
+    expect(container.textContent).toContain('plain body text')
+    expect(container.querySelector('[data-ui=MR14] button')?.textContent).toContain('重试')
+
+    translateResponder = () => json({ detail: 'translation service is not configured' }, 503)
+    await click(container.querySelector('[data-ui=MR14] button')!)
+    await waitFor(() => expect(container.textContent).toContain('当前浏览器不支持端侧翻译，且部署未配置翻译服务。'))
+    expect(translateCalls).toHaveLength(2)
+  })
+
+  it('preserves image authorization and dark-mode view when toggling translation (t103 AC-007)', async () => {
+    useMailStore.setState({ selectedKey: 'm-2', theme: 'light', mailBodyDarkMode: 'smart' })
+    const { container } = await render(<MessageReader />)
+    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
+    await click(container.querySelector('.remote-image-main')!)
+    await waitFor(() => {
+      const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
+      expect(iframe.srcdoc).toContain('/api/mail/messages/m-2/remote-images')
+    })
+
+    await click(container.querySelector('[data-ui=MR14] button')!)
+    await waitFor(() => {
+      const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
+      expect(iframe.srcdoc).toContain('/api/mail/messages/m-2/remote-images')
+    })
+    await click(container.querySelector('[data-ui=MR14] button')!)
+    await waitFor(() => {
+      const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
+      expect(iframe.srcdoc).toContain('/api/mail/messages/m-2/remote-images')
+    })
+    expect(container.textContent).not.toContain('远程图片已拦截')
+  })
+
+  it('discards a late translation response after switching messages (t103 AC-005)', async () => {
+    let resolveTranslate: ((response: Response) => void) | null = null
+    translateResponder = () => new Promise<Response>((resolve) => { resolveTranslate = resolve })
+    useMailStore.setState({ selectedKey: 'm-1' })
+    const { container } = await render(<MessageReader />)
+    await waitFor(() => expect(container.textContent).toContain('plain body text'))
+    await click(container.querySelector('[data-ui=MR14] button')!)
+
+    await act(async () => {
+      useMailStore.setState({ selectedKey: 'm-3' })
+    })
+    await waitFor(() => {
+      const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement | null
+      expect(iframe?.srcdoc).toContain('Another remote image')
+    })
+    await act(async () => {
+      resolveTranslate!(json({ translations: ['stale translation'], target_lang: 'zh-CN' }))
+    })
+    await waitFor(() => expect(translateCalls).toHaveLength(1))
+    expect(container.textContent).not.toContain('stale translation')
   })
 })

@@ -62,6 +62,10 @@ export const UI_ELEMENT_REGISTRY: Record<string, UiElementMeta> = {
   MR09: { id: 'MR09', region: '邮件详情', description: '附件列表' },
   MR10: { id: 'MR10', region: '邮件详情', description: '详情空状态' },
   MR11: { id: 'MR11', region: '邮件详情', description: '正文原样/深色视图切换按钮' },
+  MR12: { id: 'MR12', region: '邮件详情', description: '远程图片拦截提示与加载分裂按钮' },
+  MR13: { id: 'MR13', region: '邮件详情', description: '发件人远程图片放行菜单' },
+  MR14: { id: 'MR14', region: '邮件详情', description: '正文翻译入口' },
+  MR15: { id: 'MR15', region: '邮件详情', description: '译文语言标签' },
   'MR-PARSE-ERROR': { id: 'MR-PARSE-ERROR', region: '邮件详情', description: '正文解析错误提示' },
 
   // Settings (ST)

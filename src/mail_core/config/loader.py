@@ -162,6 +162,17 @@ def load_config(env: Mapping[str, str] | None = None) -> MailCoreConfig:
         folder_patrol_max_unprobed_s=_parse_float(
             source.get("MAIL_CORE_FOLDER_PATROL_MAX_UNPROBED_S"), 2400.0, "folder_patrol_max_unprobed_s"
         ),
+        translation_enabled=_parse_bool(source.get("MAIL_CORE_TRANSLATION_ENABLED"), False),
+        translation_endpoint=(source.get("MAIL_CORE_TRANSLATION_ENDPOINT") or "").strip(),
+        translation_model=(source.get("MAIL_CORE_TRANSLATION_MODEL") or "").strip(),
+        translation_api_key_ref=(source.get("MAIL_CORE_TRANSLATION_API_KEY_REF") or "env:MAIL_CORE_TRANSLATION_API_KEY").strip(),
+        translation_target_lang=(source.get("MAIL_CORE_TRANSLATION_TARGET_LANG") or "zh-CN").strip(),
+        translation_max_chars=_parse_int(
+            source.get("MAIL_CORE_TRANSLATION_MAX_CHARS"), 20000, "translation_max_chars"
+        ),
+        translation_timeout_s=_parse_float(
+            source.get("MAIL_CORE_TRANSLATION_TIMEOUT_S"), 30.0, "translation_timeout_s"
+        ),
         secret_key=source.get("MAIL_CORE_SECRET_KEY") or "",
         session_max_age=_parse_int(source.get("MAIL_CORE_SESSION_MAX_AGE"), 30 * 86400, "session_max_age"),
         cookie_samesite=(source.get("MAIL_CORE_COOKIE_SAMESITE") or "lax").strip().lower(),

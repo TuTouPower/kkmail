@@ -1394,6 +1394,141 @@
   cursor: not-allowed;
 }
 
+/* t103: compact remote-image notice and in-place translation controls */
+.remote-image-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.remote-image-notice-label {
+  font-weight: 600;
+}
+
+.remote-image-info {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: help;
+}
+
+.remote-image-split {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.remote-image-main,
+.remote-image-arrow {
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.remote-image-main {
+  border-radius: 6px 0 0 6px;
+}
+
+.remote-image-arrow {
+  border-radius: 0 6px 6px 0;
+}
+
+.remote-image-main:disabled,
+.remote-image-arrow:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.remote-image-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: var(--z-menu);
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+
+.remote-image-menu button {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.remote-image-menu button:hover,
+.remote-image-menu button:focus-visible {
+  background: var(--surface-hover);
+}
+
+.remote-image-error {
+  color: var(--red);
+}
+
+.reader-translation-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: 6px;
+}
+
+.reader-inline-action {
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.reader-inline-action:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.reader-translation-lang {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.reader-translation-error {
+  margin: 2px 0 8px;
+  color: var(--red);
+  font-size: 12px;
+}
+
 /* Context Menu */
 .context-menu {
   position: fixed;

@@ -77,6 +77,12 @@ from mail_core.mail.storage.models import (
     Message,
     MessageArchiveState,
 )
+from mail_core.translation import (
+    TranslationInputError,
+    TranslationNotConfigured,
+    TranslationService,
+    TranslationServiceUnavailable,
+)
 from mail_core.security.inline_preview import (
     build_inline_image_preview_url,
     is_supported_inline_image_mime,
@@ -401,6 +407,19 @@ class SyncBodyAcceptedOut(BaseModel):
     status: Literal["queued", "in_progress", "complete"]
 
 
+class TranslateBody(BaseModel):
+    segments: list[str] = Field(
+        ...,
+        min_length=1,
+        description="Visible plain-text body segments; no HTML, headers, link targets or hidden content.",
+    )
+
+
+class TranslateOut(BaseModel):
+    translations: list[str]
+    target_lang: str
+
+
 def _rows(items: list[MessageListItem], emails: dict) -> list[MessageOut]:
     return [
         MessageOut(
@@ -610,6 +629,33 @@ def api_sync_message_body(message_id: UUID, response: Response) -> SyncBodyAccep
         message_id=str(result.message_id),
         job_id=str(result.job_id) if result.job_id else None,
         status=result.status,  # type: ignore[arg-type]
+    )
+
+
+@router.post("/messages/{message_id}/translate", response_model=TranslateOut)
+def api_translate_message(message_id: UUID, body: TranslateBody) -> TranslateOut:
+    """Translate visible body segments of one message into the UI language.
+
+    Only explicit user action reaches this endpoint, and only caller-provided
+    plain-text segments are forwarded. Fixed error strings keep message bodies
+    and translation credentials out of logs and user-visible errors.
+    """
+    Session = get_session_factory()
+    with Session() as session:
+        if session.get(Message, message_id) is None:
+            raise HTTPException(404, "message not found")
+
+    try:
+        result = TranslationService().translate(body.segments)
+    except TranslationNotConfigured as exc:
+        raise HTTPException(503, str(exc)) from None
+    except TranslationInputError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except TranslationServiceUnavailable as exc:
+        raise HTTPException(502, str(exc)) from None
+    return TranslateOut(
+        translations=list(result.translations),
+        target_lang=result.target_lang,
     )
 
 

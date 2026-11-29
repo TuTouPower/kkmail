@@ -49,6 +49,9 @@ python -m mail_core --data-dir ./.kkmail-data
 |`MAIL_CORE_EMBEDDED_WORKER`, `MAIL_CORE_WORKER_ID`, `MAIL_CORE_WORKER_POLL_S`, `MAIL_CORE_WORKER_MAX_IDLE_S`|内嵌 Worker 与轮询控制。默认启用内嵌，轮询间隔 2 秒，最大空闲 `max(poll, 10)`；未配置时自动生成 Worker ID。|
 |`MAIL_CORE_RECLAIM_STALE_SECONDS`, `MAIL_CORE_JOB_MAX_ATTEMPTS`, `MAIL_CORE_ARCHIVE_BATCH`|Worker 回收、重试与批次上限。默认：300秒 / 最多 8 次重试 / 每批归档 20 封邮件。|
 |`MAIL_CORE_PG_CONNECT_TIMEOUT`, `MAIL_CORE_PG_DUMP_TIMEOUT`, `MAIL_CORE_PG_RESTORE_TIMEOUT`|备份 PostgreSQL 连接、转储与恢复超时设置。默认分别为：10秒 / 300秒 / 300秒。|
+|`MAIL_CORE_TRANSLATION_ENABLED`, `MAIL_CORE_TRANSLATION_ENDPOINT`, `MAIL_CORE_TRANSLATION_MODEL`|邮件正文翻译的**回退**服务开关与 OpenAI-compatible 端点/模型；翻译优先用浏览器端侧 Translator API（正文不出设备），仅浏览器不支持时走此服务。默认关闭，启用时端点与模型必填，否则启动失败。|
+|`MAIL_CORE_TRANSLATION_API_KEY_REF`, `MAIL_CORE_TRANSLATION_API_KEY`|翻译服务凭据引用（默认 `env:MAIL_CORE_TRANSLATION_API_KEY`）与运营方提供的密钥环境变量；密钥不进入配置对象、日志或用户可见错误。|
+|`MAIL_CORE_TRANSLATION_TARGET_LANG`, `MAIL_CORE_TRANSLATION_MAX_CHARS`, `MAIL_CORE_TRANSLATION_TIMEOUT_S`|目标语言（默认 `zh-CN`）、单批可见文本字符上限（默认 20000）与服务超时（默认 30 秒）。|
 |`MAIL_CORE_PROXY_HEADERS`|启用代理标头处理；需要配置受信任的 `MAIL_CORE_FORWARDED_ALLOW_IPS`。|
 
 ## 目录分层

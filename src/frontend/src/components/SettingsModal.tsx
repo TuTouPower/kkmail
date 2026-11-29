@@ -564,7 +564,7 @@ export default function SettingsPage({
                   <button className="settings-text-button" type="button" onClick={() => void allowedSendersQuery.refetch()}>重试</button>
                 </div>
               ) : allowedSenders.length === 0 ? (
-                <div className="settings-empty">暂无已放行的发件人。可在阅读邮件时点击「总是允许来自此发件人的图片」添加。</div>
+                <div className="settings-empty">暂无已放行的发件人。可在阅读邮件时通过「加载图片」旁菜单中的「始终加载此发件人的图片」添加。</div>
               ) : (
                 <div className="settings-sender-allowlist" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {allowedSenders.map((s) => (

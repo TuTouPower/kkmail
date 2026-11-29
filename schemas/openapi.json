@@ -2720,6 +2720,45 @@
         "title": "SyncTargetErrorOut",
         "type": "object"
       },
+      "TranslateBody": {
+        "properties": {
+          "segments": {
+            "description": "Visible plain-text body segments; no HTML, headers, link targets or hidden content.",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Segments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "segments"
+        ],
+        "title": "TranslateBody",
+        "type": "object"
+      },
+      "TranslateOut": {
+        "properties": {
+          "target_lang": {
+            "title": "Target Lang",
+            "type": "string"
+          },
+          "translations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Translations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "translations",
+          "target_lang"
+        ],
+        "title": "TranslateOut",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -4753,6 +4792,68 @@
           }
         ],
         "summary": "Api Sync Message Body",
+        "tags": [
+          "mail"
+        ]
+      }
+    },
+    "/api/mail/messages/{message_id}/translate": {
+      "post": {
+        "description": "Translate visible body segments of one message into the UI language.\n\nOnly explicit user action reaches this endpoint, and only caller-provided\nplain-text segments are forwarded. Fixed error strings keep message bodies\nand translation credentials out of logs and user-visible errors.",
+        "operationId": "api_translate_message_api_mail_messages__message_id__translate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Message Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranslateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranslateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Api Translate Message",
         "tags": [
           "mail"
         ]

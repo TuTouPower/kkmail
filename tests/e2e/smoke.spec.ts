@@ -199,16 +199,19 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
     const initialSrcdoc = await iframe.getAttribute('srcdoc')
     expect(initialSrcdoc).toContain('/api/mail/attachments/att-inline-1/preview?token=stub-preview-token')
 
-    // 2. Remote tracking image is blocked: banner is visible with two allow buttons
-    await expect(page.getByText('远程图片已拦截（防追踪）。')).toBeVisible()
-    const allowMessageBtn = page.getByRole('button', { name: '仅此邮件允许加载' })
-    const allowSenderBtn = page.getByRole('button', { name: '总是允许来自此发件人的图片' })
+    // 2. Remote tracking image is blocked: compact notice with split button and sender menu
+    await expect(page.getByText('远程图片已拦截', { exact: true })).toBeVisible()
+    const allowMessageBtn = page.getByRole('button', { name: '加载图片', exact: true })
     await expect(allowMessageBtn).toBeVisible()
-    await expect(allowSenderBtn).toBeVisible()
+    const moreBtn = page.getByRole('button', { name: '更多图片选项' })
+    await moreBtn.click()
+    await expect(page.getByRole('menuitem', { name: '始终加载此发件人的图片' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menuitem', { name: '始终加载此发件人的图片' })).not.toBeVisible()
 
-    // 3. Click allow message -> banner disappears, external images rewritten to proxy endpoints, CSP locked to self
+    // 3. Click allow message -> notice disappears, external images rewritten to proxy endpoints, CSP locked to self
     await allowMessageBtn.click()
-    await expect(page.getByText('远程图片已拦截（防追踪）。')).not.toBeVisible()
+    await expect(page.getByText('远程图片已拦截', { exact: true })).not.toBeVisible()
 
     const allowedSrcdoc = await iframe.getAttribute('srcdoc')
     // CSP permanently stays locked to self data cid with zero external network leakage
@@ -231,7 +234,48 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
     await expect(page.getByText('远程图片与内联图片测试邮件')).toBeVisible({ timeout: 10000 })
     await page.getByText('远程图片与内联图片测试邮件').click()
     await expect(page.locator('iframe.email-body-frame')).toBeVisible()
-    await expect(page.getByText('远程图片已拦截（防追踪）。')).not.toBeVisible()
+    await expect(page.getByText('远程图片已拦截', { exact: true })).not.toBeVisible()
+  })
+
+  test('正文一键翻译：原位切换原文与译文 (t103 AC-004 ~ AC-008)', async ({ page }) => {
+    // Force the server-fallback path deterministically: stub browser built-in AI
+    // as unavailable so the test does not depend on the runner's Chromium version.
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'Translator', { value: undefined, configurable: true })
+      Object.defineProperty(window, 'LanguageDetector', { value: undefined, configurable: true })
+    })
+    await setupStubApi(page, { authedInitially: true })
+    await page.goto('/')
+
+    await expect(page.getByText('远程图片与内联图片测试邮件')).toBeVisible({ timeout: 10000 })
+    await page.getByText('远程图片与内联图片测试邮件').click()
+    const iframe = page.locator('iframe.email-body-frame')
+    await expect(iframe).toBeVisible({ timeout: 5000 })
+
+    const translateRequests: unknown[] = []
+    page.on('request', (request) => {
+      if (request.url().includes('/translate')) {
+        translateRequests.push(request.postDataJSON())
+      }
+    })
+
+    await page.getByRole('button', { name: '翻译' }).click()
+    await expect.poll(() => translateRequests).toHaveLength(1)
+    const firstPayload = translateRequests[0] as { segments: string[] }
+    expect(firstPayload.segments.length).toBeGreaterThan(0)
+    expect(JSON.stringify(firstPayload)).not.toContain('<p>')
+    expect(JSON.stringify(firstPayload)).not.toContain('tracker.test')
+
+    await expect(page.getByText(/译文 · 简体中文/)).toBeVisible()
+    const translatedSrcdoc = await iframe.getAttribute('srcdoc')
+    expect(translatedSrcdoc).toContain('已翻译：')
+    expect(translatedSrcdoc).toContain("default-src 'none'")
+
+    await page.getByRole('button', { name: '看原文' }).click()
+    await expect(page.getByText(/译文 · 简体中文/)).not.toBeVisible()
+    await expect.poll(() => translateRequests).toHaveLength(1)
+    const originalSrcdoc = await iframe.getAttribute('srcdoc')
+    expect(originalSrcdoc).not.toContain('已翻译：')
   })
 
   test('无引号、实体与协议相对图片经代理真实解码 (t069 AC-001 ~ AC-004)', async ({ page }) => {
@@ -245,10 +289,9 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
 
     await expect(page.getByText('无引号与实体远程图片邮件')).toBeVisible({ timeout: 10000 })
     await page.getByText('无引号与实体远程图片邮件').click()
-    await expect(page.getByText('远程图片已拦截（防追踪）。')).toBeVisible()
-
-    await page.getByRole('button', { name: '仅此邮件允许加载' }).click()
-    await expect(page.getByText('远程图片已拦截（防追踪）。')).not.toBeVisible()
+    await expect(page.getByText('远程图片已拦截', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: '加载图片', exact: true }).click()
+    await expect(page.getByText('远程图片已拦截', { exact: true })).not.toBeVisible()
 
     const iframe = page.locator('iframe.email-body-frame')
     const proxied = iframe.contentFrame().locator('img[src*="/remote-images"]')
