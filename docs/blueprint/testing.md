@@ -136,6 +136,8 @@ t013/t014 的测试数量、seed 与运行产物属于当时的 task 结果，�
 
 共享 fixture 在独占测试库中清理全部业务表，保留 Alembic 版本。测试仍使用真实 commit、多连接与生产锁；不通过外层 rollback 吞掉跨连接语义。每例停止 Worker/LISTEN、关闭实际 checkout 连接并 dispose Engine，恢复 provider、credential store、dispatcher、鉴权、限流、schema cache 与 SSE 计数。setup/teardown 清理失败立即停止套件，禁止污染后续用例。
 
+迁移盖章用例在同一连接事务内清空 Alembic 版本并验证真实插入，连接退出时回滚。共享测试库保留与实际 schema 一致的 head，供后续降级和 `/ready` 用例使用。串接迁移与就绪回归可执行 `scripts/run-mail-core-tests.sh run -k "test_migration_validation or test_t095"`。
+
 快速模式明确不运行 DB 套件；独立单测使用逐项 PG 标记，避免整文件跳过。完整模式拒绝 PG 条件 skip，协议服务未显式启用时的 IMAP 跳过单独报告，不能解释为真实协议验证通过。
 
 固定 seed 可重放全套顺序：

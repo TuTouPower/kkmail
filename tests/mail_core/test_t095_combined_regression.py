@@ -211,11 +211,13 @@ def test_t095_ac007_combined_idle_fallback_outbox_resync_and_embedded_readiness_
         manager.start()
         try:
             assert _wait_until(lambda: manager.held_account_ids() == {acc_id}, timeout_s=5.0)
-            # Clear initial catch-up job; polling skips while IDLE holds the seat.
+            # IDLE becomes visible before the catch-up transaction commits.
+            # Remove the actual catch-up job before testing the polling fallback.
+            dedupe_key = f"delta:{acc_id}:{inbox_id}"
             with Session() as session:
-                session.execute(
-                    delete(WorkerJob).where(WorkerJob.dedupe_key == f"delta:{acc_id}:{inbox_id}")
-                )
+                job_id = select(WorkerJob.id).where(WorkerJob.dedupe_key == dedupe_key)
+                assert _wait_until(lambda: session.scalar(job_id) is not None)
+                session.execute(delete(WorkerJob).where(WorkerJob.dedupe_key == dedupe_key))
                 session.commit()
             with Session() as session:
                 assert (
@@ -247,7 +249,7 @@ def test_t095_ac007_combined_idle_fallback_outbox_resync_and_embedded_readiness_
                 session.commit()
                 assert enqueued == 1
                 delta_job = session.scalar(
-                    select(WorkerJob).where(WorkerJob.dedupe_key == f"delta:{acc_id}:{inbox_id}")
+                    select(WorkerJob).where(WorkerJob.dedupe_key == dedupe_key)
                 )
                 assert delta_job is not None
                 assert delta_job.priority == 75

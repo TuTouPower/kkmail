@@ -505,22 +505,21 @@ def test_offline_tool_refuses_legacy_schema_without_side_effects_on_postgres():
 
 
 def test_stamp_unified_baseline_executes_real_insert_on_postgres():
-    """stamp_unified_baseline performs a real INSERT on PostgreSQL.
-
-    The head database is already stamped, so alembic_version is cleared first
-    to force the INSERT branch to run against real DDL instead of a no-op.
-    """
+    """Exercise the real stamp insert without publishing a false revision."""
     engine = get_engine()
-    with engine.begin() as conn:
-        conn.execute(text("DELETE FROM alembic_version"))
+    assert baseline.get_current_alembic_version(engine) == CURRENT_HEAD_REVISION
 
+    # Both writes use one transaction. Closing the connection rolls them back
+    # even when the stamp or an assertion fails, preserving the shared head.
     with engine.connect() as conn:
+        conn.execute(text("DELETE FROM alembic_version"))
         stamp_unified_baseline(conn, dry_run=False)
-        conn.commit()
         versions = conn.execute(
             text("SELECT version_num FROM alembic_version")
         ).scalars().all()
-    assert versions == [UNIFIED_BASELINE_REVISION]
+        assert versions == [UNIFIED_BASELINE_REVISION]
+
+    assert baseline.get_current_alembic_version(engine) == CURRENT_HEAD_REVISION
 
 
 def test_patrol_status_migration_executes_on_real_postgres():
