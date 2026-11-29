@@ -140,18 +140,13 @@ def _set_cooldown(
     now: datetime,
     *,
     lease_token: str | None,
-    self_cleared: bool = False,
 ) -> bool:
     """Persist a fresh patrol cooldown after an account-level failure.
 
-    Fenced by the lease token when the caller holds one: if the lease was
-    lost (expired and re-claimed), the late failure must not overwrite or
-    resurrect the current holder's state. The only legitimate miss is
-    ``self_cleared`` — this same holder cleared the row with an earlier
-    success in the same sweep — in which case the cooldown is
-    re-established without stomping a row a newer generation has since
-    inserted. Without a lease, the upsert still refuses to stomp a live
-    foreign lease.
+    Settlement by a lease holder requires its exact token. A missing
+    row or a different token means the old holder no longer owns the
+    outcome. An attempt that started without a lease may write a cooldown
+    when no other lease is active.
     """
     until = now + timedelta(seconds=PATROL_COOLDOWN_S)
     if lease_token is not None:
@@ -169,27 +164,6 @@ def _set_cooldown(
             )
             .returning(AccountPatrolState.account_id)
             .execution_options(synchronize_session=False)
-        )
-        if session.scalar(stmt) is not None:
-            return True
-        if not self_cleared:
-            # The row no longer carries our token: a newer lease
-            # generation owns this account's patrol state — it settled
-            # its own cooldown (token cleared) or cleared the row on
-            # success. A late failure must not touch either outcome.
-            return False
-        stmt = (
-            pg_insert(AccountPatrolState)
-            .values(
-                account_id=account_id,
-                cooldown_until=until,
-                lease_token=None,
-                lease_expires_at=None,
-            )
-            .on_conflict_do_nothing(
-                index_elements=[AccountPatrolState.account_id],
-            )
-            .returning(AccountPatrolState.account_id)
         )
         return session.scalar(stmt) is not None
     stmt = pg_insert(AccountPatrolState).values(
@@ -219,8 +193,8 @@ def _clear_cooldown(
     account_id: uuid.UUID,
     *,
     lease_token: str,
-) -> bool:
-    """Current holder's success clears the cooldown, fenced by its token.
+) -> None:
+    """Clear a completed healthy lease using its exact token.
 
     A late success from an expired holder matches no row and clears
     nothing, so the current holder's lease/cooldown survives intact.
@@ -231,10 +205,9 @@ def _clear_cooldown(
             AccountPatrolState.account_id == account_id,
             AccountPatrolState.lease_token == lease_token,
         )
-        .returning(AccountPatrolState.account_id)
         .execution_options(synchronize_session=False)
     )
-    return session.scalar(stmt) is not None
+    session.execute(stmt)
 
 
 def _settle_account_failure(
@@ -244,24 +217,32 @@ def _settle_account_failure(
     domain: FailureDomain,
     lease_token: str | None,
     now: datetime,
-    self_cleared: bool = False,
 ) -> None:
     """The single account-level settlement shared by build and probe faults.
 
-    Permanent auth failure invalidates the credential (t090, any origin);
-    a background transport failure stays health-isolated and never touches
-    ``connectivity_state``. Both record the patrol cooldown in the
-    patrol-owned state table.
+    The cooldown write decides whether this settlement owns account-level
+    side effects. An accepted auth failure invalidates the credential in
+    the same transaction. Background transport failures remain isolated
+    from ``connectivity_state``.
     """
-    if domain == FailureDomain.AUTH:
-        mark_credential_invalid(session, account_id)
-    _set_cooldown(
+    is_auth = domain == FailureDomain.AUTH
+    if is_auth:
+        # Keep account-before-patrol-state lock order for concurrent account
+        # deletion, which locks the account and cascades to its patrol state.
+        locked_account = session.scalar(
+            select(Account.id).where(Account.id == account_id).with_for_update(key_share=True)
+        )
+        if locked_account is None:
+            return
+
+    settled = _set_cooldown(
         session,
         account_id,
         now,
         lease_token=lease_token,
-        self_cleared=self_cleared,
     )
+    if is_auth and settled:
+        mark_credential_invalid(session, account_id)
 
 
 @dataclass
@@ -525,7 +506,6 @@ def schedule_folder_status_patrol(
     # provider build or STATUS call. Exactly one competing sweep wins each
     # lease; losers sit this sweep out for that account.
     leases: dict[uuid.UUID, str] = {}
-    self_cleared: set[uuid.UUID] = set()
     claim_lost: set[uuid.UUID] = set()
     claim_candidates = {
         target.account_id
@@ -555,6 +535,22 @@ def schedule_folder_status_patrol(
 
     providers: dict[uuid.UUID, Any] = {}
     short_circuited: set[uuid.UUID] = set()
+    last_leased_folders = {
+        target.account_id: target.folder_id for target in targets if target.account_id in leases
+    }
+    successful_leases: set[uuid.UUID] = set()
+
+    def _complete_lease_probe(target: _ProbeTarget, *, succeeded: bool) -> None:
+        account_id = target.account_id
+        token = leases.get(account_id)
+        if token is None or account_id in short_circuited:
+            return
+        if succeeded:
+            successful_leases.add(account_id)
+        # Keep the generation identifiable until the account's final selected
+        # probe. An earlier success cannot grant a later failure a new lease.
+        if target.folder_id == last_leased_folders[account_id] and account_id in successful_leases:
+            _clear_cooldown(session, account_id, lease_token=token)
 
     def _persist_probe_failure(
         target: _ProbeTarget,
@@ -574,9 +570,9 @@ def schedule_folder_status_patrol(
                         domain=domain,
                         lease_token=leases.get(target.account_id),
                         now=current_time,
-                        self_cleared=target.account_id in self_cleared,
                     )
                     short_circuited.add(target.account_id)
+            _complete_lease_probe(target, succeeded=False)
             _record_attempt(
                 session,
                 target.folder_id,
@@ -613,7 +609,6 @@ def schedule_folder_status_patrol(
                         domain=domain,
                         lease_token=leases.get(account_id),
                         now=current_time,
-                        self_cleared=account_id in self_cleared,
                     )
 
                 # t097 AC-001: a build failure settles ONCE at account level
@@ -653,17 +648,7 @@ def schedule_folder_status_patrol(
             status: FolderStatus = status,
             is_changed: bool = is_changed,
         ) -> None:
-            lease_token = leases.get(target.account_id)
-            if lease_token is not None:
-                # Only the current lease holder clears the cooldown, and
-                # only its own lease (t097 AC-003). Remember self-clears:
-                # a later account-level failure in this same sweep may
-                # legitimately re-establish the cooldown (see
-                # _set_cooldown's self_cleared path).
-                if _clear_cooldown(
-                    session, target.account_id, lease_token=lease_token
-                ):
-                    self_cleared.add(target.account_id)
+            _complete_lease_probe(target, succeeded=True)
             _record_attempt(
                 session,
                 target.folder_id,

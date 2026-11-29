@@ -219,6 +219,7 @@ def test_ac001_build_auth_failure_invalidates_credential_once():
     with Session() as session:
         row = session.get(Account, acc_id)
         assert row.credential_state == CredentialState.INVALID.value
+        assert row.sync_enabled is False
         assert (
             session.scalars(
                 select(FolderPatrolStatus).where(
@@ -305,14 +306,18 @@ def test_ac002_probe_transport_fault_records_only_the_probed_folder():
 
 
 @_PG_SKIP
-def test_ac002_probe_auth_fault_invalidates_and_records_only_probed_folder():
+@pytest.mark.parametrize("half_open", [False, True], ids=["no-lease", "half-open"])
+def test_ac002_probe_auth_fault_invalidates_and_records_only_probed_folder(half_open):
     """AC-002: a permanent auth fault on an actual probe invalidates the
     credential and short-circuits the account; siblings are not probed."""
     Session = get_session_factory()
+    now = datetime.now(timezone.utc)
     with Session() as session:
         acc, folders = _seed_account(session, roles=("sent", "trash"))
         acc_id = acc.id
         folder_ids = {f.id for f in folders.values()}
+        if half_open:
+            session.add(AccountPatrolState(account_id=acc_id, cooldown_until=now - timedelta(seconds=1)))
         session.commit()
 
     probe_calls: list[str] = []
@@ -327,7 +332,7 @@ def test_ac002_probe_auth_fault_invalidates_and_records_only_probed_folder():
             session,
             config=_patrol_cfg(),
             provider_factory=lambda _a: _AuthDownProvider(),
-            now=datetime.now(timezone.utc),
+            now=now,
         )
         session.commit()
 
@@ -336,6 +341,10 @@ def test_ac002_probe_auth_fault_invalidates_and_records_only_probed_folder():
     with Session() as session:
         row = session.get(Account, acc_id)
         assert row.credential_state == CredentialState.INVALID.value
+        assert row.sync_enabled is False
+        state = _state(session, acc_id)
+        assert state.cooldown_until == now + timedelta(seconds=PATROL_COOLDOWN_S)
+        assert state.lease_token is None
         rows = list(
             session.scalars(
                 select(FolderPatrolStatus).where(
@@ -493,16 +502,18 @@ def test_ac003_expired_holder_late_settlement_cannot_touch_new_lease():
 
 
 @_PG_SKIP
-def test_ac003_expired_holder_late_failure_cannot_overwrite_new_settlement():
+@pytest.mark.parametrize("late_failure", [ConnectionError, PermanentAuthError], ids=["transport", "auth"])
+def test_ac003_expired_holder_late_failure_cannot_overwrite_new_settlement(late_failure):
     """AC-003 (late-failure variant): B re-claims after A's lease expires
     and settles a fresh cooldown via a probe failure. A's probe then
-    fails late with a transport fault: A's stale-token settlement must
-    not overwrite (or shorten) B's cooldown."""
+    fails late. A's stale-token settlement must preserve B's cooldown
+    and the account credentials while recording the folder failure."""
     Session = get_session_factory()
     now0 = datetime.now(timezone.utc)
     with Session() as session:
-        acc, _folders = _seed_account(session, roles=("sent",))
+        acc, folders = _seed_account(session, roles=("sent",))
         acc_id = acc.id
+        folder_id = folders["sent"].id
         session.add(
             AccountPatrolState(
                 account_id=acc_id,
@@ -522,7 +533,7 @@ def test_ac003_expired_holder_late_failure_cannot_overwrite_new_settlement():
                 def probe_folder_status(self, _remote_id: str):
                     entered_probe.set()
                     assert release_probe.wait(timeout=10.0)
-                    raise ConnectionError("a fails late")
+                    raise late_failure("a fails late")
 
             res = schedule_folder_status_patrol(
                 session,
@@ -568,6 +579,11 @@ def test_ac003_expired_holder_late_failure_cannot_overwrite_new_settlement():
     assert a_result["res"].failed == 1
 
     with Session() as session:
+        folder_status = session.get(FolderPatrolStatus, folder_id)
+        assert folder_status.last_probe_failures == 2
+        account = session.get(Account, acc_id)
+        assert account.credential_state == CredentialState.VALID.value
+        assert account.sync_enabled is True
         state = _state(session, acc_id)
         assert state is not None
         assert state.cooldown_until == expected_cooldown
@@ -575,16 +591,18 @@ def test_ac003_expired_holder_late_failure_cannot_overwrite_new_settlement():
 
 
 @_PG_SKIP
-def test_ac003_expired_holder_late_failure_cannot_resurrect_cleared_state():
+@pytest.mark.parametrize("late_failure", [ConnectionError, PermanentAuthError], ids=["transport", "auth"])
+def test_ac003_expired_holder_late_failure_cannot_resurrect_cleared_state(late_failure):
     """AC-003 (late-failure variant): B re-claims after A's lease expires
     and its successful probe clears the patrol state entirely. A's probe
-    then fails late: A's stale-token settlement must not resurrect a
-    cooldown row."""
+    then fails late. A's stale-token settlement records the folder failure
+    while preserving the cleared cooldown and the account credentials."""
     Session = get_session_factory()
     now0 = datetime.now(timezone.utc)
     with Session() as session:
-        acc, _folders = _seed_account(session, roles=("sent",))
+        acc, folders = _seed_account(session, roles=("sent",))
         acc_id = acc.id
+        folder_id = folders["sent"].id
         session.add(
             AccountPatrolState(
                 account_id=acc_id,
@@ -604,7 +622,7 @@ def test_ac003_expired_holder_late_failure_cannot_resurrect_cleared_state():
                 def probe_folder_status(self, _remote_id: str):
                     entered_probe.set()
                     assert release_probe.wait(timeout=10.0)
-                    raise ConnectionError("a fails late")
+                    raise late_failure("a fails late")
 
             res = schedule_folder_status_patrol(
                 session,
@@ -646,17 +664,87 @@ def test_ac003_expired_holder_late_failure_cannot_resurrect_cleared_state():
     assert a_result["res"].failed == 1
 
     with Session() as session:
+        folder_status = session.get(FolderPatrolStatus, folder_id)
+        assert folder_status.last_probe_failures == 1
+        account = session.get(Account, acc_id)
+        assert account.credential_state == CredentialState.VALID.value
+        assert account.sync_enabled is True
         assert _state(session, acc_id) is None
 
 
 @_PG_SKIP
-def test_ac003_holder_same_sweep_success_then_failure_reestablishes_cooldown():
-    """AC-003 (self-clear path): the lease holder's first probe succeeds
-    and clears the (expired) cooldown row; a later folder in the SAME
-    sweep then hits an account-level transport fault. The holder's own
-    settlement must re-establish a fresh cooldown — fencing must only
-    reject settlements from a DIFFERENT lease generation, not the
-    holder's own post-clear failure."""
+def test_late_auth_after_earlier_success_cannot_reopen_new_generation():
+    """An older sweep can neither resurrect a cleared cooldown nor invalidate credentials."""
+    Session = get_session_factory()
+    first_now = datetime.now(timezone.utc)
+    with Session() as session:
+        account, folders = _seed_account(session, roles=("sent", "trash"))
+        account_id = account.id
+        delayed_folder = folders["trash"]
+        delayed_folder_id = delayed_folder.id
+        delayed_remote_id = delayed_folder.remote_id
+        session.add(AccountPatrolState(account_id=account_id, cooldown_until=first_now - timedelta(seconds=10)))
+        session.add(FolderPatrolStatus(folder_id=delayed_folder_id, last_probe_at=first_now - timedelta(seconds=5)))
+        session.commit()
+
+    entered_late_probe = threading.Event()
+    release_late_probe = threading.Event()
+    first_result = []
+    healthy = FolderStatus(messages=1, uidnext=2, unseen=0, highestmodseq=1)
+
+    class _FirstProvider:
+        def probe_folder_status(self, remote_id):
+            if remote_id != delayed_remote_id:
+                return healthy
+            entered_late_probe.set()
+            assert release_late_probe.wait(timeout=10.0)
+            raise PermanentAuthError("late rejection from the first generation")
+
+    class _TransportFailure:
+        def probe_folder_status(self, _remote_id):
+            raise ConnectionError("second sweep cannot connect")
+
+    class _HealthyProvider:
+        def probe_folder_status(self, _remote_id):
+            return healthy
+
+    def _run_patrol(provider, now):
+        with Session() as session:
+            result = schedule_folder_status_patrol(session, config=_patrol_cfg(), provider_factory=lambda _a: provider, now=now)
+            session.commit()
+            return result
+
+    thread = threading.Thread(target=lambda: first_result.append(_run_patrol(_FirstProvider(), first_now)))
+    thread.start()
+    try:
+        assert entered_late_probe.wait(timeout=10.0)
+        after_cooldown = timedelta(seconds=PATROL_COOLDOWN_S + 1)
+        second_now = first_now + after_cooldown
+        assert _run_patrol(_TransportFailure(), second_now).failed == 1
+        with Session() as session:
+            assert _state(session, account_id).cooldown_until == second_now + timedelta(seconds=PATROL_COOLDOWN_S)
+        final = _run_patrol(_HealthyProvider(), second_now + after_cooldown)
+        assert final.probed == 2 and final.failed == 0
+        with Session() as session:
+            assert _state(session, account_id) is None
+    finally:
+        release_late_probe.set()
+        thread.join(timeout=10.0)
+
+    assert not thread.is_alive()
+    assert first_result[0].probed == 1 and first_result[0].failed == 1
+    with Session() as session:
+        assert session.get(FolderPatrolStatus, delayed_folder_id).last_probe_failures == 1
+        stored = session.get(Account, account_id)
+        assert stored.credential_state == CredentialState.VALID.value
+        assert stored.sync_enabled is True
+        assert _state(session, account_id) is None
+
+
+@_PG_SKIP
+@pytest.mark.parametrize("failure", [ConnectionError, PermanentAuthError], ids=["transport", "auth"])
+def test_ac003_holder_same_sweep_success_then_failure_reestablishes_cooldown(failure):
+    """The current holder keeps its token through an early folder success."""
     Session = get_session_factory()
     now0 = datetime.now(timezone.utc)
     with Session() as session:
@@ -684,7 +772,7 @@ def test_ac003_holder_same_sweep_success_then_failure_reestablishes_cooldown():
         def probe_folder_status(self, remote_id: str):
             if remote_id == ok_remote:
                 return FolderStatus(messages=1, uidnext=2, unseen=0, highestmodseq=1)
-            raise ConnectionError("endpoint down")
+            raise failure("account probe failed")
 
     with Session() as session:
         res = schedule_folder_status_patrol(
@@ -700,6 +788,10 @@ def test_ac003_holder_same_sweep_success_then_failure_reestablishes_cooldown():
         assert state is not None
         assert state.cooldown_until == now0 + timedelta(seconds=PATROL_COOLDOWN_S)
         assert state.lease_token is None
+        stored = session.get(Account, acc_id)
+        expected_credential = CredentialState.INVALID if failure is PermanentAuthError else CredentialState.VALID
+        assert stored.credential_state == expected_credential.value
+        assert stored.sync_enabled is (failure is ConnectionError)
 
 
 @_PG_SKIP
