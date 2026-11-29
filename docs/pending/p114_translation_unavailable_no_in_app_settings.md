@@ -1,7 +1,10 @@
 ---
 pid: "p114"
 slug: "translation_unavailable_no_in_app_settings"
-status: "todo"
+status: "closed"
+resolution: "transferred"
+reason: "已核实 availability 死锁根因与用户裁决，转交 t105 修死锁、移除假绿、加设置入口与工具栏统一"
+fix_ref: "t105"
 ---
 # p114 翻译报错且应用内无翻译设置入口
 
@@ -22,4 +25,4 @@ status: "todo"
 - 关联：与 `docs/blueprint/conventions.md:282-286` 既定翻译约定相关；若改默认值或新增设置项，须同步修订约定与 `config/.env.example`。与 p115（翻译按钮位置/样式）独立，分开登记。
 - 测试缺口：现有测试看似覆盖 503 文案（`MessageReader.test.tsx:1352-1367`）、端侧可用零后端请求（`:1273-1285`）、端侧失败回退（`:1287-1309`）、`browserTranslation.test.ts:38-119`、`test_translation_service.py`，但端侧相关用例把 `availability()`/`Translator` stub 成 `'available'` 或可用，是**假绿**——真实浏览器下 `availability()` 恒为 `downloadable`，死锁路径无任何用例。需补：`availability()` 返回 `downloadable` 时走 `create()` + 下载进度 + user activation 的用例；移除假 stubs；无可用路径时按钮禁用/隐藏的组件断言；设置页翻译表单交互与凭据不落库/不明文日志断言。
 - 线索：代码 `MessageReader.tsx:404-492,589-625`、`browserTranslation.ts:98-133`、`mail.py:635-659`、`translation/service.py:90-206`、`models.py:79-87,212-218`、`config/.env.example:164-183`；约定 `docs/blueprint/conventions.md:284`。本轮只读取证，未改代码。
-- 处理：待立项（2026-11-30 用户裁决加翻译设置入口；未开 task、未改生产代码）
+- 处理：t105；resolution=transferred；reason=已核实 availability 死锁根因与用户裁决，转交 t105 修死锁、移除假绿、加设置入口与工具栏统一

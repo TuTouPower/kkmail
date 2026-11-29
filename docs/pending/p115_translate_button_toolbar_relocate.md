@@ -1,7 +1,10 @@
 ---
 pid: "p115"
 slug: "translate_button_toolbar_relocate"
-status: "todo"
+status: "closed"
+resolution: "transferred"
+reason: "已核实 availability 死锁根因与用户裁决，转交 t105 修死锁、移除假绿、加设置入口与工具栏统一"
+fix_ref: "t105"
 ---
 # p115 翻译按钮移入右上角工具栏并统一样式
 
@@ -14,4 +17,4 @@ status: "todo"
 - 影响：阅读页顶部工具栏视觉与布局；窄屏可用宽度减少，可能影响 `reader_toolbar.spec.ts:32` 的 `assertNoOverlap('.reader-location','.reader-toolbar-actions')` 360px 断言；MR11 为条件渲染，需确认与翻译按钮同现时的窄屏降级。
 - 测试缺口：`MessageReader.test.tsx:371-376` 工具栏契约断言、`:1233-1390+` 翻译用例统一用 `[data-ui=MR14] button` 与按钮 `textContent`（翻译中/重试/翻译）定位；改图标按钮后选择器与断言需重写。`tests/e2e/reader_toolbar.spec.ts:32` 窄屏不重叠断言需复核。建议新增：翻译图标按钮的 `title`/`aria-label`、disabled/loading/错误态的可访问性断言，以及 360px 视口下工具栏不重叠断言。
 - 线索：代码 `MessageReader.tsx:547-581,589-625`、`components.css:1288-1294,1375-1395,1497-1530`；测试 `MessageReader.test.tsx:371-376,1233-1390+`、`tests/e2e/reader_toolbar.spec.ts:32`。本轮只读取证，未改代码。
-- 处理：未开
+- 处理：t105；resolution=transferred；reason=已核实 availability 死锁根因与用户裁决，转交 t105 修死锁、移除假绿、加设置入口与工具栏统一

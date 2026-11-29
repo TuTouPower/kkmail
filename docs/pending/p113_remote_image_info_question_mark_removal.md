@@ -1,7 +1,10 @@
 ---
 pid: "p113"
 slug: "remote_image_info_question_mark_removal"
-status: "todo"
+status: "closed"
+resolution: "transferred"
+reason: "已核实范围与根因，转交 t104 建立统一菜单原语、箭头 toggle 收起与移除问号"
+fix_ref: "t104"
 ---
 # p113 远程图片拦截提示条的问号按钮是否必要
 
@@ -14,4 +17,4 @@ status: "todo"
 - 关联：与 p112 同属远程图片提示条交互，但根因不同（p112 是菜单状态逻辑，本条是说明入口的 UX 取舍），分开登记。
 - 测试缺口：现有 `MessageReader.test.tsx`、`tests/e2e/smoke.spec.ts` 未断言 `?` 按钮的存在性/文案/可访问性。若裁决移除或改造，需补对应 DOM/无障碍断言（如提示条 `title`/`aria-label` 仍含防追踪说明）。
 - 线索：代码 `MessageReader.tsx:769-774`、`components.css:1416-1429`；约定 `docs/blueprint/conventions.md:286`。本轮只读取证，未改代码。
-- 处理：待立项（2026-11-30 用户裁决移除问号；未开 task、未改生产代码）
+- 处理：t104；resolution=transferred；reason=已核实范围与根因，转交 t104 建立统一菜单原语、箭头 toggle 收起与移除问号

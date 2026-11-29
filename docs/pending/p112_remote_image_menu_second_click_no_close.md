@@ -1,7 +1,10 @@
 ---
 pid: "p112"
 slug: "remote_image_menu_second_click_no_close"
-status: "todo"
+status: "closed"
+resolution: "transferred"
+reason: "已核实范围与根因，转交 t104 建立统一菜单原语、箭头 toggle 收起与移除问号"
+fix_ref: "t104"
 ---
 # p112 远程图片下拉箭头二次点击不收起菜单
 
@@ -18,4 +21,4 @@ status: "todo"
 - 修复方向建议（未实施）：先裁决规格取向——(a) 维持「只展开、Escape 关闭」并修掉机制 2 的闪烁（守卫加 `!imageMenuTriggerRef.current?.contains(target)`，对齐 Sidebar `:648`），或 (b) 改为 toggle（`setImageMenuOpen(v => !v)`）+ 守卫补 trigger + 修订 `conventions.md:286`。二选一，避免只打补丁。
 - 测试缺口：`src/frontend/src/components/MessageReader.test.tsx:663-700` 只覆盖展开 + Escape 关闭；`tests/e2e/smoke.spec.ts:202-214` 同样只有展开 + Escape；均无二次点击断言，故漏过。建议补组件测试「连点两次箭头 → `[role=menu]` 为 null、`aria-expanded=false`、焦点回箭头」；若选 (a) 则改断言为「二次点击仍展开但无闪烁」并保留 Escape 关闭路径。同类位点 `Select.tsx` 按裁决决定是否补测。
 - 线索：`.scratch/repro_remote_image_menu_toggle.md`（代码追踪复现，含事件顺序与规格冲突）；代码 `MessageReader.tsx:179,188-213,785,792`；约定 `docs/blueprint/conventions.md:286`。本轮只读取证，未改生产代码，未运行测试。
-- 处理：未开
+- 处理：t104；resolution=transferred；reason=已核实范围与根因，转交 t104 建立统一菜单原语、箭头 toggle 收起与移除问号
