@@ -13,6 +13,7 @@ import {
   translateMessage,
 } from '../api/mailCore'
 import { translateInBrowser } from '../lib/browserTranslation'
+import { useMenu } from '../design-system/useMenu'
 import { mailKey } from '../lib/mailKey'
 import {
   applyTranslationsToHtml,
@@ -176,41 +177,12 @@ const MessageReader = memo(function MessageReader() {
   const [showOriginal, setShowOriginal] = useState(false)
   const translationGenerationRef = useRef(0)
   const translationAbortRef = useRef<AbortController | null>(null)
-  const [imageMenuOpen, setImageMenuOpen] = useState(false)
-  const imageMenuRef = useRef<HTMLDivElement | null>(null)
-  const imageMenuTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const { open: imageMenuOpen, triggerRef: imageMenuTriggerRef, menuRef: imageMenuRef, toggle: toggleImageMenu, close: closeImageMenu } = useMenu()
 
   const currentTranslation = selected?.id ? translationStates[selected.id] : undefined
   const translationStatus = currentTranslation?.status ?? 'idle'
   const showingTranslation = currentTranslation?.status === 'done' && !showOriginal && Boolean(currentTranslation.translatedBody)
   const displayBody = showingTranslation ? currentTranslation!.translatedBody! : body
-
-  useEffect(() => {
-    if (!imageMenuOpen) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      setImageMenuOpen(false)
-      imageMenuTriggerRef.current?.focus()
-    }
-    const onPointerDown = (event: PointerEvent) => {
-      if (!imageMenuRef.current?.contains(event.target as Node)) setImageMenuOpen(false)
-    }
-    document.addEventListener('keydown', onKeyDown, true)
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => {
-      document.removeEventListener('keydown', onKeyDown, true)
-      document.removeEventListener('pointerdown', onPointerDown, true)
-    }
-  }, [imageMenuOpen])
-
-  const openImageMenu = () => {
-    setImageMenuOpen(true)
-    requestAnimationFrame(() => {
-      imageMenuRef.current?.querySelector<HTMLButtonElement>('button')?.focus()
-    })
-  }
 
   const handleAllowMessageImages = async () => {
     if (!selected?.id || !selectedKey) return
@@ -351,8 +323,8 @@ const MessageReader = memo(function MessageReader() {
       Object.entries(prev).filter(([, state]) => state.status !== 'loading'),
     ))
     setShowOriginal(false)
-    setImageMenuOpen(false)
-  }, [selectedKey])
+    closeImageMenu(false)
+  }, [selectedKey, closeImageMenu])
   // oxlint-enable react/set-state-in-effect
 
   useEffect(() => {
@@ -764,14 +736,10 @@ const MessageReader = memo(function MessageReader() {
                   script) must not trigger the banner, and an unquoted
                   src= must still be recognised. */}
               {!loadRemoteImages && preparedMailHtml && hasRemoteImages(preparedMailHtml.sanitizedHtml) && (
-                <div data-ui="MR12" className="remote-image-notice" role="status">
+                <div data-ui="MR12" className="remote-image-notice" role="status"
+                  title="为保护隐私（防追踪），远程图片默认不加载；它们可能包含追踪像素。"
+                  aria-label="远程图片已拦截；为保护隐私（防追踪），远程图片默认不加载，它们可能包含追踪像素。">
                   <span className="remote-image-notice-label">远程图片已拦截</span>
-                  <button
-                    type="button"
-                    className="remote-image-info"
-                    title="为保护隐私（防追踪），远程图片默认不加载；它们可能包含追踪像素。"
-                    aria-label="查看远程图片拦截说明"
-                  >?</button>
                   <span data-ui="MR13" className="remote-image-split">
                     <button
                       type="button"
@@ -789,7 +757,7 @@ const MessageReader = memo(function MessageReader() {
                           aria-haspopup="menu"
                           aria-expanded={imageMenuOpen}
                           disabled={allowingImages}
-                          onClick={openImageMenu}
+                          onClick={toggleImageMenu}
                         >▾</button>
                         {imageMenuOpen && (
                           <div className="remote-image-menu" role="menu" ref={imageMenuRef}>
@@ -798,8 +766,7 @@ const MessageReader = memo(function MessageReader() {
                               role="menuitem"
                               disabled={allowingImages}
                               onClick={() => {
-                                setImageMenuOpen(false)
-                                imageMenuTriggerRef.current?.focus()
+                                closeImageMenu()
                                 void handleAllowSenderImages()
                               }}
                             >始终加载此发件人的图片</button>

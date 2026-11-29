@@ -660,14 +660,16 @@ describe('<MessageReader />', () => {
     await waitFor(() => expect(container.querySelector('[aria-label=取消标记]')).not.toBeNull())
   })
 
-  it('shows a compact image notice with split button and a sender menu that closes on Escape (t103 AC-001, AC-002, AC-003)', async () => {
+  it('shows a compact image notice with split button and a sender menu that toggles and closes on Escape (t104 AC-001, AC-003, AC-004)', async () => {
     useMailStore.setState({ selectedKey: 'm-2' })
     const { container } = await render(<MessageReader />)
 
     await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
-    expect(container.textContent).not.toContain('防追踪说明可通过状态提示查阅')
-    expect(container.querySelector('[data-ui=MR12]')).not.toBeNull()
-    expect(container.querySelector('[aria-label="查看远程图片拦截说明"]')?.getAttribute('title')).toContain('防追踪')
+    const notice = container.querySelector('[data-ui=MR12]') as HTMLElement
+    expect(notice).not.toBeNull()
+    expect(notice.getAttribute('title')).toContain('防追踪')
+    expect(notice.getAttribute('aria-label')).toContain('防追踪')
+    expect(container.querySelector('.remote-image-info')).toBeNull()
     expect(container.querySelector('[aria-label=更多图片选项]')).not.toBeNull()
     expect(container.textContent).not.toContain('始终加载此发件人的图片')
 
@@ -677,12 +679,27 @@ describe('<MessageReader />', () => {
     expect(arrow.getAttribute('aria-expanded')).toBe('true')
     expect(container.textContent).toContain('始终加载此发件人的图片')
 
+    await click(arrow)
+    await waitFor(() => expect(container.querySelector('[role=menu]')).toBeNull())
+    expect(arrow.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(arrow)
+
+    await click(arrow)
+    await waitFor(() => expect(container.querySelector('[role=menu]')).not.toBeNull())
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     await waitFor(() => expect(container.querySelector('[role=menu]')).toBeNull())
     expect(arrow.getAttribute('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(arrow)
+
+    await click(arrow)
+    await waitFor(() => expect(container.querySelector('[role=menu]')).not.toBeNull())
+    await act(async () => {
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    })
+    await waitFor(() => expect(container.querySelector('[role=menu]')).toBeNull())
+    expect(arrow.getAttribute('aria-expanded')).toBe('false')
 
     const main = container.querySelector('.remote-image-main') as HTMLButtonElement
     await click(main)

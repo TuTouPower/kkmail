@@ -206,8 +206,16 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
     const moreBtn = page.getByRole('button', { name: '更多图片选项' })
     await moreBtn.click()
     await expect(page.getByRole('menuitem', { name: '始终加载此发件人的图片' })).toBeVisible()
+    await expect(moreBtn).toHaveAttribute('aria-expanded', 'true')
+    // t104: a second trigger click toggles the menu closed (no reopen flicker)
+    await moreBtn.click()
+    await expect(page.getByRole('menuitem', { name: '始终加载此发件人的图片' })).not.toBeVisible()
+    await expect(moreBtn).toHaveAttribute('aria-expanded', 'false')
+    await moreBtn.click()
+    await expect(page.getByRole('menuitem', { name: '始终加载此发件人的图片' })).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.getByRole('menuitem', { name: '始终加载此发件人的图片' })).not.toBeVisible()
+    await expect(moreBtn).toHaveAttribute('aria-expanded', 'false')
 
     // 3. Click allow message -> notice disappears, external images rewritten to proxy endpoints, CSP locked to self
     await allowMessageBtn.click()
