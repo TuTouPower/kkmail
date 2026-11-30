@@ -52,7 +52,7 @@ def is_private_host(host: str) -> bool:
 
 def validate_imap_host(host: str) -> None:
     """Validate IMAP host syntax and reject private/loopback literals unless allowed."""
-    OutboundSecurityPolicy.from_env().validate_target_for_proxy(host)
+    OutboundSecurityPolicy.from_config().validate_target_for_proxy(host)
 
 
 def reject_microsoft_imap(email: str, config: dict) -> None:

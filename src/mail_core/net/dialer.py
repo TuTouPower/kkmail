@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import errno
 import ipaddress
-import os
 import socket
 import ssl
 import time
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Sequence
 
 from mail_core.mail.domain.failures import FailurePhase, attach_failure_phase
 from mail_core.net.bulkhead import EndpointBulkhead, EndpointKey, default_bulkhead
-from mail_core.net.policy import NetworkSecurityError, OutboundSecurityPolicy
+from mail_core.net.policy import (
+    NetworkSecurityError,
+    OutboundSecurityPolicy,
+    validate_hostname_syntax,
+)
 from mail_core.net.proxy import ProxyConfig
 from mail_core.net.tunnel import (
     ProxyTunnelError,
@@ -41,23 +44,16 @@ ResolverFn = Callable[[str, int, int, int], list[Any]]
 ConnectorFn = Callable[[tuple[str, int], float], Any]
 
 
-def _read_positive_float_env(name: str, default: float, env: Mapping[str, str] | None = None) -> float:
-    source = os.environ if env is None else env
-    raw = (source.get(name) or "").strip()
-    if not raw:
-        return default
-    val = float(raw)
-    if val <= 0:
-        raise ValueError(f"{name} must be > 0, got {val!r}")
-    return val
+def default_connect_timeout_s() -> float:
+    from mail_core.config import get_config
+
+    return float(get_config().outbound_connect_timeout_s)
 
 
-def default_connect_timeout_s(env: Mapping[str, str] | None = None) -> float:
-    return _read_positive_float_env("MAIL_CORE_CONNECT_TIMEOUT_S", DEFAULT_CONNECT_TIMEOUT_S, env)
+def default_per_attempt_timeout_s() -> float:
+    from mail_core.config import get_config
 
-
-def default_per_attempt_timeout_s(env: Mapping[str, str] | None = None) -> float:
-    return _read_positive_float_env("MAIL_CORE_CONNECT_ATTEMPT_TIMEOUT_S", DEFAULT_PER_ATTEMPT_TIMEOUT_S, env)
+    return float(get_config().outbound_per_attempt_timeout_s)
 
 
 def _default_connector(address: tuple[str, int], timeout: float) -> socket.socket:
@@ -203,8 +199,15 @@ def _prepare_target_plan(
     resolve: ResolverFn,
 ) -> tuple[list[str] | None, str | None]:
     if proxy is None:
-        raw_ips = _resolve_ips(target_host, int(target_port), resolve)
-        return policy.validate_resolved_ips(raw_ips, host=target_host), None
+        clean_host = validate_hostname_syntax(target_host)
+        raw_ips = _resolve_ips(clean_host, int(target_port), resolve)
+        return policy.validate_resolved_ips(raw_ips, host=clean_host), None
+
+    if policy.require_local_address_validation and proxy.scheme in ("http", "https", "socks5h"):
+        raise NetworkSecurityError(
+            f"outbound policy requires locally validated addresses; proxy scheme {proxy.scheme!r} "
+            "resolves the target remotely and cannot satisfy that guarantee"
+        )
 
     clean_target = policy.validate_target_for_proxy(target_host)
     if proxy.scheme != "socks5":
@@ -388,7 +391,7 @@ def dial_stream(
     clock: Callable[[], float] | None = None,
 ) -> Any:
     """Dial an outbound TCP(+TLS) stream directly (Pin-IP) or via HTTP/SOCKS5 proxy."""
-    policy = security_policy or OutboundSecurityPolicy.from_env()
+    policy = security_policy or OutboundSecurityPolicy.from_config()
     resolve = resolver or socket.getaddrinfo
     mono = clock or time.monotonic
     resolved_connect_timeout = (

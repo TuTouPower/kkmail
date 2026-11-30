@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ipaddress
-import os
 from dataclasses import dataclass, field
 from typing import Literal, Mapping
 from urllib.parse import SplitResult, unquote, urlsplit
@@ -195,6 +194,19 @@ def _first_non_empty(source: Mapping[str, str], keys: tuple[str, ...]) -> str | 
     return None
 
 
+def _configured_proxy_env() -> dict[str, str]:
+    from mail_core.config import get_config
+
+    config = get_config()
+    return {
+        "MAIL_CORE_OUTBOUND_PROXY": config.outbound_proxy or "",
+        "MAIL_CORE_NO_PROXY": config.no_proxy or "",
+        "HTTP_PROXY": config.standard_http_proxy or "",
+        "HTTPS_PROXY": config.standard_https_proxy or "",
+        "ALL_PROXY": config.standard_all_proxy or "",
+    }
+
+
 def resolve_outbound_proxy(
     target_host: str,
     target_port: int,
@@ -221,7 +233,7 @@ def resolve_outbound_proxy(
     if mode == "direct":
         return None
 
-    source = os.environ if env is None else env
+    source = _configured_proxy_env() if env is None else env
 
     if explicit_proxy is not None and explicit_proxy.strip():
         if matches_no_proxy(target_host, target_port, explicit_no_proxy):
@@ -259,24 +271,3 @@ def resolve_outbound_proxy(
     if not raw:
         return None
     return parse_proxy_url(raw)
-
-
-def env_would_proxy_url(
-    target_host: str,
-    target_port: int,
-    *,
-    protocol: str = "https",
-    env: Mapping[str, str] | None = None,
-) -> bool:
-    """True when standard env proxy vars alone would proxy this URL (used for direct override)."""
-    source = os.environ if env is None else env
-    raw_no_proxy = _first_non_empty(source, ("NO_PROXY", "no_proxy"))
-    if matches_no_proxy(target_host, target_port, raw_no_proxy):
-        return False
-    proto = protocol.strip().lower()
-    keys = (
-        ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
-        if proto == "http"
-        else ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
-    )
-    return _first_non_empty(source, keys) is not None

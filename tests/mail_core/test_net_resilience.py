@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import os
 import socket
 import threading
 import time
@@ -14,8 +15,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from mail_core.config import reset_config
 from mail_core.mail.domain.enums import JobStatus, JobType
 from mail_core.net import (
+    DialedIMAP4_SSL,
     EndpointBulkhead,
     EndpointCircuitOpenError,
     NetworkSecurityError,
@@ -25,6 +28,7 @@ from mail_core.net import (
     parse_proxy_url,
     wrap_tls_socket,
 )
+from mail_core.net.tunnel import bridge_tls_socket
 from mail_core.providers.connection_slots import (
     InMemoryPermitFactory,
     TrafficClass,
@@ -59,6 +63,7 @@ def test_imap_sync_and_idle_via_http_https_and_socks5h_proxies(
             "127.0.0.1", imap_srv.port, expected_auth=("proxyuser", "proxypass")
         ) as http_proxy:
             monkeypatch.setenv("HTTPS_PROXY", f"http://proxyuser:proxypass@127.0.0.1:{http_proxy.port}")
+            reset_config()
             provider = ImapProvider(
                 host="imap.test",
                 port=993,
@@ -81,6 +86,7 @@ def test_imap_sync_and_idle_via_http_https_and_socks5h_proxies(
             "127.0.0.1", imap_srv.port, tls_cert_key=(proxy_cert, proxy_key)
         ) as https_proxy:
             monkeypatch.setenv("HTTPS_PROXY", f"https://proxy.local:{https_proxy.port}")
+            reset_config()
             real_getaddrinfo = socket.getaddrinfo
             monkeypatch.setattr(
                 "mail_core.net.dialer.socket.getaddrinfo",
@@ -108,6 +114,7 @@ def test_imap_sync_and_idle_via_http_https_and_socks5h_proxies(
             "mail_core.net.dialer.socket.getaddrinfo",
             lambda host, port, *a: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", int(port)))],
         )
+        reset_config()
         direct_provider = ImapProvider(
             host="imap.test",
             port=imap_srv.port,
@@ -140,6 +147,7 @@ def test_imap_via_socks5_and_socks5h_proxies(tmp_path: Path, monkeypatch: pytest
     ) as socks_srv:
         monkeypatch.setattr("mail_core.net.dialer.socket.getaddrinfo", spy_getaddrinfo)
         monkeypatch.setenv("ALL_PROXY", f"socks5h://u:p@127.0.0.1:{socks_srv.port}")
+        reset_config()
         provider = ImapProvider(
             host="imap.remote-only.test",
             port=993,
@@ -161,6 +169,53 @@ def test_imap_via_socks5_and_socks5h_proxies(tmp_path: Path, monkeypatch: pytest
                 proxy=parse_proxy_url(f"socks5://127.0.0.1:{socks_srv.port}"),
                 security_policy=OutboundSecurityPolicy(allow_private_hosts=False),
                 resolver=lambda *_a: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.50", 993))],
+                bulkhead=None,
+            )
+        assert socks_srv.connects == []
+
+
+def test_plain_socks5_resolves_locally_validates_all_ips_and_connects_by_ip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cert, key = write_self_signed_cert(tmp_path, ["imap.socks5-local.test"], prefix="socks5-local")
+    ctx = client_ssl_context([cert])
+    monkeypatch.setattr("mail_core.providers.imap.ssl.create_default_context", lambda: ctx)
+    monkeypatch.setattr(
+        "mail_core.net.dialer.socket.getaddrinfo",
+        lambda host, port, *args, **kwargs: (
+            [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", int(port)))]
+            if str(host) == "imap.socks5-local.test"
+            else [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", int(port)))]
+        ),
+    )
+    with LoopbackTlsImapServer(cert, key) as imap_srv, LoopbackSocks5Proxy(
+        "127.0.0.1", imap_srv.port
+    ) as socks_srv:
+        provider = ImapProvider(
+            host="imap.socks5-local.test",
+            port=993,
+            username="u",
+            password="p",
+            outbound_proxy=f"socks5://127.0.0.1:{socks_srv.port}",
+            connect_timeout=5.0,
+            bulkhead=None,
+        )
+        assert [f.remote_id for f in provider.list_folders()] == ["INBOX"]
+        assert socks_srv.connects == [(0x01, "8.8.8.8", 993)]
+
+
+def test_plain_socks5_rejects_mixed_dns_before_dialing_proxy():
+    with LoopbackSocks5Proxy("127.0.0.1", 1) as socks_srv:
+        with pytest.raises(NetworkSecurityError, match="private or loopback"):
+            dial_stream(
+                "imap.socks5-mixed.test",
+                993,
+                proxy=parse_proxy_url(f"socks5://127.0.0.1:{socks_srv.port}"),
+                security_policy=OutboundSecurityPolicy(allow_private_hosts=False),
+                resolver=lambda *_a: [
+                    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 993)),
+                    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.50", 993)),
+                ],
                 bulkhead=None,
             )
         assert socks_srv.connects == []
@@ -425,3 +480,115 @@ def test_circuit_open_deferral_preserves_retry_after_without_burning_failure_att
     job.locked_by = "w1"
     reschedule_job(session, job, worker_id="w1", delay_seconds=exc.retry_after_seconds, now=before)
     assert (job.run_after - before).total_seconds() == 45.0
+
+
+def _loopback_resolver(host: str, port: int, *args):
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", int(port)))]
+
+
+def test_dialed_imap_ssl_default_context_verifies_chain_and_hostname(tmp_path: Path, monkeypatch):
+    import ssl
+
+    real_default_context = ssl.create_default_context
+    good_cert, good_key = write_self_signed_cert(tmp_path, ["imap.verify.test"], prefix="verify-good")
+    other_cert, other_key = write_self_signed_cert(tmp_path, ["other.test"], prefix="verify-other")
+    good_ctx = client_ssl_context([good_cert])
+    other_ctx = client_ssl_context([other_cert])
+    policy = OutboundSecurityPolicy(allow_private_hosts=True)
+
+    with LoopbackTlsImapServer(good_cert, good_key) as server:
+        monkeypatch.setattr("mail_core.net.imap_client.ssl.create_default_context", lambda: good_ctx)
+        client = DialedIMAP4_SSL(
+            "imap.verify.test",
+            port=server.port,
+            security_policy=policy,
+            bulkhead=None,
+            resolver=_loopback_resolver,
+        )
+        try:
+            assert b"OK" in client.welcome
+        finally:
+            client.logout()
+
+    with LoopbackTlsImapServer(other_cert, other_key) as server:
+        monkeypatch.setattr("mail_core.net.imap_client.ssl.create_default_context", lambda: other_ctx)
+        with pytest.raises(ssl.SSLCertVerificationError):
+            DialedIMAP4_SSL(
+                "imap.verify.test",
+                port=server.port,
+                security_policy=policy,
+                bulkhead=None,
+                resolver=_loopback_resolver,
+            )
+
+    with LoopbackTlsImapServer(good_cert, good_key) as server:
+        monkeypatch.setattr(
+            "mail_core.net.imap_client.ssl.create_default_context", real_default_context
+        )
+        with pytest.raises(ssl.SSLCertVerificationError):
+            DialedIMAP4_SSL(
+                "imap.verify.test",
+                port=server.port,
+                security_policy=policy,
+                bulkhead=None,
+                resolver=_loopback_resolver,
+            )
+
+
+def _bridge_threads() -> list[threading.Thread]:
+    return [thread for thread in threading.enumerate() if thread.name == "tls-tunnel-bridge"]
+
+
+def _wait_until(predicate, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.02)
+    assert predicate()
+
+
+def _open_fd_count() -> int:
+    return len(os.listdir("/dev/fd"))
+
+
+def test_tls_bridge_write_timeout_closes_both_sides_without_leaks(monkeypatch):
+    monkeypatch.setattr("mail_core.net.tunnel._PUMP_WRITE_TIMEOUT_S", 0.2)
+    before_fds = _open_fd_count()
+    outer, outer_peer = socket.socketpair()
+    outer.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    app = bridge_tls_socket(outer)
+    try:
+        with pytest.raises(OSError):
+            app.sendall(b"x" * (8 * 1024 * 1024))
+        _wait_until(lambda: not _bridge_threads())
+        assert outer.fileno() == -1
+    finally:
+        app.close()
+        outer_peer.close()
+        outer.close()
+        outer.close()
+        app.close()
+    _wait_until(lambda: _open_fd_count() <= before_fds)
+
+
+def test_tls_bridge_inner_and_outer_eof_close_both_sides():
+    before_fds = _open_fd_count()
+
+    outer, outer_peer = socket.socketpair()
+    app = bridge_tls_socket(outer)
+    app.close()
+    _wait_until(lambda: not _bridge_threads())
+    assert outer.fileno() == -1
+    assert outer_peer.recv(1) == b""
+    outer_peer.close()
+
+    outer, outer_peer = socket.socketpair()
+    app = bridge_tls_socket(outer)
+    outer_peer.close()
+    _wait_until(lambda: not _bridge_threads())
+    assert outer.fileno() == -1
+    assert app.recv(1) == b""
+    app.close()
+
+    _wait_until(lambda: _open_fd_count() <= before_fds)

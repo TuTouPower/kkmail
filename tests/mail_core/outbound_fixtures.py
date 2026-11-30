@@ -371,16 +371,32 @@ class LoopbackTlsImapServer:
 class LoopbackHttpsServer:
     """Minimal HTTPS JSON + PNG image server for testing urllib & remote_image_proxy."""
 
-    def __init__(self, cert_path: Path | None, key_path: Path | None) -> None:
+    def __init__(
+        self,
+        cert_path: Path | None,
+        key_path: Path | None,
+        *,
+        redirect_map: dict[str, str] | None = None,
+    ) -> None:
         self.sni_seen: list[str | None] = []
         self.requests: list[str] = []
         self.host_headers: list[str | None] = []
+        self.auth_headers: list[str | None] = []
+        self.redirect_map = dict(redirect_map or {})
         outer = self
 
         class _Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):  # noqa: N802
                 outer.requests.append(self.path)
                 outer.host_headers.append(self.headers.get("Host"))
+                outer.auth_headers.append(self.headers.get("Authorization"))
+                location = outer.redirect_map.get(self.path)
+                if location is not None:
+                    self.send_response(302)
+                    self.send_header("Location", location)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if self.path.endswith(".png"):
                     payload, ctype = VALID_1X1_PNG, "image/png"
                 else:
@@ -394,6 +410,7 @@ class LoopbackHttpsServer:
             def do_POST(self):  # noqa: N802
                 outer.requests.append(self.path)
                 outer.host_headers.append(self.headers.get("Host"))
+                outer.auth_headers.append(self.headers.get("Authorization"))
                 _ = self.rfile.read(int(self.headers.get("Content-Length", "0")))
                 payload = b'{"access_token": "tok-123", "expires_in": 3600}'
                 self.send_response(200)
@@ -460,3 +477,13 @@ class SilentAcceptServer:
                 self.accepted.append(conn)
             except OSError:
                 break
+
+
+def patch_gateway(monkeypatch, fake, *, module: str = "mail_core.providers.oauth"):
+    """Route a test fake through the production gateway call site."""
+
+    def wrapped(req, **kwargs):
+        return fake(req, timeout=kwargs.get("timeout", 60))
+
+    monkeypatch.setattr(f"{module}.urlopen_outbound", wrapped)
+    return wrapped

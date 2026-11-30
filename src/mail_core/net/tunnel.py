@@ -16,6 +16,8 @@ from mail_core.net.policy import validate_hostname_syntax
 from mail_core.net.proxy import ProxyConfig
 
 _MAX_HTTP_CONNECT_HEADER_BYTES = 16 * 1024
+_PUMP_READ_SELECT_TIMEOUT_S = 1.0
+_PUMP_WRITE_TIMEOUT_S = 30.0
 
 _SOCKS5_ERRORS = {
     0x01: "general SOCKS server failure",
@@ -265,7 +267,9 @@ def handshake_socks5(
 def _forward_readable(src: socket.socket, dst: socket.socket) -> bool:
     """Copy available bytes (including OpenSSL pending buffer) from ``src`` to ``dst``.
 
-    Returns False on clean EOF so the bridge tears down cleanly.
+    Returns False on clean EOF or an unrecoverable write failure (including a
+    write timeout when the peer stops reading) so the bridge tears down both
+    sides instead of leaving a blocked pump thread or leaked descriptor.
     """
     while True:
         try:
@@ -274,11 +278,16 @@ def _forward_readable(src: socket.socket, dst: socket.socket) -> bool:
             return True
         if not chunk:
             return False
-        dst.setblocking(True)
         try:
+            dst.settimeout(_PUMP_WRITE_TIMEOUT_S)
             dst.sendall(chunk)
+        except (TimeoutError, OSError):
+            return False
         finally:
-            dst.setblocking(False)
+            try:
+                dst.setblocking(False)
+            except OSError:
+                pass
         if not (isinstance(src, ssl.SSLSocket) and src.pending() > 0):
             return True
 
@@ -302,7 +311,7 @@ def bridge_tls_socket(outer_ssl_sock: ssl.SSLSocket) -> socket.socket:
         sel.register(peer_sock, selectors.EVENT_READ, outer_ssl_sock)
         try:
             while True:
-                for key, _ in sel.select(timeout=1.0):
+                for key, _ in sel.select(timeout=_PUMP_READ_SELECT_TIMEOUT_S):
                     src = key.fileobj
                     dst = key.data
                     if not _forward_readable(src, dst):  # type: ignore[arg-type]
@@ -310,7 +319,7 @@ def bridge_tls_socket(outer_ssl_sock: ssl.SSLSocket) -> socket.socket:
         except OSError:
             pass
         finally:
-            for item in (sel, outer_ssl_sock, peer_sock):
+            for item in (sel, peer_sock, outer_ssl_sock):
                 try:
                     item.close()
                 except OSError:

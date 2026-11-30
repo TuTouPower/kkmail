@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import ipaddress
-import os
 from dataclasses import dataclass
-from typing import Mapping, Sequence
+from typing import TYPE_CHECKING, Sequence
+from urllib.parse import SplitResult, urlsplit
+
+if TYPE_CHECKING:
+    from mail_core.config import MailCoreConfig
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -28,15 +31,15 @@ _EXTRA_BLOCKED_NETWORKS: tuple[IPNetwork, ...] = (
 )
 
 
-def private_hosts_allowed(env: Mapping[str, str] | None = None) -> bool:
+def _config() -> MailCoreConfig:
+    from mail_core.config import get_config
+
+    return get_config()
+
+
+def private_hosts_allowed() -> bool:
     """Return True when local/private targets are explicitly permitted."""
-    source = os.environ if env is None else env
-    return source.get("MAIL_CORE_ALLOW_PRIVATE_HOSTS", "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-        "on",
-    )
+    return bool(_config().allow_private_hosts)
 
 
 def parse_allowed_cidrs(raw: str | None) -> tuple[IPNetwork, ...]:
@@ -56,10 +59,9 @@ def parse_allowed_cidrs(raw: str | None) -> tuple[IPNetwork, ...]:
     return tuple(cidrs)
 
 
-def allowed_cidrs_from_env(env: Mapping[str, str] | None = None) -> tuple[IPNetwork, ...]:
-    """Load operator-approved CIDR exceptions from MAIL_CORE_PROXY_ALLOW_CIDRS."""
-    source = os.environ if env is None else env
-    return parse_allowed_cidrs(source.get("MAIL_CORE_PROXY_ALLOW_CIDRS"))
+def allowed_cidrs_from_config() -> tuple[IPNetwork, ...]:
+    """Load operator-approved CIDR exceptions from configuration."""
+    return parse_allowed_cidrs(_config().proxy_allow_cidrs)
 
 
 def _unwrap_ip_and_check_cidrs(
@@ -145,6 +147,70 @@ def is_syntactic_private_host(
         return False
 
 
+def _parse_ipv4_number(part: str) -> int | None:
+    lowered = part.lower()
+    if lowered.startswith("0x"):
+        digits, base = lowered[2:], 16
+    elif len(part) > 1 and part.startswith("0"):
+        digits, base = part[1:], 8
+    else:
+        digits, base = part, 10
+    if not digits:
+        return 0
+    try:
+        value = int(digits, base)
+    except ValueError:
+        return None
+    return value if value >= 0 else None
+
+
+def parse_numeric_ipv4_literal(host: str) -> ipaddress.IPv4Address | None:
+    """Parse inet_aton-style numeric IPv4 notation into one canonical address.
+
+    System resolvers accept decimal/hex/octal integers and 1-4 dotted parts
+    (``2130706433``, ``0x7f000001``, ``017700000001``, ``127.1``). Both direct
+    dialing and proxy target validation must reason about the canonical address
+    instead of trusting the raw spelling.
+    """
+    cleaned = host.strip().strip("[]").rstrip(".")
+    if not cleaned:
+        return None
+    parts = cleaned.split(".")
+    if len(parts) > 4:
+        return None
+    numbers = [_parse_ipv4_number(part) for part in parts]
+    if any(number is None for number in numbers):
+        return None
+    values = [number for number in numbers if number is not None]
+    if len(values) == 1:
+        value = values[0]
+        if value > 0xFFFFFFFF:
+            return None
+        return ipaddress.IPv4Address(value)
+    if any(number > 255 for number in values[:-1]):
+        return None
+    last_limit = 256 ** (5 - len(values))
+    if values[-1] >= last_limit:
+        return None
+    value = 0
+    for number in values[:-1]:
+        value = (value << 8) | number
+    value = (value << (8 * (5 - len(values)))) | values[-1]
+    if value > 0xFFFFFFFF:
+        return None
+    return ipaddress.IPv4Address(value)
+
+
+def reject_non_canonical_numeric_ipv4(host: str) -> None:
+    """Reject host spellings that only resolve because of legacy IPv4 notation."""
+    cleaned = host.strip().strip("[]")
+    parsed = parse_numeric_ipv4_literal(cleaned)
+    if parsed is not None and cleaned != str(parsed):
+        raise NetworkSecurityError(
+            f"non-canonical numeric IPv4 literal {host!r} is not allowed; use {parsed}"
+        )
+
+
 def validate_hostname_syntax(host: str) -> str:
     """Validate host has no whitespace, control characters, or path delimiters."""
     if not isinstance(host, str):
@@ -156,7 +222,56 @@ def validate_hostname_syntax(host: str) -> str:
         raise NetworkSecurityError("target host is empty")
     if any(ch.isspace() or ord(ch) < 32 or ch in ("/", "\\", "@") for ch in cleaned):
         raise NetworkSecurityError(f"target host contains invalid characters: {host!r}")
+    reject_non_canonical_numeric_ipv4(cleaned)
     return cleaned
+
+
+def validate_http_url(
+    url: str,
+    *,
+    policy: OutboundSecurityPolicy | None = None,
+    reject_private_syntax: bool = True,
+) -> SplitResult:
+    """Statically validate an absolute HTTP(S) URL without DNS resolution.
+
+    Rejects non-HTTP schemes, userinfo, missing/invalid hosts, illegal ports and
+    (by default) syntactically private/loopback targets. Address-level policy is
+    enforced again at dial time; this function never opens a socket.
+    """
+    if not isinstance(url, str):
+        raise NetworkSecurityError("URL must be a string")
+    trimmed = url.strip()
+    if not trimmed:
+        raise NetworkSecurityError("URL is empty")
+    try:
+        parts = urlsplit(trimmed)
+    except ValueError as exc:
+        raise NetworkSecurityError(f"invalid URL: {exc}") from exc
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https"):
+        raise NetworkSecurityError(f"unsupported URL scheme {parts.scheme!r}; only http and https are allowed")
+    if parts.username is not None or parts.password is not None:
+        raise NetworkSecurityError("URL userinfo credentials are not allowed")
+    host = parts.hostname or ""
+    if not host:
+        raise NetworkSecurityError("URL host is missing")
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise NetworkSecurityError(f"invalid URL port: {exc}") from exc
+    if port is not None and not 1 <= port <= 65535:
+        raise NetworkSecurityError(f"URL port out of range: {port}")
+    cleaned = validate_hostname_syntax(host)
+    active_policy = policy or OutboundSecurityPolicy.from_config()
+    if (
+        reject_private_syntax
+        and not active_policy.allow_private_hosts
+        and is_syntactic_private_host(cleaned, allow_cidrs=active_policy.allow_cidrs)
+    ):
+        raise NetworkSecurityError(
+            f"target host {host!r} is a private or loopback address (SSRF protection)"
+        )
+    return parts
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,22 +280,21 @@ class OutboundSecurityPolicy:
 
     allow_private_hosts: bool = False
     allow_cidrs: tuple[IPNetwork, ...] = ()
+    require_local_address_validation: bool = False
 
     @classmethod
-    def from_env(
+    def from_config(
         cls,
-        env: Mapping[str, str] | None = None,
+        config: MailCoreConfig | None = None,
         *,
-        allow_private_hosts: bool | None = None,
-        allow_cidrs: Sequence[IPNetwork] | None = None,
+        require_local_address_validation: bool = False,
     ) -> OutboundSecurityPolicy:
-        resolved_private = (
-            private_hosts_allowed(env) if allow_private_hosts is None else bool(allow_private_hosts)
+        active = config or _config()
+        return cls(
+            allow_private_hosts=bool(active.allow_private_hosts),
+            allow_cidrs=parse_allowed_cidrs(active.proxy_allow_cidrs),
+            require_local_address_validation=require_local_address_validation,
         )
-        resolved_cidrs = (
-            allowed_cidrs_from_env(env) if allow_cidrs is None else tuple(allow_cidrs)
-        )
-        return cls(allow_private_hosts=resolved_private, allow_cidrs=resolved_cidrs)
 
     def validate_resolved_ips(self, ips: Sequence[str], *, host: str) -> list[str]:
         """Validate every resolved IP before dialing any socket (prevents mixed-DNS SSRF)."""

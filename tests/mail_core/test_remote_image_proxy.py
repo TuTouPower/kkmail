@@ -5,13 +5,17 @@ from __future__ import annotations
 import io
 import ipaddress
 import os
+import socket
+import threading
 import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
 
 from mail_core.api.app import app
+from mail_core.config import reset_config
 from mail_core.db.session import get_session_factory
 from mail_core.mail.application.remote_images import (
     allow_message_remote_images,
@@ -23,14 +27,12 @@ from mail_core.security.remote_image_proxy import (
     CONNECT_TIMEOUT_SECONDS,
     MAX_IMAGE_BYTES,
     MAX_REDIRECTS,
-    MAX_SVG_BYTES,
     READ_TIMEOUT_SECONDS,
     RemoteImageFetchError,
     RemoteImageSizeLimitError,
     RemoteImageTimeoutError,
     SSRFSecurityError,
     UnsupportedImageFormatError,
-    _connect_with_fallback,
     build_remote_image_proxy_url,
     detect_safe_image_mime,
     extract_remote_image_urls,
@@ -38,7 +40,6 @@ from mail_core.security.remote_image_proxy import (
     is_safe_ip,
     sign_remote_image_proxy_token,
     validate_remote_url,
-    validate_svg_payload,
     verify_remote_image_proxy_token,
 )
 
@@ -138,16 +139,20 @@ def test_validate_remote_url() -> None:
         validate_remote_url("https://example.com/" + "a" * 2100)
 
 
+def test_validate_remote_url_rejects_out_of_range_port_as_security_error() -> None:
+    with pytest.raises(SSRFSecurityError, match="invalid URL port"):
+        validate_remote_url("http://example.com:99999/pic.png")
+
+
 def test_detect_safe_image_mime() -> None:
     assert detect_safe_image_mime(PNG_BYTES) == "image/png"
     assert detect_safe_image_mime(JPEG_BYTES) == "image/jpeg"
     assert detect_safe_image_mime(GIF_BYTES) == "image/gif"
     assert detect_safe_image_mime(WEBP_BYTES) == "image/webp"
 
-    # t069 AC-007 supersedes the old "reject all SVG" expectation: static SVG is
-    # a valid bitmap-free image and is now classified, then safety-scanned by
-    # validate_svg_payload. The old two SVG rejection assertions are removed with
-    # the new semantics; SVG safety is covered by the dedicated tests below.
+    # t106 AC-007: SVG is never classified or proxied; all SVG responses are 415.
+    assert detect_safe_image_mime(b'<svg xmlns="http://www.w3.org/2000/svg"></svg>') is None
+    assert detect_safe_image_mime(b'<?xml version="1.0"?><svg></svg>') is None
 
     # Reject HTML, scripts, executables
     assert detect_safe_image_mime(b"<!doctype html><html>") is None
@@ -303,143 +308,6 @@ def test_fetch_safe_remote_image_fake_mime_rejected() -> None:
     assert detect_safe_image_mime(html_bytes) is None
 
 
-def test_detect_svg_mime() -> None:
-    assert detect_safe_image_mime(b'<svg xmlns="http://www.w3.org/2000/svg"></svg>') == "image/svg+xml"
-    assert detect_safe_image_mime(b'<?xml version="1.0"?>\n<svg viewBox="0 0 1 1"></svg>') == "image/svg+xml"
-    assert detect_safe_image_mime(b'\xef\xbb\xbf  <svg xmlns="http://www.w3.org/2000/svg"/>') == "image/svg+xml"
-
-
-def test_validate_svg_payload_accepts_static_svg() -> None:
-    validate_svg_payload(b'<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>')
-    validate_svg_payload(
-        b'<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,AA=="/></svg>'
-    )
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [
-        b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
-        b'<svg onload="alert(1)"></svg>',
-        b'<svg><foreignObject><body xmlns="http://www.w3.org/1999/xhtml"></body></foreignObject></svg>',
-        b'<svg><image href="https://evil.example/x.png"/></svg>',
-        b'<svg><use xlink:href="https://evil.example/x.svg#a"/></svg>',
-        b'<svg><iframe src="https://evil.example"></iframe></svg>',
-        b'<svg><a xlink:href="javascript:alert(1)"><text>x</text></a></svg>',
-    ],
-)
-def test_validate_svg_payload_rejects_dangerous_content(payload: bytes) -> None:
-    with pytest.raises(UnsupportedImageFormatError):
-        validate_svg_payload(payload)
-
-
-def test_validate_svg_payload_rejects_oversized_svg() -> None:
-    payload = b'<svg xmlns="http://www.w3.org/2000/svg">' + b" " * (MAX_SVG_BYTES + 1) + b"</svg>"
-    with pytest.raises(UnsupportedImageFormatError, match="SVG exceeds"):
-        validate_svg_payload(payload)
-
-
-def test_connect_falls_back_across_safe_ips_ipv4_first() -> None:
-    attempted: list[str] = []
-    sentinel = object()
-
-    def fake_connector(address: tuple[str, int], timeout: float) -> object:
-        attempted.append(address[0])
-        if address[0] != "93.184.216.34":
-            raise OSError("unreachable")
-        return sentinel
-
-    result = _connect_with_fallback(
-        ["2001:db8::1", "203.0.113.9", "93.184.216.34"],
-        443,
-        5.0,
-        connector=fake_connector,
-    )
-    assert result is sentinel
-    assert attempted == ["203.0.113.9", "93.184.216.34"]
-
-
-def test_connect_timeout_maps_to_timeout_error() -> None:
-    def fake_connector(address: tuple[str, int], timeout: float) -> object:
-        raise TimeoutError("timed out")
-
-    with pytest.raises(RemoteImageTimeoutError):
-        _connect_with_fallback(["93.184.216.34"], 443, 5.0, connector=fake_connector)
-
-
-def test_connect_all_ips_unreachable_maps_to_fetch_error() -> None:
-    def fake_connector(address: tuple[str, int], timeout: float) -> object:
-        raise OSError("network unreachable")
-
-    with pytest.raises(RemoteImageFetchError):
-        _connect_with_fallback(["93.184.216.34", "2001:db8::1"], 443, 5.0, connector=fake_connector)
-
-
-def test_connect_shares_total_budget_across_attempts(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = {"now": 0.0}
-    monkeypatch.setattr(
-        "mail_core.security.remote_image_proxy.time.monotonic", lambda: clock["now"]
-    )
-    attempted: list[float] = []
-
-    def fake_connector(address: tuple[str, int], timeout: float) -> object:
-        attempted.append(timeout)
-        clock["now"] += timeout
-        raise TimeoutError("timed out")
-
-    with pytest.raises(RemoteImageTimeoutError):
-        _connect_with_fallback(
-            ["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"], 443, 15.0, connector=fake_connector
-        )
-
-    # Three 5s attempts exhaust the 15s budget; the fourth IP is never tried.
-    assert attempted == [5.0, 5.0, 5.0]
-    assert sum(attempted) == 15.0
-
-
-def test_connect_last_attempt_uses_remaining_budget(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = {"now": 0.0}
-    monkeypatch.setattr(
-        "mail_core.security.remote_image_proxy.time.monotonic", lambda: clock["now"]
-    )
-    attempted: list[float] = []
-
-    def fake_connector(address: tuple[str, int], timeout: float) -> object:
-        attempted.append(timeout)
-        clock["now"] += 4.0
-        raise OSError("refused")
-
-    with pytest.raises(RemoteImageFetchError):
-        _connect_with_fallback(
-            ["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"], 443, 15.0, connector=fake_connector
-        )
-
-    # Budget shrinks per attempt: 5, 5, 5, then only the remaining 3s.
-    assert attempted == [5.0, 5.0, 5.0, 3.0]
-
-
-def test_connect_success_short_circuits_budget(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = {"now": 0.0}
-    monkeypatch.setattr(
-        "mail_core.security.remote_image_proxy.time.monotonic", lambda: clock["now"]
-    )
-    sentinel = object()
-    attempted: list[str] = []
-
-    def fake_connector(address: tuple[str, int], timeout: float) -> object:
-        attempted.append(address[0])
-        if address[0] == "2.2.2.2":
-            return sentinel
-        clock["now"] += 5.0
-        raise TimeoutError("timed out")
-
-    assert (
-        _connect_with_fallback(
-            ["2.2.2.2", "1.1.1.1", "3.3.3.3"], 443, 15.0, connector=fake_connector
-        )
-        is sentinel
-    )
-    assert attempted == ["2.2.2.2"]
 
 
 
@@ -598,3 +466,38 @@ def test_remote_image_proxy_sender_allowlist_and_revocation(monkeypatch: pytest.
     # AC-006: Immediate real-time revocation -> 403 Forbidden
     revoked_resp = client.get(f"/api/mail/messages/{msg_id}/remote-images?url={img_url}&token={token}")
     assert revoked_resp.status_code == 403
+
+
+def test_svg_response_is_rejected_with_415_semantics(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _SvgHandler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            payload = b'<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>'
+            self.send_response(200)
+            self.send_header("Content-Type", "image/svg+xml")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            return
+
+    monkeypatch.setenv("MAIL_CORE_ALLOW_PRIVATE_HOSTS", "1")
+    reset_config()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _SvgHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    real_create = socket.create_connection
+
+    def route_standard_http(address: tuple[str, int], timeout: float):
+        if address == ("127.0.0.1", 80):
+            return real_create(("127.0.0.1", server.server_address[1]), timeout=timeout)
+        raise AssertionError(f"unexpected dial {address}")
+
+    try:
+        monkeypatch.setattr("mail_core.net.dialer._default_connector", route_standard_http)
+        with pytest.raises(UnsupportedImageFormatError):
+            fetch_safe_remote_image("http://127.0.0.1/icon.svg")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

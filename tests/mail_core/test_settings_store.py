@@ -209,3 +209,33 @@ def test_build_provider_logs_timeout_lookup_failure_with_account_context(
     assert f"account id={account_id}" in caplog.text
     assert "RuntimeError" in caplog.text
     assert "top-secret" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "file:///etc/passwd",
+        "ftp://translate.example.test/v1",
+        "https://user:pass@translate.example.test/v1",
+        "https://translate.example.test:99999/v1",
+        "http://127.0.0.1/v1",
+        "http://127.1/v1",
+        "http://2130706433/v1",
+        "http://[::1",
+    ],
+)
+def test_update_settings_rejects_invalid_translation_endpoint(endpoint):
+    session = MagicMock()
+    with pytest.raises(ValueError, match="invalid translation_endpoint"):
+        update_public_settings(session, {"translation_endpoint": endpoint})
+
+
+def test_update_settings_normalizes_valid_translation_endpoint():
+    session = MagicMock()
+    session.get.return_value = None
+    session.scalars.return_value.all.return_value = []
+    update_public_settings(
+        session, {"translation_endpoint": "  https://translate.example.test/v1  "}
+    )
+    stored = [call.args[0] for call in session.add.call_args_list]
+    assert stored and stored[0].value == "https://translate.example.test/v1"

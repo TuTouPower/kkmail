@@ -34,16 +34,16 @@ t089 建立统一出站 Dialer 后仍保留两条传输路径：`urlopen_outboun
 
 <!-- /规范 -->
 
-- [ ] AC-001：OAuth token、翻译、Graph/HTTP provider、远程图片代理全部经统一出站网关并强制 `OutboundSecurityPolicy`；无代理直连访问 `http://127.0.0.1` 返回安全错误而不是实际拨号；`file://` 与其它非 http(s) scheme 被拒绝；图片路径仍保持 direct-only（不使用任何代理）。
-- [ ] AC-002：代理模式按信任边界验收：直连与 SOCKS5 校验全部解析地址；HTTP CONNECT/SOCKS5h 只允许显式受信代理，拒绝私网/回环语法目标与非规范 IPv4；需要本地地址保证的策略在代理解析模式下 fail-closed。受控 DNS/代理分别覆盖直连、SOCKS5、CONNECT、SOCKS5h。
-- [ ] AC-003：翻译端点设置在写入与服务创建时执行同一静态校验：拒绝 `file://`、含 userinfo 的 URL 与非法 scheme/端口；存量 DB/环境端点在使用时同样拒绝非法目标；非法配置不会发起任何出站请求。
-- [ ] AC-004：`outbound_connect_timeout_s`、`outbound_per_attempt_timeout_s`、`allow_private_hosts` 通过程序化配置注入后真实改变拨号行为；账号级 explicit proxy、`MAIL_CORE_OUTBOUND_PROXY`、标准环境代理、`NO_PROXY`/`MAIL_CORE_NO_PROXY`、`proxy_mode=direct`、`MAIL_CORE_PROXY_ALLOW_CIDRS` 的优先级有参数化测试；net 层不存在绕过配置的环境变量直读。
-- [ ] AC-005：`DialedIMAP4_SSL(host)` 未显式传入上下文时执行证书链与主机名校验；受信且名称匹配成功、受信但名称不符失败、非受信自签失败三种对照均覆盖。
-- [ ] AC-006：HTTPS 代理隧道在代理停止读取且任一侧关闭后，泵线程在可判定时限内退出，peer/outer 套接字均关闭；内侧先 EOF、外侧先 EOF、重复关闭三种场景下线程与 fd 计数不增长。
-- [ ] AC-007：所有 SVG 响应返回 415，服务端不再调用 SVG 静态扫描或放行 SVG；active spec 的 MIME 支持列表与 415 契约同步更新。
-- [ ] AC-008：后端完整 PG 套件、网络定向测试与项目门禁全量通过；门禁命令与取证口径按 `docs/blueprint/testing.md` 与本 task 测试策略执行。
-- [ ] AC-009：重定向每一跳重新校验 scheme/host/port/代理/安全策略；跨源重定向剥离 `Authorization`；非法端口或 https→http 降级被拒绝；首跳合法、后续跳非法的请求不完成最终连接。
-- [ ] AC-010：设置写入与使用端区分静态 URL 校验和建连时地址校验；静态合法但解析到私网的存量端点在使用时返回安全错误且无实际拨号；两类错误可区分。
+- [x] AC-001：OAuth token、翻译、Graph/HTTP provider、远程图片代理全部经统一出站网关并强制 `OutboundSecurityPolicy`；无代理直连访问 `http://127.0.0.1` 返回安全错误而不是实际拨号；`file://` 与其它非 http(s) scheme 被拒绝；图片路径仍保持 direct-only（不使用任何代理）。
+- [x] AC-002：代理模式按信任边界验收：直连与 SOCKS5 校验全部解析地址；HTTP CONNECT/SOCKS5h 只允许显式受信代理，拒绝私网/回环语法目标与非规范 IPv4；需要本地地址保证的策略在代理解析模式下 fail-closed。受控 DNS/代理分别覆盖直连、SOCKS5、CONNECT、SOCKS5h。
+- [x] AC-003：翻译端点设置在写入与服务创建时执行同一静态校验：拒绝 `file://`、含 userinfo 的 URL 与非法 scheme/端口；存量 DB/环境端点在使用时同样拒绝非法目标；非法配置不会发起任何出站请求。
+- [x] AC-004：`outbound_connect_timeout_s`、`outbound_per_attempt_timeout_s`、`allow_private_hosts` 通过程序化配置注入后真实改变拨号行为；账号级 explicit proxy、`MAIL_CORE_OUTBOUND_PROXY`、标准环境代理、`NO_PROXY`/`MAIL_CORE_NO_PROXY`、`proxy_mode=direct`、`MAIL_CORE_PROXY_ALLOW_CIDRS` 的优先级有参数化测试；net 层不存在绕过配置的环境变量直读。
+- [x] AC-005：`DialedIMAP4_SSL(host)` 未显式传入上下文时执行证书链与主机名校验；受信且名称匹配成功、受信但名称不符失败、非受信自签失败三种对照均覆盖。
+- [x] AC-006：HTTPS 代理隧道在代理停止读取且任一侧关闭后，泵线程在可判定时限内退出，peer/outer 套接字均关闭；内侧先 EOF、外侧先 EOF、重复关闭三种场景下线程与 fd 计数不增长。
+- [x] AC-007：所有 SVG 响应返回 415，服务端不再调用 SVG 静态扫描或放行 SVG；active spec 的 MIME 支持列表与 415 契约同步更新。
+- [x] AC-008：后端完整 PG 套件、网络定向测试与项目门禁全量通过；门禁命令与取证口径按 `docs/blueprint/testing.md` 与本 task 测试策略执行。
+- [x] AC-009：重定向每一跳重新校验 scheme/host/port/代理/安全策略；跨源重定向剥离 `Authorization`；非法端口或 https→http 降级被拒绝；首跳合法、后续跳非法的请求不完成最终连接。
+- [x] AC-010：设置写入与使用端区分静态 URL 校验和建连时地址校验；静态合法但解析到私网的存量端点在使用时返回安全错误且无实际拨号；两类错误可区分。
 
 ### 可测试性声明
 

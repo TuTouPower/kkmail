@@ -36,7 +36,7 @@ kkmail 是基于 `mail-core` 的现代化自托管多账号邮件客户端，采
 
 - **统一出站传输与协议适配 (`src/mail_core/net/`, `src/mail_core/sync/`, `src/mail_core/providers/`)**：
 
-    - 出站传输层 (`src/mail_core/net/`, t089)：集中提供代理策略解析（`MAIL_CORE_OUTBOUND_PROXY` / `MAIL_CORE_NO_PROXY`、`HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` 及账号级 `outbound_proxy` / `proxy_mode` 覆盖）、HTTP/HTTPS `CONNECT` 与 SOCKS5/SOCKS5h 隧道握手、直连 Pin-IP SSRF 防护（消除构建期 DNS TOCTOU 与建连后 `getpeername()` 检查，受信任回环/私网代理端点不被误拦；远程图片代理 `remote_image_proxy.py` 复用直连双栈原语并维持强制禁代理契约）、两段式超时控制（建连总预算默认 10s / 单尝试 5s 与握手后 I/O 超时 60s 分离，IPv4 优先且保留远端 `TimeoutError` 不被本地 `ENETUNREACH` 掩盖）及共享 `EndpointBulkhead` 端点负缓存熔断隔离（冷却期内快速失败且在持槽前拒绝或即时释放 `ConnectionPermit`，防止单一受阻域名拖垮全局 8 槽池）。
+    - 出站传输层 (`src/mail_core/net/`, t089/t106)：所有 HTTP(S) 出站（OAuth token、翻译、Graph/HTTP provider、远程图片代理）强制经 `urlopen_outbound` → `dial_stream` 单一网关，无 stdlib 回退、无第三套图片出站实现；集中提供代理策略解析（`MAIL_CORE_OUTBOUND_PROXY` / `MAIL_CORE_NO_PROXY`、`HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` 及账号级 `outbound_proxy` / `proxy_mode` 覆盖，配置由 `MailCoreConfig` 统一注入）、HTTP/HTTPS `CONNECT` 与 SOCKS5/SOCKS5h 隧道握手、直连 Pin-IP SSRF 防护（消除构建期 DNS TOCTOU 与建连后 `getpeername()` 检查，受信任回环/私网代理端点不被误拦；远程图片代理固定 direct-only 并复用同一网关）、非规范数字 IPv4 统一拒绝、每跳重定向重新校验与跨源 `Authorization` 剥离、两段式超时控制（配置化建连总预算 / 单尝试与握手后 I/O 超时分离，IPv4 优先且保留远端 `TimeoutError` 不被本地 `ENETUNREACH` 掩盖）及共享 `EndpointBulkhead` 端点负缓存熔断隔离（冷却期内快速失败且在持槽前拒绝或即时释放 `ConnectionPermit`，防止单一受阻域名拖垮全局 8 槽池）。`DialedIMAP4_SSL` 默认创建安全 TLS 上下文；HTTPS 代理桥泵线程写侧有界超时并在任一侧关闭时回收双侧套接字。
     - 适配器：IMAP（同步、`open_idle_session` 与批操作统一通过 `DialedIMAP4` / `DialedIMAP4_SSL` 走出站建连原语，带 TLS SNI 校验与特殊文件夹转义；`\NonExistent` 过滤，`\Noselect` 保留为 `selectable=false` 的树节点且不排邮件同步任务；Gmail 账号下 `\All` 与 `\Important` 等虚拟全量标签建模为 `kind=view` 的派生只读视图，不进入同步队列；常规 FETCH 携带 `X-GM-LABELS`，标签成员落为 `message_locations`，视图计数与列表由物理目录位置投影得到（t086）；RFC 6154 支持 `\All` / `\Flagged` / `\Important` 分别映射为 `all` / `flagged` / `important`，已知角色匹配剥离 `[Gmail]/` 前缀；目录生命周期拆分为正交的 `kind` / `selectable` / `remote_state`，支持账号切语言等场景下单一系统角色的 1-to-1 原位重绑并统一收敛缺失 `container`/`view` 为 `remote_state='missing'`，t092）、Microsoft Graph v1.0（复用同一显式代理策略解析器，well-known 收件箱别名与子目录递归；默认共享 OAuth JSON transport 对 GET/HEAD 的 503/504、网络断连与 TLS EOF 最多重试 3 次，等待按 1/2/3 秒线性递增；正数 `Retry-After` 可覆盖 503/504 等待，最高 10 秒，其他方法不重放）。
     - 并发保护与容错：基于数据库的租约锁 (`AccountSyncLease`) 与递增 fencing token；Worker 捕获瞬态网络超时（`TimeoutError`、`SSLEOFError` 等）进行指数退避重试，未达重试上限时不污染账户为 `failed` 状态。
     - 同步分批：`sync_folder_metadata` 默认单任务最大页数控制在 10 页（约 500 封），避免大目录单次长时间霸占连接与 Worker 队列。
@@ -177,7 +177,7 @@ Microsoft Graph 同时提供授权码 + PKCE 和设备码流程，复用相同 `
     - 每次代理请求实时核验目标邮件在数据库中的放行状态（单封放行或发件人白名单），撤销白名单立即生效（403）；
     - 严密 SSRF 防护门禁：严格排除私网、回环、链路本地、云元数据（169.254.169.254）、CGNAT、保留段与 IPv4-mapped IPv6；直连安全 IP 且保留 TLS SNI 证书核验，彻底免疫 DNS Rebinding；限制最多 3 跳重定向且逐跳重新安全核验；
     - 多 IP 回退：DNS 解析出的全部安全 IP 按 IPv4 优先逐个尝试连接，单个 IP 不可达（如容器无 IPv6 出口）不直接失败；整次连接共享 15s 总预算，每个 IP 实际超时取「5s 单 IP 上限」与「剩余预算」的较小值，预算耗尽立即停止并归入超时（504）；
-    - 资源边界与魔数核验：限制最大读取 10 MiB（超限立即断开）、5s 连接 / 15s 总读取超时；按真实文件头校验 PNG/JPEG/GIF/WebP，SVG 仅在静态安全扫描通过后放行（拒绝脚本、事件处理器、外部引用与嵌入对象，上限 64 KiB），HTML/JS/可执行格式一律 415；
+    - 资源边界与魔数核验：限制最大读取 10 MiB（超限立即断开）、5s 连接 / 15s 总读取超时；按真实文件头校验 PNG/JPEG/GIF/WebP；所有 SVG 响应一律 415，服务端不保留静态扫描放行路径；HTML/JS/可执行格式一律 415；
     - 错误分类：非法目标 400、Token 无效 401、未放行 403、消息不存在 404、上游非 2xx/DNS/连接/TLS 失败 502、连接或读取超时 504、超限 413、格式拒绝 415；响应体不回显内部 IP 或异常栈。
 3. **正文外链 URL 代理重写**：
     - 服务端详情接口在已放行状态下按 HTML5 属性语义提取正文外链 URL（支持无引号/单双引号、字符引用解码、协议相对补全、大小写不敏感，覆盖 `img[src]` 与行内 style `url(...)`），签发 `remote_images: [{ url, proxy_url }]`（上限 200 个）；

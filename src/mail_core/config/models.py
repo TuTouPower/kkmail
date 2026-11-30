@@ -31,6 +31,10 @@ class MailCoreConfig:
     proxy_headers: bool = False
     outbound_proxy: str | None = None
     no_proxy: str | None = None
+    standard_http_proxy: str | None = None
+    standard_https_proxy: str | None = None
+    standard_all_proxy: str | None = None
+    proxy_allow_cidrs: str = ""
     outbound_connect_timeout_s: float = 10.0
     outbound_per_attempt_timeout_s: float = 5.0
     outbound_circuit_failure_threshold: int = 2
@@ -221,5 +225,23 @@ class MailCoreConfig:
                 raise ConfigError("translation_enabled requires MAIL_CORE_TRANSLATION_MODEL")
             if not self.translation_api_key_ref.strip():
                 raise ConfigError("translation_enabled requires MAIL_CORE_TRANSLATION_API_KEY_REF")
+            self._validate_translation_endpoint()
 
         self._validate_outbound_settings()
+
+    def _validate_translation_endpoint(self) -> None:
+        from mail_core.net.policy import (
+            NetworkSecurityError,
+            OutboundSecurityPolicy,
+            parse_allowed_cidrs,
+            validate_http_url,
+        )
+
+        policy = OutboundSecurityPolicy(
+            allow_private_hosts=self.allow_private_hosts,
+            allow_cidrs=parse_allowed_cidrs(self.proxy_allow_cidrs),
+        )
+        try:
+            validate_http_url(self.translation_endpoint, policy=policy)
+        except NetworkSecurityError as exc:
+            raise ConfigError(f"invalid translation_endpoint: {exc}") from exc

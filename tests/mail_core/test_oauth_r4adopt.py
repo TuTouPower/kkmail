@@ -8,6 +8,8 @@ import time
 
 import pytest
 
+from tests.mail_core.outbound_fixtures import patch_gateway
+
 from mail_core.security.credentials import DictCredentialStore, credential_edit
 from mail_core.providers.oauth import OAuthTokenClient
 
@@ -158,9 +160,8 @@ def test_a187_json_response_over_limit_raises_provider_error(monkeypatch):
     from mail_core.providers.oauth import urllib_json_request
 
     monkeypatch.setattr(oauth_mod, "MAX_JSON_RESPONSE_BYTES", 8)
-    monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
+    patch_gateway(
+        monkeypatch,
         lambda req, timeout=60: _FakeHttpResponse(b'{"value": "0123456789abcdef"}'),
     )
     with pytest.raises(ProviderHttpError):
@@ -175,9 +176,8 @@ def test_a187_mime_value_response_over_limit_raises_provider_error(monkeypatch):
     from mail_core.providers.oauth import urllib_json_request
 
     monkeypatch.setattr(oauth_mod, "MAX_MIME_RESPONSE_BYTES", 8)
-    monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
+    patch_gateway(
+        monkeypatch,
         lambda req, timeout=60: _FakeHttpResponse(b"x" * 64, content_type="message/rfc822"),
     )
     with pytest.raises(ProviderHttpError):
@@ -191,17 +191,15 @@ def test_a187_responses_under_limit_still_parse(monkeypatch):
 
     from mail_core.providers.oauth import urllib_json_request
 
-    monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
+    patch_gateway(
+        monkeypatch,
         lambda req, timeout=60: _FakeHttpResponse(b'{"ok": true}'),
     )
     assert urllib_json_request("GET", "https://graph.microsoft.com/v1.0/me", _sleep_fn=lambda _s: None) == {
         "ok": True
     }
-    monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
+    patch_gateway(
+        monkeypatch,
         lambda req, timeout=60: _FakeHttpResponse(b"mime-body", content_type="message/rfc822"),
     )
     result = urllib_json_request(
@@ -238,7 +236,7 @@ def test_a249_token_post_429_raises_rate_limited_with_retry_after(monkeypatch):
         calls.append(req)
         raise _http_error(429, b'{"error":"slow_down"}', {"Retry-After": "30"})
 
-    monkeypatch.setattr(urllib.request, "urlopen", limited)
+    patch_gateway(monkeypatch, limited)
     with pytest.raises(RateLimitedError) as caught:
         default_urllib_token_post("POST", _TOKEN_URI, {"grant_type": "refresh_token"}, _sleep_fn=lambda _s: None)
     assert caught.value.status == 429
@@ -260,7 +258,7 @@ def test_a249_token_post_503_retries_then_succeeds(monkeypatch):
             raise _http_error(503, b'{"error":"unavailable"}', {"Retry-After": "2"})
         return _FakeHttpResponse(b'{"access_token": "at-ok", "expires_in": 3600}')
 
-    monkeypatch.setattr(urllib.request, "urlopen", flaky)
+    patch_gateway(monkeypatch, flaky)
     result = default_urllib_token_post(
         "POST", _TOKEN_URI, {"grant_type": "refresh_token"}, _sleep_fn=sleeps.append
     )
@@ -282,7 +280,7 @@ def test_a249_token_post_503_exhausts_retries_as_provider_error(monkeypatch):
         calls.append(req)
         raise _http_error(503, b'{"error":"unavailable"}')
 
-    monkeypatch.setattr(urllib.request, "urlopen", down)
+    patch_gateway(monkeypatch, down)
     with pytest.raises(ProviderHttpError) as caught:
         default_urllib_token_post(
             "POST", _TOKEN_URI, {"grant_type": "refresh_token"}, _sleep_fn=sleeps.append
@@ -302,9 +300,8 @@ def test_a291_get_invalid_json_raises_provider_http_error(monkeypatch):
     from mail_core.providers.http import AmbiguousOutcomeError, ProviderHttpError
     from mail_core.providers.oauth import urllib_json_request
 
-    monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
+    patch_gateway(
+        monkeypatch,
         lambda req, timeout=60: _FakeHttpResponse(b"this is not json{{{"),
     )
     with pytest.raises(ProviderHttpError) as caught:
@@ -321,9 +318,8 @@ def test_a291_non_idempotent_invalid_json_raises_ambiguous_outcome(monkeypatch, 
     from mail_core.providers.http import AmbiguousOutcomeError
     from mail_core.providers.oauth import urllib_json_request
 
-    monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
+    patch_gateway(
+        monkeypatch,
         lambda req, timeout=60: _FakeHttpResponse(b"<html>proxy page</html>"),
     )
     # First byte is not {/[ and content-type is JSON, so this still goes
