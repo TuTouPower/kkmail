@@ -453,7 +453,7 @@ const MessageReader = memo(function MessageReader() {
           targetLang: '',
           engine: 'browser',
           error: notConfigured
-            ? '端侧翻译不可用，且未配置翻译服务。可在「设置 → 通用 → 翻译服务」填写端点与模型后重试，或在支持端侧翻译的浏览器中使用。'
+            ? '浏览器翻译不可用，且未配置服务端翻译。阅读页右上角「翻译」按钮可直接测试；也可在「设置 → 通用 → 翻译服务」配置服务端翻译或检查浏览器是否支持内置翻译。'
             : '翻译失败，请重试。',
           notConfigured,
           progress: null,
@@ -581,7 +581,6 @@ const MessageReader = memo(function MessageReader() {
             {detail && body && showingTranslation && (
               <span data-ui="MR15" className="reader-translation-lang">
                 译文 · {currentTranslation!.targetLang === 'zh-CN' ? '简体中文' : currentTranslation!.targetLang}
-                {currentTranslation!.engine === 'browser' ? ' · 本机' : ' · 服务'}
               </span>
             )}
           </div>

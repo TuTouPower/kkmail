@@ -5,6 +5,7 @@ import { api, type AccountSummary, type SyncRequestOut } from '../api/client'
 import { syncFailureDetail, waitForSyncRequests } from '../api/sync'
 import { fetchAccounts, fetchGroups, queryKeys, resetGroupMailQueries, resetMailListQueries } from '../api/queries'
 import { fetchAllowedSenders, removeAllowedSender } from '../api/mailCore'
+import { checkBrowserTranslation, type BrowserTranslationCheck } from '../lib/browserTranslation'
 import { useMailStore } from '../store/mailStore'
 import { formatShortcut, getDefaultShortcut } from '../lib/ui_shortcut'
 import { confirmAction, errorMessage } from '../lib/actions'
@@ -116,6 +117,8 @@ export default function SettingsPage({
   const [editingGroup, setEditingGroup] = useState<string | null>(null)
   const [rename, setRename] = useState('')
   const [draft, setDraft] = useState<Record<string, string>>({})
+  const [translationCheck, setTranslationCheck] = useState<BrowserTranslationCheck | null>(null)
+  const [translationChecking, setTranslationChecking] = useState(false)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -628,7 +631,19 @@ export default function SettingsPage({
                 void run('general', '保存设置', async () => { await api.updateSettings(patch); await qc.invalidateQueries({ queryKey: queryKeys.settings }); setDraft({}) }, '设置已保存')
               }}><fieldset disabled={pendingGeneral || !settingsQuery.isSuccess}><div className="settings-fields"><label className="settings-field" htmlFor="settings-timezone"><span>时区</span><Combobox id="settings-timezone" value={timezone} onChange={value => setDraft(current => ({ ...current, app_timezone: value }))} placeholder="Asia/Shanghai" options={['Asia/Shanghai', 'Asia/Tokyo', 'America/New_York', 'Europe/London', 'UTC'].map(value => ({ value, label: '' }))} /><small>使用 IANA 时区名称</small></label><label className="settings-field" htmlFor="settings-timeout"><span>拉信超时（秒）</span><input id="settings-timeout" type="number" step="any" value={timeoutSeconds} onChange={event => setDraft(current => ({ ...current, mail_fetch_timeout_seconds: event.target.value }))} placeholder="30" /><small>单次网络请求的等待上限（未设置时默认 30 秒）</small></label></div><button className="settings-button is-primary" type="submit">保存</button></fieldset></form><Status value={feedback.general} />
             </section>
-            <section className="settings-card" data-ui="ST17"><h2>翻译服务</h2><p>配置服务端翻译；端侧翻译不可用时自动使用此服务。凭据引用只指向部署提供的密钥，密钥本身不会写入设置或日志。</p>
+            <section className="settings-card" data-ui="ST17"><h2>翻译服务</h2><p>邮件正文翻译优先使用浏览器内置能力；下方服务端翻译仅在浏览器不可用时作为回退。凭据引用只指向部署提供的密钥，密钥本身不会写入设置或日志。</p>
+              <div className="settings-control-row"><div><strong>测试浏览器翻译</strong><small>实际翻译一段样例文字，确认当前浏览器能否直接在阅读页翻译邮件</small></div><button type="button" className="settings-button" data-ui="ST18" disabled={translationChecking} onClick={() => {
+                setTranslationChecking(true)
+                void checkBrowserTranslation(progress => setTranslationCheck(current => current ? { ...current, message: `正在下载语言包 ${Math.round((progress.total ? progress.loaded / progress.total : progress.loaded) * 100)}%…` } : current))
+                  .then(setTranslationCheck)
+                  .finally(() => setTranslationChecking(false))
+              }}>{translationChecking ? '测试中…' : '测试浏览器翻译'}</button></div>
+              {translationCheck && (
+                <div className={`settings-feedback${translationCheck.supported ? '' : ' is-error'}`} role={translationCheck.supported ? 'status' : 'alert'}>
+                  {translationCheck.message}
+                  {translationCheck.translated && <div style={{ marginTop: 4 }}>样例：{translationCheck.sample} → {translationCheck.translated}</div>}
+                </div>
+              )}
               {settingsQuery.isError && <div className="settings-feedback is-error" role="alert">加载设置失败：{errorMessage(settingsQuery.error)} <button className="settings-text-button" type="button" onClick={() => void settingsQuery.refetch()}>重试</button></div>}
               <form onSubmit={event => {
                 event.preventDefault()
@@ -652,7 +667,7 @@ export default function SettingsPage({
                 if (patch.translation_timeout_s !== undefined && (!Number.isFinite(Number(patch.translation_timeout_s)) || Number(patch.translation_timeout_s) <= 0)) { report('general', '超时必须为正数', true); return }
                 void run('general', '保存翻译设置', async () => { await api.updateSettings(patch); await qc.invalidateQueries({ queryKey: queryKeys.settings }); setDraft({}) }, '翻译设置已保存')
               }}><fieldset disabled={pendingGeneral || !settingsQuery.isSuccess}><div className="settings-fields">
-                <div className="settings-field"><span>启用服务端翻译</span><Select value={translation.enabled} onChange={value => setDraft(current => ({ ...current, translation_enabled: value }))} options={[{ value: '0', label: '关闭' }, { value: '1', label: '启用' }]} ariaLabel="启用服务端翻译" /><small>关闭后端侧翻译不可用时保留原文</small></div>
+                <div className="settings-field"><span>启用服务端翻译</span><Select value={translation.enabled} onChange={value => setDraft(current => ({ ...current, translation_enabled: value }))} options={[{ value: '0', label: '关闭' }, { value: '1', label: '启用' }]} ariaLabel="启用服务端翻译" /><small>浏览器翻译不可用时的回退；保持关闭则仅使用浏览器翻译</small></div>
                 <label className="settings-field"><span>服务端点</span><input type="url" value={translation.endpoint} onChange={event => setDraft(current => ({ ...current, translation_endpoint: event.target.value }))} placeholder="https://api.example.com/v1/chat/completions" /><small>OpenAI 兼容的 chat completions 地址</small></label>
                 <label className="settings-field"><span>模型</span><input value={translation.model} onChange={event => setDraft(current => ({ ...current, translation_model: event.target.value }))} placeholder="gpt-4o-mini" /></label>
                 <label className="settings-field"><span>凭据引用</span><input value={translation.credentialRef} onChange={event => setDraft(current => ({ ...current, translation_credential_ref: event.target.value }))} placeholder="env:TRANSLATION_API_KEY" /><small>只填引用名；密钥本体由部署环境提供</small></label>

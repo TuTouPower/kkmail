@@ -1299,7 +1299,7 @@ describe('<MessageReader />', () => {
     await waitFor(() => expect(translate).toHaveBeenCalledWith('plain body text'))
     await waitFor(() => expect(container.textContent).toContain('本机译文'))
     expect(translateCalls).toHaveLength(0)
-    expect(container.querySelector('[data-ui=MR15]')?.textContent).toContain('本机')
+    expect(container.querySelector('[data-ui=MR15]')?.textContent).toContain('译文 · 简体中文')
   })
 
   it('falls back to the configured server when on-device translation fails (t103 AC-004)', async () => {
@@ -1325,7 +1325,7 @@ describe('<MessageReader />', () => {
 
     await waitFor(() => expect(translateCalls).toHaveLength(1))
     await waitFor(() => expect(container.textContent).toContain('译文'))
-    expect(container.querySelector('[data-ui=MR15]')?.textContent).toContain('服务')
+    expect(container.querySelector('[data-ui=MR15]')?.textContent).toContain('译文 · 简体中文')
   })
 
   it('translates HTML text nodes without touching remote image targets or introducing markup (t103 AC-006, AC-008)', async () => {
@@ -1381,9 +1381,9 @@ describe('<MessageReader />', () => {
 
     translateResponder = () => json({ detail: 'translation service is not configured' }, 503)
     await click(container.querySelector('[data-ui=MR14]')!)
-    await waitFor(() => expect(container.textContent).toContain('端侧翻译不可用，且未配置翻译服务。'))
+    await waitFor(() => expect(container.textContent).toContain('浏览器翻译不可用，且未配置服务端翻译。'))
     expect(container.textContent).toContain('设置 → 通用 → 翻译服务')
-    expect(container.textContent).toContain('支持端侧翻译的浏览器')
+    expect(container.textContent).toContain('浏览器是否支持内置翻译')
     expect(translateCalls).toHaveLength(2)
   })
 

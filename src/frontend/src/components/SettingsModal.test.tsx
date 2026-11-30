@@ -177,6 +177,24 @@ describe('<SettingsModal />', () => {
     ]))
   })
 
+  it('tests browser translation from the settings button', async () => {
+    vi.stubGlobal('Translator', {
+      availability: vi.fn(async () => 'available'),
+      create: vi.fn(async () => ({
+        translate: vi.fn(async (text: string) => `译:${text}`),
+        destroy: vi.fn(),
+      })),
+    })
+    const { container } = await render(<SettingsPage />)
+    await click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('通用')) || null)
+
+    const testBtn = container.querySelector('[data-ui=ST18]') as HTMLButtonElement
+    await waitFor(() => expect(testBtn).not.toBeNull())
+    await click(testBtn)
+    await waitFor(() => expect(container.textContent).toContain('浏览器翻译可用'))
+    expect(container.textContent).toContain('译:Hello, this is a translation test.')
+  })
+
   it('saves translation service settings through the settings API', async () => {
     settingsResponse = { translation_enabled: '0', translation_endpoint: '' }
     const { container } = await render(<SettingsPage />)

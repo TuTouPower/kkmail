@@ -131,3 +131,63 @@ export async function translateInBrowser(
     translator?.destroy()
   }
 }
+
+export interface BrowserTranslationCheck {
+  supported: boolean
+  apiPresent: boolean
+  availability: string
+  sample: string
+  translated: string | null
+  message: string
+}
+
+/** Diagnose the browser's built-in translation capability by actually translating a sample. */
+export async function checkBrowserTranslation(
+  onProgress?: (progress: TranslationProgress) => void,
+): Promise<BrowserTranslationCheck> {
+  const sample = 'Hello, this is a translation test.'
+  const Translator = host.Translator
+  if (!Translator) {
+    return {
+      supported: false, apiPresent: false, availability: 'none', sample, translated: null,
+      message: '当前浏览器不提供内置翻译 API，请使用桌面 Chrome 138+ 或 Edge 148+。',
+    }
+  }
+  let translator: TranslatorInstance | null = null
+  try {
+    const availability = await withTimeout(
+      Translator.availability({ sourceLanguage: 'en', targetLanguage: TARGET_LANGUAGE }),
+      'availability',
+    )
+    if (availability === 'unavailable') {
+      return {
+        supported: false, apiPresent: true, availability, sample, translated: null,
+        message: '浏览器报告该语言对不可用（unavailable）。',
+      }
+    }
+    const downloadMonitor = (monitor: Monitor) => {
+      monitor.addEventListener('downloadprogress', (event) => {
+        onProgress?.({ loaded: event.loaded, total: event.total ?? null })
+      })
+    }
+    translator = await withTimeout(
+      Translator.create({ sourceLanguage: 'en', targetLanguage: TARGET_LANGUAGE, monitor: downloadMonitor }),
+      'create',
+      availability === 'available' ? STEP_TIMEOUT_MS : DOWNLOAD_TIMEOUT_MS,
+    )
+    const translated = await withTimeout(translator.translate(sample), 'translate')
+    return {
+      supported: true, apiPresent: true, availability, sample, translated,
+      message: availability === 'available'
+        ? '浏览器翻译可用，可直接在邮件中点「翻译」使用。'
+        : `语言包已下载（原状态 ${availability}），浏览器翻译可用。`,
+    }
+  } catch (err) {
+    return {
+      supported: false, apiPresent: true, availability: 'error', sample, translated: null,
+      message: `浏览器翻译测试失败：${String((err as { message?: string })?.message || err)}`,
+    }
+  } finally {
+    translator?.destroy()
+  }
+}

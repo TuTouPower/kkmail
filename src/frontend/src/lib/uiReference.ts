@@ -86,6 +86,7 @@ export const UI_ELEMENT_REGISTRY: Record<string, UiElementMeta> = {
   ST15: { id: 'ST15', region: '设置', description: '账户管理立即同步按钮' },
   ST16: { id: 'ST16', region: '设置', description: '退出登录按钮' },
   ST17: { id: 'ST17', region: '设置', description: '翻译服务配置入口' },
+  ST18: { id: 'ST18', region: '设置', description: '测试浏览器翻译按钮' },
 }
 
 export function formatUiReferenceText(id: string): string {

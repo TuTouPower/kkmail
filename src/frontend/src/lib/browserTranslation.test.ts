@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { detectSourceLanguage, translateInBrowser } from './browserTranslation'
+import { checkBrowserTranslation, detectSourceLanguage, translateInBrowser } from './browserTranslation'
 
 type TranslateFn = (input: string) => Promise<string>
 
@@ -39,6 +39,33 @@ describe('detectSourceLanguage (local heuristic)', () => {
     expect(detectSourceLanguage('안녕하세요')).toBe('ko')
     expect(detectSourceLanguage('Привет мир')).toBe('ru')
     expect(detectSourceLanguage('   ')).toBeNull()
+  })
+})
+
+describe('checkBrowserTranslation (settings diagnostic)', () => {
+  it('reports success with the translated sample when the browser can translate', async () => {
+    installTranslator(async () => 'available', async (text) => `译:${text}`)
+    const result = await checkBrowserTranslation()
+    expect(result.supported).toBe(true)
+    expect(result.apiPresent).toBe(true)
+    expect(result.translated).toBe('译:Hello, this is a translation test.')
+    expect(result.message).toContain('浏览器翻译可用')
+  })
+
+  it('reports unsupported when the API is absent', async () => {
+    vi.stubGlobal('Translator', undefined)
+    const result = await checkBrowserTranslation()
+    expect(result.supported).toBe(false)
+    expect(result.apiPresent).toBe(false)
+    expect(result.message).toContain('不提供内置翻译 API')
+  })
+
+  it('reports unavailable when the language pair is not supported', async () => {
+    installTranslator(async () => 'unavailable', async (text) => text)
+    const result = await checkBrowserTranslation()
+    expect(result.supported).toBe(false)
+    expect(result.availability).toBe('unavailable')
+    expect(result.message).toContain('unavailable')
   })
 })
 
