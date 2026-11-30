@@ -14,28 +14,13 @@ import { protectLiterals, restoreLiterals } from './mailTranslation'
 
 type Availability = 'available' | 'downloadable' | 'downloading' | 'unavailable'
 
-interface LanguageDetectorResult {
-  detectedLanguage: string
-  confidence: number
-}
-
-interface LanguageDetectorInstance {
-  detect(input: string): Promise<LanguageDetectorResult[]>
-  destroy(): void
-}
-
-interface LanguageDetectorConstructor {
-  availability(): Promise<Availability>
-  create(options?: { monitor?: (monitor: Monitor) => void }): Promise<LanguageDetectorInstance>
+interface Monitor {
+  addEventListener: (type: string, listener: (event: { loaded: number; total?: number }) => void) => void
 }
 
 interface TranslatorInstance {
   translate(input: string): Promise<string>
   destroy(): void
-}
-
-interface Monitor {
-  addEventListener: (type: string, listener: (event: { loaded: number; total?: number }) => void) => void
 }
 
 interface TranslatorOptions {
@@ -51,7 +36,6 @@ interface TranslatorConstructor {
 
 type BuiltInAiHost = {
   Translator?: TranslatorConstructor
-  LanguageDetector?: LanguageDetectorConstructor
 }
 
 const host = self as unknown as BuiltInAiHost
@@ -70,45 +54,25 @@ function withTimeout<T>(promise: Promise<T>, label: string, timeoutMs = STEP_TIM
   })
 }
 
-/** Map detected BCP 47 codes to the codes Chrome's Translator understands. */
-function normalizeLanguage(code: string | undefined): string | null {
-  if (!code) return null
-  const lower = code.toLowerCase()
-  if (lower.startsWith('zh-hant') || lower === 'zh-tw' || lower === 'zh-hk') return 'zh-Hant'
-  if (lower.startsWith('zh')) return 'zh'
-  const base = lower.split('-')[0]
-  return /^[a-z]{2,3}$/.test(base) ? base : null
-}
-
-export async function detectSourceLanguage(
-  sample: string,
-  onProgress?: (progress: TranslationProgress) => void,
-): Promise<string | null> {
-  const Detector = host.LanguageDetector
-  if (!Detector) return null
-  try {
-    const availability = await withTimeout(Detector.availability(), 'detector availability')
-    if (availability === 'unavailable') return null
-    const monitor = (m: Monitor) => {
-      m.addEventListener('downloadprogress', (event) => {
-        onProgress?.({ loaded: event.loaded, total: event.total ?? null })
-      })
-    }
-    const detector = await withTimeout(
-      Detector.create({ monitor }),
-      'detector create',
-      availability === 'available' ? STEP_TIMEOUT_MS : DOWNLOAD_TIMEOUT_MS,
-    )
-    try {
-      const results = await detector.detect(sample)
-      const best = results.sort((a, b) => b.confidence - a.confidence)[0]
-      return normalizeLanguage(best?.detectedLanguage)
-    } finally {
-      detector.destroy()
-    }
-  } catch {
-    return null
-  }
+/**
+ * Detect the source language from the text itself, without a second built-in
+ * model. Chrome's LanguageDetector model can remain `downloadable` forever on
+ * some hosts, which blocks on-device translation; a Unicode-range heuristic
+ * is enough to pick a supported source language for the Translator API.
+ */
+export function detectSourceLanguage(sample: string): string | null {
+  if (!sample.trim()) return null
+  // Extension A / compatibility ideographs skew Traditional; keep distinct from zh.
+  if (/[\u3400-\u4dbf\uf900-\ufaff]/.test(sample)) return 'zh-Hant'
+  if (/[\u3040-\u30ff]/.test(sample)) return 'ja'
+  if (/[\uac00-\ud7af]/.test(sample)) return 'ko'
+  if (/[\u4e00-\u9fff]/.test(sample)) return 'zh'
+  if (/[\u0400-\u04ff]/.test(sample)) return 'ru'
+  if (/[\u0590-\u05ff]/.test(sample)) return 'he'
+  if (/[\u0600-\u06ff]/.test(sample)) return 'ar'
+  if (/[\u0900-\u097f]/.test(sample)) return 'hi'
+  if (/[\u0e00-\u0e7f]/.test(sample)) return 'th'
+  return 'en'
 }
 
 export type TranslationProgress = { loaded: number; total: number | null }
@@ -129,7 +93,7 @@ export async function translateInBrowser(
   let translator: TranslatorInstance | null = null
   try {
     const sample = segments.join(' ').slice(0, 1000)
-    const sourceLanguage = await withTimeout(detectSourceLanguage(sample), 'language detection')
+    const sourceLanguage = detectSourceLanguage(sample)
     if (!sourceLanguage) return null
 
     const availability = await withTimeout(
