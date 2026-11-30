@@ -1007,11 +1007,12 @@ def test_ac002_catchup_merges_with_claimed_delta():
         manager.stop()
 
 
-@pytest.mark.parametrize("block_kind", ["no_idle", "permanent_auth"])
+@pytest.mark.parametrize("block_kind", ["no_idle", "permanent_auth", "oauth_auth"])
 @db_only
 def test_ac004_no_idle_capability_skips_catchup_and_keeps_polling(block_kind):
-    """AC-004: a capability- or auth-blocked account gets no catch-up
-    job and remains eligible for t057 inbox polling."""
+    """AC-004 / t107 AC-001: a capability-blocked account gets no catch-up
+    job and remains eligible for t057 polling; a permanently rejected
+    credential is invalidated and stops sync instead of retrying."""
     from mail_core.providers.http import PermanentAuthError
     from mail_core.worker.main import schedule_periodic_inbox_sync
     from mail_core.db.session import get_session_factory
@@ -1025,6 +1026,15 @@ def test_ac004_no_idle_capability_skips_catchup_and_keeps_polling(block_kind):
     def factory(account, folder_row):
         if block_kind == "permanent_auth":
             raise PermanentAuthError("credentials rejected permanently")
+        if block_kind == "oauth_auth":
+            from mail_core.providers.oauth import OAuthError
+
+            raise OAuthError(
+                "token endpoint HTTP 400: invalid_grant",
+                status=400,
+                error_code="invalid_grant",
+                permanent_auth=True,
+            )
         raise IdleNotSupportedError("server does not advertise IDLE")
 
     manager = _manager(Session, factory)
@@ -1034,15 +1044,25 @@ def test_ac004_no_idle_capability_skips_catchup_and_keeps_polling(block_kind):
         assert manager.held_account_ids() == set()
         assert _delta_jobs_snapshot(Session, acc_id, folder_id) == []
         with Session() as session:
-            assert session.get(Account, acc_id).credential_state == "valid" and session.get(Account, acc_id).connectivity_state == "connected"
+            row = session.get(Account, acc_id)
+            if block_kind in ("permanent_auth", "oauth_auth"):
+                assert row.credential_state == "invalid"
+                assert row.sync_enabled is False
+            else:
+                assert row.credential_state == "valid"
+                assert row.connectivity_state == "connected"
             enqueued = schedule_periodic_inbox_sync(
                 session,
                 idle_held_account_ids=manager.held_account_ids(),
                 poll_interval_s=1200.0,
             )
             session.commit()
-        assert enqueued == 1
-        assert len(_delta_jobs_snapshot(Session, acc_id, folder_id)) == 1
+        if block_kind in ("permanent_auth", "oauth_auth"):
+            assert enqueued == 0
+            assert _delta_jobs_snapshot(Session, acc_id, folder_id) == []
+        else:
+            assert enqueued == 1
+            assert len(_delta_jobs_snapshot(Session, acc_id, folder_id)) == 1
     finally:
         manager.stop()
 

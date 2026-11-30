@@ -7,12 +7,14 @@ import time
 
 import pytest
 
+from mail_core.mail.domain.failures import FailureDomain, StructuredFailure
 from mail_core.mail.storage.models import Account
 from mail_core.providers.factory import build_provider
 from mail_core.providers.graph import GraphNotConfiguredError, GraphProvider
 from mail_core.providers.http import AmbiguousOutcomeError, ProviderHttpError
 from mail_core.security.credentials import DictCredentialStore
 from mail_core.providers.oauth import (
+    PERMANENT_OAUTH_ERROR_CODES,
     BearerTransport,
     OAuthError,
     OAuthTokenClient,
@@ -184,17 +186,34 @@ def test_oauth_error_on_token_failure():
         client.get_access_token()
 
 
-def test_oauth_token_error_text_strips_controls_and_caps_length():
-    store = DictCredentialStore(
-        {"oauth:x": json.dumps({"refresh_token": "rt", "client_id": "c"})}
-    )
-    client = OAuthTokenClient(
+_AC_PERMANENT_OAUTH_CODES = (
+    "invalid_grant",
+    "invalid_client",
+    "unauthorized_client",
+    "interaction_required",
+    "consent_required",
+)
+
+
+def test_permanent_oauth_code_table_matches_the_contract():
+    assert PERMANENT_OAUTH_ERROR_CODES == frozenset(_AC_PERMANENT_OAUTH_CODES)
+
+
+def _client_with_response(store_value: dict, response: dict) -> OAuthTokenClient:
+    return OAuthTokenClient(
         credential_ref="oauth:x",
-        store=store,
+        store=DictCredentialStore({"oauth:x": json.dumps(store_value)}),
         provider="graph",
-        http_post=lambda *_args: {
+        http_post=lambda *_args: response,
+    )
+
+
+def test_oauth_permanent_error_text_is_code_only_and_never_echoes_response_fields():
+    client = _client_with_response(
+        {"refresh_token": "rt", "client_id": "c"},
+        {
             "error": "invalid_grant\nInjected-Header: value",
-            "error_description": "provider detail\r" + "x" * 500,
+            "error_description": "provider detail\r" + "x" * 500 + " refresh_token=rt-secret",
         },
     )
 
@@ -202,9 +221,116 @@ def test_oauth_token_error_text_strips_controls_and_caps_length():
         client.get_access_token()
 
     message = str(error.value)
+    assert message == "token endpoint error: invalid_grant"
     assert "\n" not in message and "\r" not in message
-    assert "Injected-Header" in message
-    assert len(message) <= len("token endpoint error: ") + 80 + 1 + 200
+    assert "Injected-Header" not in message
+    assert "provider detail" not in message
+    assert "rt-secret" not in message
+    failure = StructuredFailure.from_exception(error.value)
+    assert failure.domain is FailureDomain.AUTH
+    assert failure.symbolic_code == "invalid_grant"
+
+
+@pytest.mark.parametrize("code", _AC_PERMANENT_OAUTH_CODES)
+def test_oauth_http_400_permanent_rejections_are_auth(code):
+    def http_post(*_args):
+        raise ProviderHttpError(
+            "raw body refresh_token=rt-secret client_secret=sec-secret",
+            status=400,
+            body=json.dumps(
+                {
+                    "error": code,
+                    "error_description": "refresh_token=rt-secret client_secret=sec-secret",
+                }
+            ),
+        )
+
+    client = OAuthTokenClient(
+        credential_ref="oauth:x",
+        store=DictCredentialStore(
+            {"oauth:x": json.dumps({"refresh_token": "rt", "client_id": "c"})}
+        ),
+        provider="graph",
+        http_post=http_post,
+    )
+    with pytest.raises(OAuthError) as error:
+        client.get_access_token()
+
+    failure = StructuredFailure.from_exception(error.value)
+    assert failure.domain is FailureDomain.AUTH
+    assert failure.http_status == 400
+    assert failure.symbolic_code == code
+    from mail_core.sync.context import AccountFailureKind, account_failure_kind
+
+    assert (
+        account_failure_kind(result=error.value, is_background=True)
+        is AccountFailureKind.AUTH
+    )
+    text = str(error.value)
+    assert "rt-secret" not in text and "sec-secret" not in text
+
+
+@pytest.mark.parametrize("code", _AC_PERMANENT_OAUTH_CODES)
+def test_oauth_200_error_body_permanent_rejections_are_auth(code):
+    client = _client_with_response(
+        {"refresh_token": "rt", "client_id": "c"},
+        {"error": code, "error_description": "refresh_token=rt-secret"},
+    )
+    with pytest.raises(OAuthError) as error:
+        client.get_access_token()
+
+    failure = StructuredFailure.from_exception(error.value)
+    assert failure.domain is FailureDomain.AUTH
+    assert failure.symbolic_code == code
+    assert "rt-secret" not in str(error.value)
+
+
+def test_oauth_non_permanent_errors_stay_retryable():
+    transient = _client_with_response(
+        {"refresh_token": "rt", "client_id": "c"},
+        {"error": "temporarily_unavailable"},
+    )
+    with pytest.raises(OAuthError) as transient_error:
+        transient.get_access_token()
+    assert StructuredFailure.from_exception(transient_error.value).domain is FailureDomain.UNKNOWN
+
+    def invalid_request(*_args):
+        raise ProviderHttpError(
+            "bad request", status=400, body=json.dumps({"error": "invalid_request"})
+        )
+
+    malformed = OAuthTokenClient(
+        credential_ref="oauth:x",
+        store=DictCredentialStore(
+            {"oauth:x": json.dumps({"refresh_token": "rt", "client_id": "c"})}
+        ),
+        provider="graph",
+        http_post=invalid_request,
+    )
+    with pytest.raises(OAuthError) as malformed_error:
+        malformed.get_access_token()
+    assert StructuredFailure.from_exception(malformed_error.value).domain is FailureDomain.UNKNOWN
+
+
+def test_oauth_rate_limit_and_server_errors_keep_their_retry_domains():
+    def rate_limited(*_args):
+        raise ProviderHttpError("slow", status=429, body=b"{}")
+
+    def server_error(*_args):
+        raise ProviderHttpError("down", status=503, body=b"{}")
+
+    for http_post, expected in ((rate_limited, FailureDomain.CONTROL), (server_error, FailureDomain.TRANSPORT)):
+        client = OAuthTokenClient(
+            credential_ref="oauth:x",
+            store=DictCredentialStore(
+                {"oauth:x": json.dumps({"refresh_token": "rt", "client_id": "c"})}
+            ),
+            provider="graph",
+            http_post=http_post,
+        )
+        with pytest.raises(OAuthError) as error:
+            client.get_access_token()
+        assert StructuredFailure.from_exception(error.value).domain is expected
 
 
 def test_keyring_store_has_no_silent_memory_fallback(monkeypatch):

@@ -16,7 +16,7 @@ from mail_core.accounts.health import (
     record_connectivity_success,
     set_sync_activity,
 )
-from mail_core.mail.domain.failures import StructuredFailure
+from mail_core.mail.domain.failures import FailureDomain, StructuredFailure
 from mail_core.sync.context import (
     AccountFailureKind,
     account_failure_kind,
@@ -24,7 +24,7 @@ from mail_core.sync.context import (
     resolve_sync_context,
     structured_failure_from_outcome,
 )
-from mail_core.mail.domain.enums import ExecutionOrigin, JobStatus, JobType
+from mail_core.mail.domain.enums import CredentialState, ExecutionOrigin, JobStatus, JobType
 from mail_core.mail.storage.models import Account, WorkerJob
 from mail_core.security.credentials import get_credential_store
 from mail_core.providers.connection_slots import (
@@ -45,6 +45,11 @@ _FOLDER_SYNC_JOB_TYPES = (
     JobType.SYNC_FOLDER_METADATA.value,
     JobType.SYNC_FOLDER_DELTA.value,
     JobType.RECONCILE_FOLDER.value,
+)
+_PROVIDER_JOB_TYPES = (
+    *_ACCOUNT_SYNC_JOB_TYPES,
+    JobType.REMOTE_OPERATION_PUSH.value,
+    JobType.ARCHIVE_MIME_BATCH.value,
 )
 _RESULT_LOG_COUNT_KEYS = (
     "actions",
@@ -217,9 +222,15 @@ def _evaluate_result(session: Session, job: WorkerJob, result: dict, worker_id: 
 
     # A provider/transport failure with no in-handler successor is retried by
     # the Worker framework on the same job row: counted failure + exponential
-    # backoff, no forged ``done`` and no privately spawned successor.
+    # backoff, no forged ``done`` and no privately spawned successor.  A
+    # permanent auth rejection is terminal for the current execution: the
+    # credential is already invalidated and retrying the same rejected
+    # credential cannot succeed.
     if status == "provider_error" and not result.get("followup_scheduled"):
         failure = structured_failure_from_outcome(result)
+        if failure.domain is FailureDomain.AUTH:
+            fail_job(session, job, failure, worker_id=worker_id, max_attempts=1)
+            return False
         if result.get("fencing_token") is not None and not isinstance(result.get("fencing_token"), bool):
             if isinstance(getattr(job, "payload", None), dict):
                 stamped = dict(job.payload or {})
@@ -281,29 +292,43 @@ def _handle_job_impl(session: Session, job: WorkerJob, *, worker_id: str | None 
     account_id = job.account_id
     # Explicit traffic class from the actual job type (+ message_id for
     # archive jobs), propagated into provider construction (design §7).
-    traffic_class = traffic_class_for_job(job.job_type, payload=payload)
+    # Background execution lineage also downgrades otherwise-foreground job
+    # types to background traffic so silent recovery work never takes the
+    # slots reserved for interactive requests.
+    execution_origin, _ = execution_origin_for_job(session, job)
+    traffic_class = traffic_class_for_job(
+        job.job_type,
+        payload=payload,
+        execution_origin=execution_origin,
+    )
 
     # Derive execution_owner (t063 AC-006): unique per execution so concurrent tasks
     # in the same worker process do not collide or invalidate each other's lease/claims.
     execution_owner = f"{worker_id}:{job.id}"
-
-    execution_origin, _ = execution_origin_for_job(session, job)
     if account_id is not None and job.job_type in _ACCOUNT_SYNC_JOB_TYPES:
         set_sync_activity(session, account_id, active=True)
     try:
-        if job.job_type in (
-            JobType.SYNC_ACCOUNT_FOLDERS.value,
-            JobType.SYNC_FOLDER_METADATA.value,
-            JobType.SYNC_FOLDER_DELTA.value,
-            JobType.RECONCILE_FOLDER.value,
-        ):
+        if job.job_type in _PROVIDER_JOB_TYPES:
             if account_id is None:
                 log.info("job %s missing account_id, marking complete", job.id)
                 complete_job(session, job, worker_id=worker_id)
                 return True
             acc = session.get(Account, account_id)
-            if acc is None or not acc.sync_enabled:
-                log.info("account %s not found or sync disabled, skipping job %s", account_id, job.id)
+            sync_disabled = job.job_type in _ACCOUNT_SYNC_JOB_TYPES and (
+                acc is not None and not acc.sync_enabled
+            )
+            credential_invalid = (
+                acc is not None
+                and acc.credential_state == CredentialState.INVALID.value
+            )
+            if acc is None or sync_disabled or credential_invalid:
+                # An invalid credential must not reach the provider again:
+                # no token request, no sync retry until it is updated.
+                log.info(
+                    "account %s not found, sync disabled or credential invalid; skipping job %s",
+                    account_id,
+                    job.id,
+                )
                 complete_job(session, job, worker_id=worker_id)
                 return True
 
@@ -473,6 +498,11 @@ def _handle_job_impl(session: Session, job: WorkerJob, *, worker_id: str | None 
         # connectivity, a confirmed auth rejection invalidates the credential,
         # and everything else leaves account health untouched.
         _apply_account_health(session, job, failure)
+        if failure.domain is FailureDomain.AUTH:
+            # Credential is now invalid: terminate this execution instead of
+            # retrying the same permanently rejected grant.
+            fail_job(session, job, failure, worker_id=worker_id, max_attempts=1)
+            return False
         # Unified framework retry on the same job row: counted failure and
         # exponential backoff (terminal cap honoured), no forged successor.
         reschedule_job(

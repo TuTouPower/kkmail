@@ -429,6 +429,14 @@ def test_traffic_class_derived_from_job_type_and_message_id():
         "remote_operation_push",
     ):
         assert traffic_class_for_job(job_type) is TrafficClass.FOREGROUND
+        assert (
+            traffic_class_for_job(job_type, execution_origin="foreground")
+            is TrafficClass.FOREGROUND
+        )
+        assert (
+            traffic_class_for_job(job_type, execution_origin="background")
+            is TrafficClass.BACKGROUND
+        )
 
 
 def test_build_provider_propagates_traffic_class_and_factory(factory):

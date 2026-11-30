@@ -73,15 +73,16 @@ describe('settings workspace redesign', () => {
   it('renders each account health dimension in the status column (AC-007)', async () => {
     accounts = [
       { ...initialAccounts[1], id: 'cred', credential_state: 'invalid' },
-      { ...initialAccounts[1], id: 'unreach', connectivity_state: 'unreachable' },
+      { ...initialAccounts[1], id: 'unreach', sync_enabled: true, connectivity_state: 'unreachable' },
+      { ...initialAccounts[1], id: 'paused-unreach', connectivity_state: 'unreachable' },
       { ...initialAccounts[1], id: 'degraded', connectivity_state: 'degraded' },
       { ...initialAccounts[1], id: 'syncing', sync_activity: 'syncing' },
       { ...initialAccounts[1], id: 'idle' },
     ]
     const { container } = await render(<SettingsPage />)
-    await waitFor(() => expect(container.querySelectorAll('.settings-account-row')).toHaveLength(5))
+    await waitFor(() => expect(container.querySelectorAll('.settings-account-row')).toHaveLength(6))
     expect([...container.querySelectorAll('.settings-sync-status')].map((node) => node.textContent)).toEqual([
-      '认证失败', '网络不可达', '网络异常·重试中', '同步中', '空闲',
+      '认证失败', '网络不可达', '已暂停·探测失败', '网络异常·重试中', '同步中', '空闲',
     ])
   })
 

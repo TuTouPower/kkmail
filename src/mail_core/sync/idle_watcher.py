@@ -198,17 +198,27 @@ class IdleWatchSession:
     # -- the watch loop ---------------------------------------------------------
 
     def _run(self) -> None:
+        from mail_core.mail.domain.failures import FailureDomain
         from mail_core.providers.http import PermanentAuthError
+        from mail_core.sync.context import classify_failure
 
         attempts = 0
         while not self.stop_event.is_set():
             provider = None
             try:
                 provider = self._idle_session_factory(self.account_snapshot, self._folder_snapshot)
-            except (IdleNotSupportedError, PermanentAuthError):
+            except (IdleNotSupportedError, PermanentAuthError) as exc:
+                if isinstance(exc, PermanentAuthError):
+                    self._mark_credential_invalid()
                 self._register_blocked()
                 return
             except Exception as exc:
+                if classify_failure(exc).domain is FailureDomain.AUTH:
+                    # A permanent auth rejection must stop future token
+                    # requests, not retry after the blocked window.
+                    self._mark_credential_invalid()
+                    self._register_blocked()
+                    return
                 from mail_core.security.redact import safe_error
 
                 log.warning(
@@ -290,6 +300,22 @@ class IdleWatchSession:
         except Exception:
             log.debug("idle connectivity reset failed for account %s", self.account_id, exc_info=True)
 
+    def _mark_credential_invalid(self) -> None:
+        """Permanent auth rejection: invalidate the credential and stop sync."""
+
+        from mail_core.accounts.health import mark_credential_invalid
+
+        try:
+            with self._session_factory() as db_session:
+                mark_credential_invalid(db_session, self.account_id)
+                db_session.commit()
+        except Exception:
+            log.debug(
+                "idle credential invalidation failed for account %s",
+                self.account_id,
+                exc_info=True,
+            )
+
     def _enqueue_catchup(self) -> bool:
         """Reconcile the gap before this IDLE session reports changes.
 
@@ -362,25 +388,6 @@ class _ClosingResource:
 
     def is_exited(self) -> bool:
         return not self.watch.has_live_threads()
-
-    def join(self, deadline: float) -> None:
-        """Abort the provider, then join both threads before ``deadline``.
-
-        A retired watch may have lost its execution thread while its
-        provider reader still lingers. Stop must wake and wait for that
-        reader too, otherwise it returns with a live reader behind.
-        """
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return
-        self.watch.abort_provider()
-        for thread in (self.watch.thread, self.watch.reader_thread()):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return
-            if thread is None or thread.ident is None or not thread.is_alive():
-                continue
-            thread.join(timeout=remaining)
 
 
 class IdleWatcherManager:
@@ -463,43 +470,76 @@ class IdleWatcherManager:
         self._thread.start()
 
     def stop(self) -> None:
+        """Abort and join every active and already-closing watch resource.
+
+        One explicit shared deadline bounds the whole shutdown.  Abort is
+        issued to every captured session (including active sessions whose
+        execution thread already exited but whose provider reader still
+        lingers) before any join, so cooperative readers are all woken at
+        once instead of serially consuming the budget.  A reader that
+        outlives the deadline is recorded as closing and logged; stop never
+        silently returns without accounting for it.
+        """
         self._stop.set()
         with self._lock:
-            sessions = list(self._sessions.values())
+            active = list(self._sessions.values())
             self._sessions.clear()
             self._prune_closing_locked()
-            closing = list(self._closing)
-        # Wake every session before joining: a catch-up enqueue runs on
-        # these threads, so serial set+join would multiply the shutdown
-        # latency by the number of held seats.
-        for session in sessions:
-            session.request_stop()
-        deadline = time.monotonic() + 5.0
-        for session in sessions:
-            # A session registered by _open_session just before start()
-            # returns has no OS thread yet; joining it raises
-            # RuntimeError. Its loop observes the stop flags as soon as
-            # it starts.
-            thread = session.thread
-            if thread is None or thread.ident is None:
+            closing_watches = [resource.watch for resource in self._closing]
+        resources: list[IdleWatchSession] = []
+        seen: set[int] = set()
+        for session in [*active, *closing_watches]:
+            if id(session) in seen:
                 continue
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            thread.join(timeout=min(remaining, self._config.close_timeout_s))
-            if thread.is_alive():
-                session.abort_provider()
-                thread.join(timeout=max(0.0, deadline - time.monotonic()))
-        for resource in closing:
-            resource.join(deadline)
+            seen.add(id(session))
+            resources.append(session)
+        for session in resources:
+            session.request_stop()
+        for session in resources:
+            session.abort_provider()
+        deadline = time.monotonic() + self._config.close_timeout_s
+        for session in resources:
+            self._join_session_threads(session, deadline)
+        lingering: list[IdleWatchSession] = []
         with self._lock:
-            for session in sessions:
+            for session in resources:
                 if session.has_live_threads():
+                    lingering.append(session)
                     self._record_closing_locked(session)
             self._prune_closing_locked()
+        if lingering:
+            log.warning(
+                "idle watcher stop deadline exceeded; %d session(s) still have "
+                "live threads and remain in the closing registry: %s",
+                len(lingering),
+                ", ".join(str(session.account_id) for session in lingering),
+            )
         if self._thread is not None:
-            self._thread.join(timeout=5.0)
+            self._thread.join(timeout=self._config.close_timeout_s)
             self._thread = None
+
+    @staticmethod
+    def _join_session_threads(session: IdleWatchSession, deadline: float) -> None:
+        """Join a session's execution and reader threads before ``deadline``.
+
+        Joins in short slices so a blocked execution thread cannot consume the
+        whole shared budget and starve a cooperative provider reader.
+        """
+        threads = [
+            thread
+            for thread in (session.thread, session.reader_thread())
+            # A session registered by _open_session just before start()
+            # returns has no OS thread yet; its loop observes the stop
+            # flags as soon as it starts.
+            if thread is not None and thread.ident is not None and thread.is_alive()
+        ]
+        while threads:
+            for thread in threads:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return
+                thread.join(timeout=min(0.05, remaining))
+            threads = [thread for thread in threads if thread.is_alive()]
 
     def held_account_ids(self) -> set[uuid.UUID]:
         """Accounts whose live subscription suppresses inbox polling.

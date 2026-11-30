@@ -489,6 +489,10 @@ def test_unreachable_without_inbox_or_timestamps_probes_discovery_and_dedupes():
                 ).all()
             )
             assert len(jobs) == 1
+            expected_origin = (
+                "foreground" if aid == acc2_id else "background"
+            )
+            assert jobs[0].execution_origin == expected_origin
 
 
 @_DB_REQUIRED
@@ -819,4 +823,554 @@ def test_unreachable_expired_claim_lease_is_reclaimed_and_none_status_falls_back
         acc = session.get(Account, acc_id)
         assert acc is not None
         assert acc.connectivity_state == ConnectivityState.CONNECTED.value
+        assert worker_main._CFG_UNREACHABLE_PROBE_CLAIMED_AT not in (acc.config or {})
+
+
+@_DB_REQUIRED
+def test_unreachable_recovery_discovery_is_background_and_paused_probe_starts_no_sync():
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import select
+
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.domain.enums import (
+        ConnectivityState,
+        CredentialState,
+        ExecutionOrigin,
+        JobStatus,
+        JobType,
+    )
+    from mail_core.mail.storage.models import Account, WorkerJob
+    from mail_core.providers.base import FolderStatus
+
+    Session = get_session_factory()
+    now = datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc)
+    stale_at = now - timedelta(minutes=20)
+    with Session() as session:
+        enabled_id, _ = _seed_unreachable_account(
+            session,
+            with_inbox=True,
+            with_completed_baseline=False,
+            last_failure_at=stale_at,
+        )
+        paused_id, _ = _seed_unreachable_account(
+            session,
+            with_inbox=True,
+            with_completed_baseline=False,
+            last_failure_at=stale_at,
+            sync_enabled=False,
+        )
+        invalid_id, _ = _seed_unreachable_account(
+            session,
+            with_inbox=True,
+            with_completed_baseline=False,
+            last_failure_at=stale_at,
+            sync_enabled=False,
+        )
+        invalid = session.get(Account, invalid_id)
+        assert invalid is not None
+        invalid.credential_state = CredentialState.INVALID.value
+        session.commit()
+
+    probed_ids: list = []
+
+    class _ProbeProvider:
+        def __init__(self, account_id):
+            self.account_id = account_id
+
+        def probe_folder_status(self, _folder_remote_id: str):
+            probed_ids.append(self.account_id)
+            return FolderStatus(messages=3, uidnext=4, unseen=1, highestmodseq=5)
+
+    probed = worker_main.recheck_unreachable_with_probe(
+        Session,
+        provider_factory=lambda acc: _ProbeProvider(acc.id),
+        now=now,
+    )
+    assert probed == 2
+    assert sorted(probed_ids) == sorted([enabled_id, paused_id])
+
+    with Session() as session:
+        for account_id in (enabled_id, paused_id):
+            acc = session.get(Account, account_id)
+            assert acc is not None
+            assert acc.connectivity_state == ConnectivityState.CONNECTED.value
+        invalid = session.get(Account, invalid_id)
+        assert invalid is not None
+        assert invalid.connectivity_state == ConnectivityState.UNREACHABLE.value
+
+        jobs = list(
+            session.scalars(
+                select(WorkerJob).where(
+                    WorkerJob.account_id.in_((enabled_id, paused_id, invalid_id)),
+                    WorkerJob.job_type == JobType.SYNC_ACCOUNT_FOLDERS.value,
+                    WorkerJob.status.in_((JobStatus.PENDING.value, JobStatus.CLAIMED.value)),
+                )
+            ).all()
+        )
+        assert len(jobs) == 1
+        assert jobs[0].account_id == enabled_id
+        assert jobs[0].execution_origin == ExecutionOrigin.BACKGROUND.value
+
+
+@_DB_REQUIRED
+def test_unreachable_probe_unknown_failure_keeps_health_and_records_diagnostic():
+    from datetime import datetime, timedelta, timezone
+
+    from mail_core.accounts.health import (
+        CFG_FAILURE_TIMESTAMPS,
+        CFG_LAST_CONNECTIVITY_ERROR,
+        CFG_UNREACHABLE_PROBE_LAST_ERROR,
+        CFG_UNREACHABLE_PROBE_NEXT_AT,
+        UNREACHABLE_RECHECK_INTERVAL,
+    )
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.domain.enums import ConnectivityState
+    from mail_core.mail.storage.models import Account
+
+    Session = get_session_factory()
+    now = datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc)
+    with Session() as session:
+        acc_id, _ = _seed_unreachable_account(
+            session,
+            with_inbox=True,
+            last_failure_at=now - timedelta(minutes=20),
+        )
+        acc = session.get(Account, acc_id)
+        assert acc is not None
+        original_stamps = list((acc.config or {}).get(CFG_FAILURE_TIMESTAMPS) or [])
+        session.commit()
+
+    class _UnknownProvider:
+        def probe_folder_status(self, _folder_remote_id: str):
+            raise RuntimeError("unclassified provider failure")
+
+    assert (
+        worker_main.recheck_unreachable_with_probe(
+            Session,
+            provider_factory=lambda _acc: _UnknownProvider(),
+            now=now,
+        )
+        == 1
+    )
+
+    with Session() as session:
+        acc = session.get(Account, acc_id)
+        assert acc is not None
+        assert acc.connectivity_state == ConnectivityState.UNREACHABLE.value
+        cfg = acc.config or {}
+        assert cfg.get(CFG_FAILURE_TIMESTAMPS) == original_stamps
+        assert CFG_LAST_CONNECTIVITY_ERROR not in cfg
+        assert cfg.get(CFG_UNREACHABLE_PROBE_LAST_ERROR) == "RuntimeError"
+        assert cfg.get(CFG_UNREACHABLE_PROBE_NEXT_AT) == (
+            now + UNREACHABLE_RECHECK_INTERVAL
+        ).isoformat()
+        assert worker_main._CFG_UNREACHABLE_PROBE_CLAIMED_AT not in cfg
+        assert worker_main._CFG_UNREACHABLE_PROBE_CLAIM_TOKEN not in cfg
+
+
+@_DB_REQUIRED
+def test_unreachable_probe_capacity_deferral_releases_claim_without_health_change():
+    from datetime import datetime, timedelta, timezone
+
+    from mail_core.accounts.health import (
+        CFG_FAILURE_TIMESTAMPS,
+        CFG_LAST_CONNECTIVITY_ERROR,
+        CFG_UNREACHABLE_PROBE_LAST_ERROR,
+        CFG_UNREACHABLE_PROBE_NEXT_AT,
+    )
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.domain.enums import ConnectivityState
+    from mail_core.mail.storage.models import Account
+    from mail_core.providers.connection_slots import ProviderCapacityUnavailable
+
+    Session = get_session_factory()
+    now = datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc)
+    with Session() as session:
+        acc_id, _ = _seed_unreachable_account(
+            session,
+            with_inbox=True,
+            last_failure_at=now - timedelta(minutes=20),
+        )
+        acc = session.get(Account, acc_id)
+        assert acc is not None
+        original_stamps = list((acc.config or {}).get(CFG_FAILURE_TIMESTAMPS) or [])
+        session.commit()
+
+    class _CapacityProvider:
+        def probe_folder_status(self, _folder_remote_id: str):
+            raise ProviderCapacityUnavailable("all provider connection permits are in use")
+
+    assert (
+        worker_main.recheck_unreachable_with_probe(
+            Session,
+            provider_factory=lambda _acc: _CapacityProvider(),
+            now=now,
+        )
+        == 1
+    )
+
+    with Session() as session:
+        acc = session.get(Account, acc_id)
+        assert acc is not None
+        assert acc.connectivity_state == ConnectivityState.UNREACHABLE.value
+        cfg = acc.config or {}
+        assert cfg.get(CFG_FAILURE_TIMESTAMPS) == original_stamps
+        assert CFG_LAST_CONNECTIVITY_ERROR not in cfg
+        assert str(cfg.get(CFG_UNREACHABLE_PROBE_LAST_ERROR)).startswith(
+            "ProviderCapacityUnavailable"
+        )
+        next_at = datetime.fromisoformat(cfg[CFG_UNREACHABLE_PROBE_NEXT_AT])
+        assert next_at > now
+        assert (next_at - now).total_seconds() <= 60
+        assert worker_main._CFG_UNREACHABLE_PROBE_CLAIMED_AT not in cfg
+        assert worker_main._CFG_UNREACHABLE_PROBE_CLAIM_TOKEN not in cfg
+
+
+@_DB_REQUIRED
+def test_unreachable_stale_executor_result_cannot_overwrite_reclaimed_lease():
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import select
+
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.domain.enums import ConnectivityState, JobStatus, JobType
+    from mail_core.mail.storage.models import Account, WorkerJob
+
+    Session = get_session_factory()
+    now = datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc)
+    with Session() as session:
+        acc_id, _ = _seed_unreachable_account(
+            session,
+            with_inbox=True,
+            with_completed_baseline=False,
+            last_failure_at=now - timedelta(minutes=20),
+        )
+        session.commit()
+
+    with Session() as session:
+        token_a = worker_main._claim_unreachable_probe_lease(
+            session, account_id=acc_id, now=now
+        )
+        session.commit()
+    assert token_a is not None
+
+    reclaim_at = now + timedelta(seconds=worker_main.UNREACHABLE_PROBE_LEASE_S + 1)
+    with Session() as session:
+        token_b = worker_main._claim_unreachable_probe_lease(
+            session, account_id=acc_id, now=reclaim_at
+        )
+        session.commit()
+    assert token_b is not None and token_b != token_a
+
+    # The expired executor reports success late: it must neither write health
+    # nor clear the new holder's claim.
+    with Session() as session:
+        worker_main._settle_unreachable_probe_result(
+            session,
+            account_id=acc_id,
+            probe_exc=None,
+            claim_token=token_a,
+            now=reclaim_at + timedelta(seconds=1),
+        )
+        session.commit()
+
+    with Session() as session:
+        acc = session.get(Account, acc_id)
+        assert acc is not None
+        assert acc.connectivity_state == ConnectivityState.UNREACHABLE.value
+        cfg = acc.config or {}
+        assert cfg.get(worker_main._CFG_UNREACHABLE_PROBE_CLAIM_TOKEN) == token_b
+        assert cfg.get(worker_main._CFG_UNREACHABLE_PROBE_CLAIMED_AT) == reclaim_at.isoformat()
+        jobs = list(
+            session.scalars(
+                select(WorkerJob).where(
+                    WorkerJob.account_id == acc_id,
+                    WorkerJob.job_type == JobType.SYNC_ACCOUNT_FOLDERS.value,
+                    WorkerJob.status.in_((JobStatus.PENDING.value, JobStatus.CLAIMED.value)),
+                )
+            ).all()
+        )
+        assert jobs == []
+
+    # The current holder's result settles normally and clears its own claim.
+    with Session() as session:
+        worker_main._settle_unreachable_probe_result(
+            session,
+            account_id=acc_id,
+            probe_exc=None,
+            claim_token=token_b,
+            now=reclaim_at + timedelta(seconds=2),
+        )
+        session.commit()
+
+    with Session() as session:
+        acc = session.get(Account, acc_id)
+        assert acc is not None
+        assert acc.connectivity_state == ConnectivityState.CONNECTED.value
+        assert worker_main._CFG_UNREACHABLE_PROBE_CLAIM_TOKEN not in (acc.config or {})
+        assert worker_main._CFG_UNREACHABLE_PROBE_CLAIMED_AT not in (acc.config or {})
+
+
+@_DB_REQUIRED
+def test_unreachable_transport_recheck_backoff_is_bounded_and_capped():
+    from datetime import datetime, timedelta, timezone
+
+    from mail_core.accounts.health import (
+        CFG_UNREACHABLE_PROBE_ATTEMPTS,
+        CFG_UNREACHABLE_PROBE_NEXT_AT,
+        UNREACHABLE_RECHECK_INTERVAL,
+        UNREACHABLE_RECHECK_MAX_INTERVAL,
+    )
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.domain.enums import ConnectivityState
+    from mail_core.mail.storage.models import Account
+
+    Session = get_session_factory()
+    now = datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc)
+    with Session() as session:
+        acc_id, _ = _seed_unreachable_account(
+            session,
+            with_inbox=True,
+            last_failure_at=now - timedelta(minutes=20),
+        )
+        session.commit()
+
+    class _FailingProvider:
+        def probe_folder_status(self, _folder_remote_id: str):
+            raise ConnectionError("network unreachable")
+
+    current = now
+    delays: list[timedelta] = []
+    for attempt in range(1, 7):
+        assert (
+            worker_main.recheck_unreachable_with_probe(
+                Session,
+                provider_factory=lambda _acc: _FailingProvider(),
+                now=current,
+            )
+            == 1
+        )
+        with Session() as session:
+            acc = session.get(Account, acc_id)
+            assert acc is not None
+            assert acc.connectivity_state == ConnectivityState.UNREACHABLE.value
+            cfg = acc.config or {}
+            assert cfg.get(CFG_UNREACHABLE_PROBE_ATTEMPTS) == attempt
+            next_at = datetime.fromisoformat(cfg[CFG_UNREACHABLE_PROBE_NEXT_AT])
+            delays.append(next_at - current)
+        current = next_at
+
+    assert delays[:5] == [
+        UNREACHABLE_RECHECK_INTERVAL * (2**index) for index in range(5)
+    ]
+    assert delays[5] == UNREACHABLE_RECHECK_MAX_INTERVAL
+    assert max(delays) == UNREACHABLE_RECHECK_MAX_INTERVAL
+
+
+@_DB_REQUIRED
+def test_unreachable_probe_permanent_oauth_error_marks_credential_invalid():
+    from datetime import datetime, timedelta, timezone
+
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.domain.enums import CredentialState
+    from mail_core.mail.storage.models import Account
+    from mail_core.providers.oauth import OAuthError
+
+    Session = get_session_factory()
+    now = datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc)
+    with Session() as session:
+        acc_id, _ = _seed_unreachable_account(
+            session,
+            with_inbox=True,
+            last_failure_at=now - timedelta(minutes=20),
+        )
+        session.commit()
+
+    class _OAuthPermanentFailureProvider:
+        def probe_folder_status(self, _folder_remote_id: str):
+            raise OAuthError(
+                "token endpoint HTTP 400: invalid_grant",
+                status=400,
+                error_code="invalid_grant",
+                permanent_auth=True,
+            )
+
+    assert (
+        worker_main.recheck_unreachable_with_probe(
+            Session,
+            provider_factory=lambda _acc: _OAuthPermanentFailureProvider(),
+            now=now,
+        )
+        == 1
+    )
+
+    with Session() as session:
+        acc = session.get(Account, acc_id)
+        assert acc is not None
+        assert acc.credential_state == CredentialState.INVALID.value
+        assert acc.sync_enabled is False
+        assert worker_main._CFG_UNREACHABLE_PROBE_CLAIM_TOKEN not in (acc.config or {})
+
+
+@_DB_REQUIRED
+def test_paused_unreachable_probe_transport_failure_keeps_unreachable_and_advances():
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import select
+
+    from mail_core.accounts.health import (
+        CFG_UNREACHABLE_PROBE_ATTEMPTS,
+        CFG_UNREACHABLE_PROBE_NEXT_AT,
+        UNREACHABLE_RECHECK_INTERVAL,
+    )
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.domain.enums import ConnectivityState
+    from mail_core.mail.storage.models import Account, WorkerJob
+
+    Session = get_session_factory()
+    now = datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc)
+    with Session() as session:
+        acc_id, _ = _seed_unreachable_account(
+            session,
+            with_inbox=True,
+            last_failure_at=now - timedelta(minutes=20),
+            sync_enabled=False,
+        )
+        session.commit()
+
+    class _FailingProvider:
+        def probe_folder_status(self, _folder_remote_id: str):
+            raise ConnectionError("network unreachable")
+
+    assert (
+        worker_main.recheck_unreachable_with_probe(
+            Session,
+            provider_factory=lambda _acc: _FailingProvider(),
+            now=now,
+        )
+        == 1
+    )
+
+    with Session() as session:
+        acc = session.get(Account, acc_id)
+        assert acc is not None
+        assert acc.connectivity_state == ConnectivityState.UNREACHABLE.value
+        assert acc.sync_enabled is False
+        cfg = acc.config or {}
+        assert cfg.get(CFG_UNREACHABLE_PROBE_ATTEMPTS) == 1
+        assert cfg.get(CFG_UNREACHABLE_PROBE_NEXT_AT) == (
+            now + UNREACHABLE_RECHECK_INTERVAL
+        ).isoformat()
+        jobs = list(
+            session.scalars(
+                select(WorkerJob).where(
+                    WorkerJob.account_id == acc_id,
+                )
+            ).all()
+        )
+        assert jobs == []
+
+
+@_DB_REQUIRED
+def test_unreachable_probe_control_deferral_uses_explicit_retry_after():
+    from datetime import datetime, timedelta, timezone
+
+    from mail_core.accounts.health import (
+        CFG_FAILURE_TIMESTAMPS,
+        CFG_UNREACHABLE_PROBE_NEXT_AT,
+    )
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.domain.enums import ConnectivityState
+    from mail_core.mail.storage.models import Account
+    from mail_core.providers.http import RateLimitedError
+
+    Session = get_session_factory()
+    now = datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc)
+    with Session() as session:
+        acc_id, _ = _seed_unreachable_account(
+            session,
+            with_inbox=True,
+            last_failure_at=now - timedelta(minutes=20),
+        )
+        acc = session.get(Account, acc_id)
+        assert acc is not None
+        original_stamps = list((acc.config or {}).get(CFG_FAILURE_TIMESTAMPS) or [])
+        session.commit()
+
+    class _RateLimitedProvider:
+        def probe_folder_status(self, _folder_remote_id: str):
+            raise RateLimitedError("slow down", retry_after_seconds=37.0)
+
+    assert (
+        worker_main.recheck_unreachable_with_probe(
+            Session,
+            provider_factory=lambda _acc: _RateLimitedProvider(),
+            now=now,
+        )
+        == 1
+    )
+
+    with Session() as session:
+        acc = session.get(Account, acc_id)
+        assert acc is not None
+        assert acc.connectivity_state == ConnectivityState.UNREACHABLE.value
+        cfg = acc.config or {}
+        assert cfg.get(CFG_FAILURE_TIMESTAMPS) == original_stamps
+        assert cfg.get(CFG_UNREACHABLE_PROBE_NEXT_AT) == (
+            now + timedelta(seconds=37.0)
+        ).isoformat()
+        assert worker_main._CFG_UNREACHABLE_PROBE_CLAIM_TOKEN not in cfg
+        assert worker_main._CFG_UNREACHABLE_PROBE_CLAIMED_AT not in cfg
+
+
+@_DB_REQUIRED
+def test_credential_reset_invalidates_inflight_probe_claim_so_late_auth_cannot_reinvalidate():
+    from datetime import datetime, timedelta, timezone
+
+    from mail_core.accounts.health import reset_credential
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.domain.enums import ConnectivityState, CredentialState
+    from mail_core.mail.storage.models import Account
+    from mail_core.providers.http import PermanentAuthError
+
+    Session = get_session_factory()
+    now = datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc)
+    with Session() as session:
+        acc_id, _ = _seed_unreachable_account(
+            session,
+            with_inbox=True,
+            last_failure_at=now - timedelta(minutes=20),
+        )
+        session.commit()
+
+    with Session() as session:
+        token = worker_main._claim_unreachable_probe_lease(
+            session, account_id=acc_id, now=now
+        )
+        session.commit()
+    assert token is not None
+
+    # The user re-authorizes while the old probe execution is still in flight.
+    with Session() as session:
+        reset_credential(session, acc_id)
+        session.commit()
+
+    with Session() as session:
+        worker_main._settle_unreachable_probe_result(
+            session,
+            account_id=acc_id,
+            probe_exc=PermanentAuthError("old refresh token invalid_grant"),
+            claim_token=token,
+            now=now + timedelta(seconds=1),
+        )
+        session.commit()
+
+    with Session() as session:
+        acc = session.get(Account, acc_id)
+        assert acc is not None
+        assert acc.credential_state == CredentialState.VALID.value
+        assert acc.sync_enabled is True
+        assert acc.connectivity_state == ConnectivityState.UNREACHABLE.value
+        assert worker_main._CFG_UNREACHABLE_PROBE_CLAIM_TOKEN not in (acc.config or {})
         assert worker_main._CFG_UNREACHABLE_PROBE_CLAIMED_AT not in (acc.config or {})

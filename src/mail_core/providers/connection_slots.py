@@ -87,19 +87,24 @@ def traffic_class_for_job(
     *,
     message_id: Any = None,
     payload: dict | None = None,
+    execution_origin: Any = None,
 ) -> TrafficClass:
-    """Derive the traffic class from the *actual* job type.
+    """Derive the traffic class from the job type plus its execution lineage.
 
-    Only routine archive batches are background traffic.  An archive job
+    Routine archive batches are background traffic.  An archive job
     carrying a ``message_id`` is an on-demand body fetch initiated from
     the reader, so it is foreground and may use the reserved slots.
-    Every other job type (folder discovery, metadata, delta, reconcile,
-    remote push) is foreground.
+    A job executed with ``execution_origin=background`` (periodic polling,
+    patrol, IDLE compensation, recovery discovery) is background traffic
+    even when its job type is otherwise foreground, so silent work never
+    occupies the slots reserved for interactive requests.
     """
     mid = message_id
     if mid is None and payload:
         mid = payload.get("message_id")
     if str(job_type or "") == "archive_mime_batch" and not mid:
+        return TrafficClass.BACKGROUND
+    if mid is None and str(execution_origin or "").strip().lower() == "background":
         return TrafficClass.BACKGROUND
     return TrafficClass.FOREGROUND
 

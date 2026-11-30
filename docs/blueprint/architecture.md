@@ -134,6 +134,9 @@ Microsoft Graph 同时提供授权码 + PKCE 和设备码流程，复用相同 `
 2. **Worker 统一重试调度**：
     - 协议适配器与传输层不再各自实现重试或自行判定账号状态，瞬时错误统一回归 Worker 任务框架：由 `account_failure_kind` 分类故障来源，`WorkerJob.execution_origin`（`foreground` / `background` 非空持久化列，迁移 `20261125_0006`）作为任务执行血缘一等公民——`enqueue_job` 强制显式声明并在 `complete_job` / `reschedule_job` / `delta` / `engine` / `remote_push` 中自动继承，`resolve_sync_context` 直接依据该列结合 `SyncRequest.scope` fail-closed 裁决后台隔离（不再依赖自由 payload `"background"` 猜测），`reschedule_job(count_failure=True)` 保留原 job ID、递增 `failure_attempts` 并按指数退避重排。
     - 失败是否影响账号健康状态由 Worker 框架集中裁定：后台静默任务失败不触发侧栏全局报警，认证类失败才更新 `credential_state`，链路类失败累计到熔断阈值才更新 `connectivity_state`，同步任务在途状态仅由 `sync_activity` 反映；凭据态与连接态始终正交，不因单次抖动互相污染。
+    - 失败域只由生产者定型（t107）：OAuth token 端点在 400 响应体与 200 `error` 响应体把永久拒绝码映射为 AUTH，`StructuredFailure` 消费者只读 `domain`；AUTH 终止当前 WorkerJob 而非重排，账号置 `credential_state=invalid` 并停止后续 token/同步/巡检/半开复探，直到凭据更新。
+    - 半开恢复继承触发它的后台身份（t107）：成功后的目录发现以 `execution_origin=background` 入队，与前台同 dedupe key 合并时前台优先；后台来源同时使用 BACKGROUND provider 连接预算，后台 TRANSPORT 不污染账号健康，后台 AUTH 仍按账号级结算。半开结算按 AUTH/TRANSPORT/UNKNOWN/CONTROL 矩阵处理，claim 以唯一 token fencing，过期执行者不得回写或清除新 claim；复探指数退避上限 6 小时。
+    - 暂停账号（`sync_enabled=false` 且凭据有效）仍以有界只读探测维持 `unreachable` 复核，候选、claim、结算三处均覆盖；成功转 `connected`，持续 TRANSPORT 失败保持 `unreachable` 并更新探测时间，探测不触发任何同步任务。`IdleWatcherManager.stop()` 对活跃与 closing 资源统一 abort + join，共享显式 deadline，残活 reader 记录 warning 并保留 closing registry。
 
 ## 同步请求完成判定：真实工作驱动 (t082)
 

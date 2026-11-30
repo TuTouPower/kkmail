@@ -21,6 +21,7 @@ from typing import Any
 
 from sqlalchemy import select, update
 
+from mail_core.accounts.health import mark_credential_invalid
 from mail_core.security.credentials import CredentialStore, get_credential_store
 from mail_core.blobs.quota import (
     QuotaExceededError,
@@ -32,6 +33,7 @@ from mail_core.blobs.quota import (
 )
 from mail_core.blobs.store import BlobStore
 from mail_core.mail.domain.archive import apply_transition
+from mail_core.mail.domain.failures import FailureDomain, StructuredFailure
 from mail_core.security.redact import safe_error
 from mail_core.mail.domain.enums import ArchiveState, ExecutionOrigin, JobType, OutboxEventType
 from mail_core.mail.storage.models import (
@@ -927,6 +929,7 @@ def run_archive_batch(
 
     completed = 0
     failed = 0
+    auth_failure: StructuredFailure | None = None
     provider_cache: dict[uuid.UUID, object] = {}
     done_ids: set[uuid.UUID] = set()
 
@@ -957,6 +960,40 @@ def run_archive_batch(
         with Session() as s_cleanup:
             release_quota_reservation(s_cleanup, reservation_id)
             s_cleanup.commit()
+
+    def _settle_auth_failure(*, failure_account_id: uuid.UUID, exc: Exception) -> None:
+        """Stop the batch on a permanent credential rejection.
+
+        AUTH is account-wide: invalidate the credential and settle every
+        still-active claim of that account in one short transaction.  The
+        batch then exits with ``provider_error`` so the Worker terminates
+        the job instead of scheduling another token-using batch.
+        """
+        nonlocal failed, auth_failure
+        auth_failure = StructuredFailure.from_exception(exc)
+        affected = [
+            c for c in _active_claims() if account_by_message.get(c.message_id) == failure_account_id
+        ]
+        with Session() as session:
+            mark_credential_invalid(session, failure_account_id)
+            applied = settle_archive_claims(
+                session, affected, "provider_error", error=exc, account_id=account_id
+            )
+            session.commit()
+        failed += applied
+        done_ids.update(c.message_id for c in affected)
+        # The job is terminal on AUTH; release other accounts' claims from
+        # this batch so they are immediately pending again for their own
+        # executions instead of waiting for stale reclaim.
+        unaffected = [
+            c for c in _active_claims() if account_by_message.get(c.message_id) != failure_account_id
+        ]
+        if unaffected:
+            with Session() as session:
+                settle_archive_claims(session, unaffected, "release", account_id=account_id)
+                session.commit()
+            done_ids.update(c.message_id for c in unaffected)
+        _close_providers()
 
     for claim in claims:
         mid = claim.message_id
@@ -1053,6 +1090,9 @@ def run_archive_batch(
                         "deferred": applied,
                         "used_bytes": current_used_bytes,
                     }
+                if StructuredFailure.from_exception(exc).domain is FailureDomain.AUTH:
+                    _settle_auth_failure(failure_account_id=msg_account_id, exc=exc)
+                    break
                 log.warning("archive provider construction failed account=%s: %s", msg_account_id, safe_error(exc))
                 affected = [c for c in _active_claims() if account_by_message.get(c.message_id) == msg_account_id]
                 with Session() as session:
@@ -1085,6 +1125,9 @@ def run_archive_batch(
                     "deferred": applied,
                     "used_bytes": current_used_bytes,
                 }
+            if StructuredFailure.from_exception(exc).domain is FailureDomain.AUTH:
+                _settle_auth_failure(failure_account_id=msg_account_id, exc=exc)
+                break
             log.warning("archive fetch failed message=%s: %s", mid, safe_error(exc))
             with Session() as session:
                 applied = settle_archive_claims(
@@ -1411,6 +1454,17 @@ def run_archive_batch(
             failed += applied
         done_ids.add(mid)
 
+    if auth_failure is not None:
+        _close_providers()
+        return {
+            "status": "provider_error",
+            "failure_code": auth_failure.domain.value,
+            "failure": auth_failure.to_dict(),
+            "error": auth_failure.format(),
+            "completed": completed,
+            "failed": failed,
+            "claimed": len(claims),
+        }
 
     _close_providers()
 
