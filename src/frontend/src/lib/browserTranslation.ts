@@ -26,7 +26,7 @@ interface LanguageDetectorInstance {
 
 interface LanguageDetectorConstructor {
   availability(): Promise<Availability>
-  create(options?: { monitor?: (monitor: { addEventListener: (type: string, listener: () => void) => void }) => void }): Promise<LanguageDetectorInstance>
+  create(options?: { monitor?: (monitor: Monitor) => void }): Promise<LanguageDetectorInstance>
 }
 
 interface TranslatorInstance {
@@ -80,11 +80,25 @@ function normalizeLanguage(code: string | undefined): string | null {
   return /^[a-z]{2,3}$/.test(base) ? base : null
 }
 
-export async function detectSourceLanguage(sample: string): Promise<string | null> {
+export async function detectSourceLanguage(
+  sample: string,
+  onProgress?: (progress: TranslationProgress) => void,
+): Promise<string | null> {
   const Detector = host.LanguageDetector
   if (!Detector) return null
   try {
-    const detector = await Detector.create()
+    const availability = await withTimeout(Detector.availability(), 'detector availability')
+    if (availability === 'unavailable') return null
+    const monitor = (m: Monitor) => {
+      m.addEventListener('downloadprogress', (event) => {
+        onProgress?.({ loaded: event.loaded, total: event.total ?? null })
+      })
+    }
+    const detector = await withTimeout(
+      Detector.create({ monitor }),
+      'detector create',
+      availability === 'available' ? STEP_TIMEOUT_MS : DOWNLOAD_TIMEOUT_MS,
+    )
     try {
       const results = await detector.detect(sample)
       const best = results.sort((a, b) => b.confidence - a.confidence)[0]

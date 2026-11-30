@@ -34,6 +34,7 @@ function stubBrowser(result: string[] | null, availability = 'available') {
     })),
   })
   vi.stubGlobal('LanguageDetector', {
+    availability: vi.fn(async () => 'available'),
     create: vi.fn(async () => ({
       detect: vi.fn(async () => [{ detectedLanguage: 'en', confidence: 0.99 }]),
       destroy: vi.fn(),

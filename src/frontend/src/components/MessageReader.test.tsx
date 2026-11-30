@@ -20,6 +20,7 @@ function stubBrowserTranslator(translations: string[]) {
     create: vi.fn(async () => ({ translate, destroy: vi.fn() })),
   })
   vi.stubGlobal('LanguageDetector', {
+    availability: vi.fn(async () => 'available'),
     create: vi.fn(async () => ({
       detect: vi.fn(async () => [{ detectedLanguage: 'en', confidence: 0.99 }]),
       destroy: vi.fn(),
@@ -1310,6 +1311,7 @@ describe('<MessageReader />', () => {
       })),
     })
     vi.stubGlobal('LanguageDetector', {
+      availability: vi.fn(async () => 'available'),
       create: vi.fn(async () => ({
         detect: vi.fn(async () => [{ detectedLanguage: 'en', confidence: 0.99 }]),
         destroy: vi.fn(),

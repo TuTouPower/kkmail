@@ -33,7 +33,13 @@ function installBuiltInAi(
     }),
   })
   vi.stubGlobal('LanguageDetector', {
-    create: vi.fn(async () => detector),
+    availability: vi.fn(async () => 'available'),
+    create: vi.fn(async (options?: { monitor?: (m: { addEventListener: (type: string, cb: (e: { loaded: number; total?: number }) => void) => void }) => void }) => {
+      options?.monitor?.({
+        addEventListener: (type, cb) => { if (type === 'downloadprogress') cb({ loaded: 1, total: 1 }) },
+      })
+      return detector
+    }),
   })
   return { translator, detector, detections }
 }
@@ -95,6 +101,17 @@ describe('browserTranslation (t103 AC-004, AC-008)', () => {
     expect(progress[0].loaded).toBe(0.4)
   })
 
+  it('creates the LanguageDetector with monitor when its model is downloadable', async () => {
+    installBuiltInAi(async () => 'available', async (text) => `译:${text}`)
+    const LD = (globalThis as unknown as { LanguageDetector: { availability: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn> } }).LanguageDetector
+    LD.availability.mockResolvedValue('downloadable')
+    const progress: Array<{ loaded: number; total: number | null }> = []
+    const result = await translateInBrowser(['Hello'], (p) => progress.push(p))
+    expect(result).toEqual(['译:Hello'])
+    expect(LD.create).toHaveBeenCalledTimes(1)
+    expect(progress.length).toBeGreaterThan(0)
+  })
+
   it('returns null when the browser has no built-in AI APIs', async () => {
     vi.stubGlobal('Translator', undefined)
     vi.stubGlobal('LanguageDetector', undefined)
@@ -117,6 +134,7 @@ describe('browserTranslation (t103 AC-004, AC-008)', () => {
         create: vi.fn(),
       })
       vi.stubGlobal('LanguageDetector', {
+        availability: vi.fn(async () => 'available'),
         create: vi.fn(async () => ({
           detect: vi.fn(async () => [{ detectedLanguage: 'en', confidence: 0.99 }]),
           destroy: vi.fn(),
