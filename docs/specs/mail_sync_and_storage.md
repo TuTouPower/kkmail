@@ -1,7 +1,7 @@
 ---
 slug: mail_sync_and_storage
 status: active
-tasks: [t001, t026, t035, t036, t037, t041, t042, t043, t051, t052, t056, t074, t075, t077, t082, t086, t087, t088, t089, t090, t091, t092, t094, t095, t096, t097, t098, t099, t100, t102]
+tasks: [t001, t026, t035, t036, t037, t041, t042, t043, t051, t052, t056, t074, t075, t077, t082, t086, t087, t088, t089, t090, t091, t092, t094, t095, t096, t097, t098, t099, t100, t102, t107]
 ---
 # 邮件增量同步、MIME解析与分块加密存储技术规范 (Mail Sync, Parsing & Storage Specification)
 
@@ -23,7 +23,7 @@ ______________________________________________________________________
 - **分批拉取与瞬态网络重试**：
     - 单次元数据同步任务最大拉取批次限制为 10 页（约 500 封），避免长时间霸占 Worker 队列；
     - 遇到 `TimeoutError`、`SSLEOFError` 等网络瞬态故障时采用指数退避重试，未达重试上限不污染账号为 `failed` 状态。
-- **连接健康状态机与结构化故障分类**（t087）：`connectivity_state` 的 `unreachable` 仅在 5 分钟滑动窗口内累计 5 次传输失败且跨度达到 5 分钟时可达，窗口外失败开启新 streak，跨天累计不再升级；15 分钟无新失败的 `unreachable` 由 Worker 复核降级为 `degraded`，任何传输成功（含 IDLE 建连成功）复位 `connected`，状态迁移通过 `account.updated` 广播；故障分类使用异常类型、HTTP status、errno 与生产者附加的 `failure_code`，禁止自由文本 marker 匹配，磁盘满/句柄耗尽/配置错误不得计入连接健康。
+- **连接健康状态机与结构化故障分类**（t087/t107）：`connectivity_state` 的 `unreachable` 仅在 5 分钟滑动窗口内累计 5 次传输失败且跨度达到 5 分钟时可达，窗口外失败开启新 streak，跨天累计不再升级；`unreachable` 由 Worker 半开只读探测复核（含暂停但凭据有效的账号），AUTH 置凭据失效，TRANSPORT 保持 `unreachable` 并推进指数复探（上限 6 小时），UNKNOWN 只留诊断，CONTROL/容量按 `retry_after` 重试，claim 以唯一 token fencing，探测不触发同步任务；任何传输成功（含 IDLE 建连成功）复位 `connected`，状态迁移通过 `account.updated` 广播；OAuth token 端点永久拒绝码（`invalid_grant` 等）在 400/200 两条路径由生产者映射为 AUTH，AUTH 终止当前任务并停止后续 token/同步请求直到凭据更新；故障分类使用异常类型、HTTP status、errno 与生产者附加的 `failure_code`/`_failure_domain`，禁止自由文本 marker 匹配，磁盘满/句柄耗尽/配置错误不得计入连接健康。
 - **Worker 任务强类型执行血缘与后台健康隔离**（t090）：`worker_jobs.execution_origin`（`foreground` / `background`，`NOT NULL` + DB `CHECK` 约束，迁移 `20261125_0006`）作为一等公民持久化执行来源；`enqueue_job` 强制显式传入 `execution_origin`（缺失/非法值立即拒绝，无默认回落前台）；定期收件箱轮询、全夹巡检（`patrol.py`）、IDLE 建连补偿与唤醒（`idle_watcher.py`）、常规批量归档、`remote_push` 目录发现兜底及后台 `SyncRequest` 显式写入 `background`，并在 `complete_job` 后继派生、`reschedule_job` 重排及 `delta`/`engine`/`remote_push` 全部延续与重建分支自动继承（去重合并时前台优先且不篡改已认领的在途后台任务）；`resolve_sync_context` 直接基于 `WorkerJob.execution_origin` 结合 `SyncRequest.scope` fail-closed 裁决隔离，停止从自由 JSON `payload["background"]` 猜测，确保后台传输故障绝不污染账号 `connectivity_state`，永久认证失败（`AUTH`）在有效结算中使凭据失效。巡检的账号级结算还受租约 fencing 约束（t102）。
 - **强类型结构化故障模型与白名单诊断投影**（t091）：`StructuredFailure`（`domain`、`error_type`、`phase`、`http_status`、`errno`、`socks_reply`、`retry_after_s`、`symbolic_code`）作为故障分类（`sync/context.classify_failure`）与诊断投影的唯一事实来源；`src/mail_core/net/` 与 Provider/HTTP/IMAP 边界在捕获点附加受控 `FailurePhase`（`dns` / `proxy_connect` / `tcp_connect` / `tls` / `auth` / `http` / `imap`），全链路传递至日志（`logging_config.py`）、`worker_jobs.last_error`（`sync/jobs.py`）与账号健康态 `last_connectivity_error`（`accounts/health.py`），并以 `errno=` / `phase=` / `status=` 白名单投影取代易遭正则误杀的 `"code=<errno>"` 文本回传与二次摘要剥离；`security/redact.py` 收窄至不可信自由文本（日志文本、栈追踪、URL query `?code=`/`?token=`、JSON 凭据、`Authorization`/`Cookie`/JWT/DSN）脱敏边界，非网络 `OSError`（如 `ENOSPC`/`EMFILE`/`EACCES`）与自由文本错误严格不归入 `TRANSPORT`。
 

@@ -30,13 +30,13 @@ t091 已建立 `StructuredFailure` 单一分类，但生产者仍在丢失失败
 
 <!-- /规范 -->
 
-- [ ] AC-001：OAuth token 端点返回 HTTP 400 `invalid_grant` 时，`StructuredFailure` 为 AUTH 域，当前任务按凭据失效终止而非重排，账号 `credential_state` 置为 invalid，API/UI 暴露需要重新授权状态；该账号不再发起后续 token 请求与同步重试，直到凭据更新。`invalid_client`、`unauthorized_client`、`interaction_required`、`consent_required` 同样归类 AUTH；429/5xx/网络错误仍可重试。
-- [ ] AC-002：OAuth token 端点返回 200 但响应体含 `error` 永久拒绝码时，与 AC-001 同样进入 AUTH；400 与 200 两条路径共用同一脱敏断言，错误文本与日志不包含 refresh token、client secret 或响应原文中的敏感字段。
-- [ ] AC-003：半开探测按 AUTH/TRANSPORT/UNKNOWN/CONTROL 矩阵结算：AUTH 置凭据失效；TRANSPORT 记录连接失败并按上限推进；UNKNOWN 只留诊断不改健康；CONTROL/容量只释放 claim 并按 retry_after 重试。claim 到期被两个 Worker 重领时，旧执行者的结果不得回写、不得清除新 claim；重试上限或最迟再探测时间可验证。
-- [ ] AC-004：半开恢复成功后需要文件夹发现时，入队任务 `execution_origin=background`；与并发前台请求共用 dedupe key 时按 t090 前台优先规则合并；后台发现失败不会以 FOREGROUND 身份污染账号连接状态或占用前台连接槽位；后台永久 AUTH 仍触发账号级凭据失效。
-- [ ] AC-005：`sync_enabled=false` 且 `connectivity_state=unreachable` 的账号在时钟推进后进入有界只读复探；探测成功转 connected，持续失败保持 unreachable 但更新探测时间；复核不触发任何同步任务；UI 区分暂停/探测失败与凭据失效；候选、claim、结算均覆盖暂停账号；`health.recheck_unreachable` 不再作为无调用死代码存在。
-- [ ] AC-006：`IdleWatcherManager.stop()` 对活跃会话与已登记 closing 资源统一 abort；执行线程已退出但 provider reader 仍存活的活跃会话也被 abort 与 join；共享关停时限内合作退出的 reader 全部 join，超时未退出的 reader 有明确日志/状态处置，stop 不静默跳过。
-- [ ] AC-007：后端完整 PG 套件与项目门禁全量通过；门禁命令与取证口径按 `docs/blueprint/testing.md` 与本 task 测试策略执行。
+- [x] AC-001：OAuth token 端点返回 HTTP 400 `invalid_grant` 时，`StructuredFailure` 为 AUTH 域，当前任务按凭据失效终止而非重排，账号 `credential_state` 置为 invalid，API/UI 暴露需要重新授权状态；该账号不再发起后续 token 请求与同步重试，直到凭据更新。`invalid_client`、`unauthorized_client`、`interaction_required`、`consent_required` 同样归类 AUTH；429/5xx/网络错误仍可重试。
+- [x] AC-002：OAuth token 端点返回 200 但响应体含 `error` 永久拒绝码时，与 AC-001 同样进入 AUTH；400 与 200 两条路径共用同一脱敏断言，错误文本与日志不包含 refresh token、client secret 或响应原文中的敏感字段。
+- [x] AC-003：半开探测按 AUTH/TRANSPORT/UNKNOWN/CONTROL 矩阵结算：AUTH 置凭据失效；TRANSPORT 记录连接失败并按上限推进；UNKNOWN 只留诊断不改健康；CONTROL/容量只释放 claim 并按 retry_after 重试。claim 到期被两个 Worker 重领时，旧执行者的结果不得回写、不得清除新 claim；重试上限或最迟再探测时间可验证。
+- [x] AC-004：半开恢复成功后需要文件夹发现时，入队任务 `execution_origin=background`；与并发前台请求共用 dedupe key 时按 t090 前台优先规则合并；后台发现失败不会以 FOREGROUND 身份污染账号连接状态或占用前台连接槽位；后台永久 AUTH 仍触发账号级凭据失效。
+- [x] AC-005：`sync_enabled=false` 且 `connectivity_state=unreachable` 的账号在时钟推进后进入有界只读复探；探测成功转 connected，持续失败保持 unreachable 但更新探测时间；复核不触发任何同步任务；UI 区分暂停/探测失败与凭据失效；候选、claim、结算均覆盖暂停账号；`health.recheck_unreachable` 不再作为无调用死代码存在。
+- [x] AC-006：`IdleWatcherManager.stop()` 对活跃会话与已登记 closing 资源统一 abort；执行线程已退出但 provider reader 仍存活的活跃会话也被 abort 与 join；共享关停时限内合作退出的 reader 全部 join，超时未退出的 reader 有明确日志/状态处置，stop 不静默跳过。
+- [x] AC-007：后端完整 PG 套件与项目门禁全量通过；门禁命令与取证口径按 `docs/blueprint/testing.md` 与本 task 测试策略执行。
 
 ### 可测试性声明
 

@@ -540,6 +540,66 @@ def test_tick_failed_job_not_counted_as_handled():
 # in tests/mail_core/test_t091_pg_worker_diagnostics_integration.py.)
 
 
+def test_evaluate_result_auth_failure_terminates_instead_of_rescheduling():
+    import uuid
+
+    from mail_core.worker.handlers import _evaluate_result
+
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        account_id=uuid.uuid4(),
+        job_type="sync_folder_delta",
+        execution_origin="foreground",
+        payload={},
+    )
+    result = {
+        "status": "provider_error",
+        "failure_code": "auth",
+        "failure": {"domain": "auth", "error_type": "OAuthError", "symbolic_code": "invalid_grant"},
+        "error": "OAuthError code=invalid_grant",
+    }
+    with (
+        patch("mail_core.worker.handlers.mark_credential_invalid") as invalid,
+        patch("mail_core.worker.handlers.fail_job") as fail,
+        patch("mail_core.worker.handlers.reschedule_job") as reschedule,
+    ):
+        assert _evaluate_result(MagicMock(), job, result, "w-auth") is False
+
+    invalid.assert_called_once()
+    fail.assert_called_once()
+    assert fail.call_args.kwargs["max_attempts"] == 1
+    reschedule.assert_not_called()
+
+
+def test_invalid_credential_skips_provider_job_before_credential_store():
+    import uuid
+
+    from mail_core.mail.domain.enums import JobType
+    from mail_core.mail.storage.models import WorkerJob
+    from mail_core.worker.handlers import handle_job
+
+    job = WorkerJob(
+        id=uuid.uuid4(),
+        account_id=uuid.uuid4(),
+        job_type=JobType.ARCHIVE_MIME_BATCH.value,
+        status="claimed",
+        locked_by="w-invalid-cred",
+        payload={},
+        execution_origin="foreground",
+    )
+    session = MagicMock()
+    session.get.return_value = SimpleNamespace(credential_state="invalid", sync_enabled=False)
+    with (
+        patch(
+            "mail_core.worker.handlers.get_credential_store",
+            side_effect=AssertionError("provider path reached for invalid credential"),
+        ),
+        patch("mail_core.worker.handlers.complete_job") as complete,
+    ):
+        assert handle_job(session, job, worker_id="w-invalid-cred") is True
+    complete.assert_called_once()
+
+
 def test_handle_job_resolves_credential_store_inside_job_error_boundary():
     import uuid
 
@@ -711,6 +771,65 @@ def test_worker_heartbeat_loop_runs_independently_and_stops():
         jobs_recorded = [call.kwargs.get("active_jobs") for call in mock_record.call_args_list]
         assert 3 in jobs_recorded
         assert loop._thread is None
+
+
+@pytestmark_db
+def test_permanent_oauth_error_invalidates_account_and_terminally_fails_job():
+    import uuid
+
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.domain.enums import JobStatus, JobType
+    from mail_core.mail.storage.models import Account, WorkerJob
+    from mail_core.providers.oauth import OAuthError
+    from mail_core.worker.handlers import handle_job
+
+    Session = get_session_factory()
+    with Session() as session:
+        account = Account(
+            email=f"oauth-invalid-{uuid.uuid4().hex[:8]}@example.test",
+            provider="graph",
+            credential_ref="ref-oauth-invalid",
+        )
+        session.add(account)
+        session.flush()
+        job = WorkerJob(
+            job_type=JobType.SYNC_FOLDER_DELTA.value,
+            account_id=account.id,
+            payload={"folder_id": str(uuid.uuid4())},
+            status=JobStatus.CLAIMED.value,
+            locked_by="w-oauth",
+            attempts=1,
+            execution_origin="foreground",
+        )
+        session.add(job)
+        session.commit()
+        aid, jid = account.id, job.id
+
+    with Session() as session:
+        job = session.get(WorkerJob, jid)
+        assert job is not None
+        with patch(
+            "mail_core.sync.delta.sync_folder_delta",
+            side_effect=OAuthError(
+                "token endpoint HTTP 400: invalid_grant",
+                status=400,
+                error_code="invalid_grant",
+                permanent_auth=True,
+            ),
+        ):
+            assert handle_job(session, job, worker_id="w-oauth") is False
+        session.commit()
+
+    with Session() as session:
+        account = session.get(Account, aid)
+        assert account is not None
+        assert account.credential_state == "invalid"
+        assert account.sync_enabled is False
+        job = session.get(WorkerJob, jid)
+        assert job is not None
+        assert job.status == JobStatus.FAILED.value
+        assert job.failure_attempts == 1
+        assert job.last_error is not None and "invalid_grant" in job.last_error
 
 
 @pytestmark_db

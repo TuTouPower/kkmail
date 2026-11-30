@@ -1,0 +1,15 @@
+{
+  "tid": "t107",
+  "attempt": 1,
+  "execution_id": "a73b164aaa574fc1b15739a2549086d3",
+  "status": "done",
+  "branch": "t107_failure_domain_and_recovery_authority",
+  "base_sha": "4846e00d7d77a0b09a0c6122b0fdaceb457760e8",
+  "spec_source_sha": "4846e00d7d77a0b09a0c6122b0fdaceb457760e8",
+  "tests": "后端完整 PG 套件 `scripts/run-mail-core-tests.sh run` **2532 passed, 2 skipped**（3049.97s；跳过项：`/dev/shm` 不可写、Electron 集成模式未启用）；`pytest .repo_template/tests -q -m contract` 通过；`(cd src/frontend && npm test && npx tsc -b && npm run build)` 通过（60 文件 661 passed）；`(cd src/desktop && npm test)` 通过；`python3 scripts/check_doc_sensitive.py docs --check` 0 违规；定向回归 `-k \"test_oauth or test_t091 or test_t090 or test_t097 or test_t095 or test_t100 or test_worker_loop or test_sync_retry or test_sync_background or test_provider_connection_budget or test_account_health or test_t102 or test_sync_backend_handler_isolation\"` 259 passed。因并行 worktree 会关闭共享测试容器，最终全量复跑使用独立 compose project/端口与 `pg_dump`/`pg_restore` 代理容器映射；相关临时测试脚本改动已还原，不属交付内容。",
+  "blackbox": "`npm --prefix src/frontend run test:e2e` 29 passed。",
+  "review": "code/test Round 3 均 PASS（`review_code.md` / `review_test.md`），无未解决 critical/important。",
+  "review_scope": "ad607c0cce6faa00",
+  "pending": [],
+  "findings": []
+}

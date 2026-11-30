@@ -11,9 +11,13 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, NamedTuple
 
+from mail_core.accounts.health import (
+    CFG_UNREACHABLE_PROBE_CLAIMED_AT as _CFG_UNREACHABLE_PROBE_CLAIMED_AT,
+    CFG_UNREACHABLE_PROBE_CLAIM_TOKEN as _CFG_UNREACHABLE_PROBE_CLAIM_TOKEN,
+)
 from mail_core.config import get_config
 from mail_core.logging_config import configure_logging
 from mail_core.providers.connection_slots import TrafficClass, traffic_class_for_job
@@ -26,7 +30,6 @@ _stop_event = threading.Event()
 _wake_event = threading.Event()
 CLAIM_HEARTBEAT_MAX_INTERVAL_S = 60.0
 LIVENESS_WARN_INTERVAL_S = 60.0
-_CFG_UNREACHABLE_PROBE_CLAIMED_AT = "unreachable_probe_claimed_at"
 UNREACHABLE_PROBE_LEASE_S = 120.0
 
 
@@ -318,15 +321,19 @@ def _select_overdue_unreachable_candidates(
     now: datetime,
 ) -> list[_UnreachableProbeCandidate]:
     from sqlalchemy import select
-    from mail_core.accounts.health import UNREACHABLE_RECHECK_INTERVAL, _stored_failure_timestamps
-    from mail_core.mail.domain.enums import ConnectivityState, FolderRole
+    from mail_core.accounts.health import unreachable_probe_due
+    from mail_core.mail.domain.enums import ConnectivityState, CredentialState, FolderRole
     from mail_core.mail.storage.models import Account, Folder, syncable_folder_clauses
 
+    # Paused accounts (sync_enabled=false) still get bounded read-only probes:
+    # their connectivity state must not rot forever.  Accounts with an invalid
+    # credential are excluded — the provider must not receive token requests
+    # until the credential is updated.
     accounts = list(
         session.scalars(
             select(Account)
             .where(
-                Account.sync_enabled.is_(True),
+                Account.credential_state == CredentialState.VALID.value,
                 Account.connectivity_state == ConnectivityState.UNREACHABLE.value,
             )
             .order_by(Account.id)
@@ -335,12 +342,9 @@ def _select_overdue_unreachable_candidates(
     if not accounts:
         return []
 
-    overdue_accounts: list[Account] = []
-    for acc in accounts:
-        cfg = dict(acc.config or {})
-        stamps = _stored_failure_timestamps(cfg)
-        if not stamps or (now - max(stamps)) >= UNREACHABLE_RECHECK_INTERVAL:
-            overdue_accounts.append(acc)
+    overdue_accounts: list[Account] = [
+        acc for acc in accounts if unreachable_probe_due(dict(acc.config or {}), now=now)
+    ]
     if not overdue_accounts:
         return []
 
@@ -379,46 +383,51 @@ def _claim_unreachable_probe_lease(
     account_id: uuid.UUID,
     now: datetime,
     lease_s: float = UNREACHABLE_PROBE_LEASE_S,
-) -> bool:
+) -> str | None:
     from sqlalchemy import select, text
-    from mail_core.accounts.health import UNREACHABLE_RECHECK_INTERVAL, _stored_failure_timestamps
-    from mail_core.mail.domain.enums import ConnectivityState
+    from mail_core.accounts.health import unreachable_probe_due
+    from mail_core.mail.domain.enums import ConnectivityState, CredentialState
     from mail_core.mail.storage.models import Account
 
     row = session.execute(
         select(Account.id, Account.config)
         .where(
             Account.id == account_id,
-            Account.sync_enabled.is_(True),
+            Account.credential_state == CredentialState.VALID.value,
             Account.connectivity_state == ConnectivityState.UNREACHABLE.value,
         )
         .with_for_update(skip_locked=True)
     ).first()
     if row is None:
-        return False
+        return None
     cfg = dict(row[1] or {})
-    stamps = _stored_failure_timestamps(cfg)
-    if stamps and (now - max(stamps)) < UNREACHABLE_RECHECK_INTERVAL:
-        return False
+    if not unreachable_probe_due(cfg, now=now):
+        return None
     claimed_at = _parse_utc_timestamp(cfg.get(_CFG_UNREACHABLE_PROBE_CLAIMED_AT))
     if claimed_at is not None and (now - claimed_at).total_seconds() < lease_s:
-        return False
+        return None
+    token = uuid.uuid4().hex
     session.execute(
         text(
             """
             UPDATE accounts
             SET config = COALESCE(config, '{}'::jsonb)
-                || jsonb_build_object(CAST(:claim_key AS text), CAST(:claim_value AS text))
+                || jsonb_build_object(
+                    CAST(:claim_key AS text), CAST(:claim_value AS text),
+                    CAST(:token_key AS text), CAST(:token_value AS text)
+                )
             WHERE id = :account_id
             """
         ),
         {
             "claim_key": _CFG_UNREACHABLE_PROBE_CLAIMED_AT,
             "claim_value": now.isoformat(),
+            "token_key": _CFG_UNREACHABLE_PROBE_CLAIM_TOKEN,
+            "token_value": token,
             "account_id": account_id,
         },
     )
-    return True
+    return token
 
 
 def _probe_account_reachability(
@@ -447,23 +456,37 @@ def _settle_unreachable_probe_result(
     *,
     account_id: uuid.UUID,
     probe_exc: Exception | None,
+    claim_token: str,
     now: datetime,
 ) -> None:
+    """Settle one half-open probe under the AUTH/TRANSPORT/UNKNOWN/CONTROL matrix.
+
+    Only the executor that still owns the claim token may write.  A stale
+    executor whose lease expired and was re-claimed by another worker returns
+    without touching health or the new claim.
+    """
+
     from sqlalchemy import delete, func, select
     from mail_core.accounts.health import (
+        CFG_UNREACHABLE_PROBE_ATTEMPTS,
+        CFG_UNREACHABLE_PROBE_LAST_ERROR,
+        CFG_UNREACHABLE_PROBE_NEXT_AT,
+        UNREACHABLE_RECHECK_INTERVAL,
         mark_credential_invalid,
+        next_unreachable_probe_delay,
         record_connectivity_failure,
         record_connectivity_success,
     )
     from mail_core.mail.domain.enums import (
         ConnectivityState,
+        CredentialState,
         ExecutionOrigin,
         FolderRole,
         JobStatus,
         JobType,
         OutboxEventType,
     )
-    from mail_core.mail.domain.failures import FailureDomain
+    from mail_core.mail.domain.failures import FailureDomain, StructuredFailure
     from mail_core.mail.storage.models import (
         Account,
         Folder,
@@ -472,25 +495,46 @@ def _settle_unreachable_probe_result(
         WorkerJob,
         syncable_folder_clauses,
     )
+    from mail_core.providers.connection_slots import (
+        get_capacity_retry_seconds,
+        is_capacity_error,
+    )
     from mail_core.sync.context import classify_failure
-    from mail_core.sync.jobs import active_dedupe_job_predicates, enqueue_job
+    from mail_core.sync.jobs import enqueue_job
 
     acc = session.scalar(
         select(Account).where(Account.id == account_id).with_for_update()
     )
     if acc is None:
         return
-    if isinstance(acc.config, dict) and _CFG_UNREACHABLE_PROBE_CLAIMED_AT in acc.config:
-        cleaned_cfg = dict(acc.config)
-        cleaned_cfg.pop(_CFG_UNREACHABLE_PROBE_CLAIMED_AT, None)
-        acc.config = cleaned_cfg
+    cfg = dict(acc.config or {})
+    if cfg.get(_CFG_UNREACHABLE_PROBE_CLAIM_TOKEN) != claim_token:
+        # A newer claim owns this account; the expired executor's result is void.
+        return
+    cfg.pop(_CFG_UNREACHABLE_PROBE_CLAIMED_AT, None)
+    cfg.pop(_CFG_UNREACHABLE_PROBE_CLAIM_TOKEN, None)
+    acc.config = cfg
 
-    if acc.connectivity_state != ConnectivityState.UNREACHABLE.value or not acc.sync_enabled:
+    if (
+        acc.credential_state != CredentialState.VALID.value
+        or acc.connectivity_state != ConnectivityState.UNREACHABLE.value
+    ):
         session.flush()
         return
 
+    def _clear_probe_state() -> None:
+        cfg.pop(CFG_UNREACHABLE_PROBE_ATTEMPTS, None)
+        cfg.pop(CFG_UNREACHABLE_PROBE_NEXT_AT, None)
+        cfg.pop(CFG_UNREACHABLE_PROBE_LAST_ERROR, None)
+
     if probe_exc is None:
+        _clear_probe_state()
+        acc.config = cfg
         record_connectivity_success(session, account_id, now=now)
+        # A paused account recovers its connectivity state, but a probe must
+        # never start sync work for it.
+        if not acc.sync_enabled:
+            return
         has_inbox_baseline = session.scalar(
             select(SyncCheckpoint.folder_id)
             .join(Folder, Folder.id == SyncCheckpoint.folder_id)
@@ -514,10 +558,13 @@ def _settle_unreachable_probe_result(
                 .limit(1)
             )
             if active_discovery is None:
+                # Recovery discovery inherits the background lineage of the
+                # sweep that triggered it (t090 isolation); a concurrent
+                # foreground request under the same dedupe key wins the merge.
                 enqueue_job(
                     session,
                     job_type=JobType.SYNC_ACCOUNT_FOLDERS.value,
-                    execution_origin=ExecutionOrigin.FOREGROUND,
+                    execution_origin=ExecutionOrigin.BACKGROUND,
                     account_id=account_id,
                     payload={},
                     priority=50,
@@ -525,24 +572,61 @@ def _settle_unreachable_probe_result(
                 )
         return
 
-    if classify_failure(probe_exc).domain == FailureDomain.AUTH:
+    domain = classify_failure(probe_exc).domain
+    if is_capacity_error(probe_exc) or domain is FailureDomain.CONTROL:
+        # Capacity/control deferral: release the claim, retry after the hint,
+        # and leave connectivity state plus failure timestamps untouched.
+        raw_delay = getattr(probe_exc, "retry_after_seconds", None)
+        try:
+            delay = float(raw_delay) if raw_delay is not None else float(get_capacity_retry_seconds())
+        except (TypeError, ValueError):
+            delay = float(get_capacity_retry_seconds())
+        if not math.isfinite(delay) or delay < 0:
+            delay = float(get_capacity_retry_seconds())
+        cfg[CFG_UNREACHABLE_PROBE_LAST_ERROR] = StructuredFailure.from_exception(probe_exc).format()
+        cfg[CFG_UNREACHABLE_PROBE_NEXT_AT] = (now + timedelta(seconds=delay)).isoformat()
+        acc.config = cfg
+        session.flush()
+        return
+
+    if domain is FailureDomain.AUTH:
+        _clear_probe_state()
+        acc.config = cfg
         mark_credential_invalid(session, account_id)
         return
 
-    max_existing_outbox_id = session.scalar(select(func.max(OutboxEvent.id))) or 0
-    record_connectivity_failure(session, account_id, error=probe_exc, now=now)
-    # Failed half-open probe must keep the breaker UNREACHABLE (not empty-demote
-    # to DEGRADED when the prior streak is older than CONNECTIVITY_WINDOW).
-    if acc.connectivity_state != ConnectivityState.UNREACHABLE.value:
-        acc.connectivity_state = ConnectivityState.UNREACHABLE.value
-        session.execute(
-            delete(OutboxEvent).where(
-                OutboxEvent.id > max_existing_outbox_id,
-                OutboxEvent.account_id == account_id,
-                OutboxEvent.event_type == OutboxEventType.ACCOUNT_UPDATED.value,
-                OutboxEvent.payload["connectivity_state"].astext == ConnectivityState.DEGRADED.value,
+    if domain is FailureDomain.TRANSPORT:
+        attempts = int(cfg.get(CFG_UNREACHABLE_PROBE_ATTEMPTS) or 0) + 1
+        cfg[CFG_UNREACHABLE_PROBE_ATTEMPTS] = attempts
+        cfg[CFG_UNREACHABLE_PROBE_LAST_ERROR] = StructuredFailure.from_exception(probe_exc).format()
+        cfg[CFG_UNREACHABLE_PROBE_NEXT_AT] = (
+            now + next_unreachable_probe_delay(attempts)
+        ).isoformat()
+        acc.config = cfg
+        max_existing_outbox_id = session.scalar(select(func.max(OutboxEvent.id))) or 0
+        record_connectivity_failure(session, account_id, error=probe_exc, now=now)
+        # Failed half-open probe must keep the breaker UNREACHABLE (not empty-demote
+        # to DEGRADED when the prior streak is older than CONNECTIVITY_WINDOW).
+        if acc.connectivity_state != ConnectivityState.UNREACHABLE.value:
+            acc.connectivity_state = ConnectivityState.UNREACHABLE.value
+            session.execute(
+                delete(OutboxEvent).where(
+                    OutboxEvent.id > max_existing_outbox_id,
+                    OutboxEvent.account_id == account_id,
+                    OutboxEvent.event_type == OutboxEventType.ACCOUNT_UPDATED.value,
+                    OutboxEvent.payload["connectivity_state"].astext == ConnectivityState.DEGRADED.value,
+                )
             )
-        )
+        session.flush()
+        return
+
+    # UNKNOWN: keep diagnostics only; connectivity state and failure
+    # timestamps are not health evidence.
+    cfg[CFG_UNREACHABLE_PROBE_LAST_ERROR] = StructuredFailure.from_exception(probe_exc).format()
+    cfg[CFG_UNREACHABLE_PROBE_NEXT_AT] = (
+        now + UNREACHABLE_RECHECK_INTERVAL
+    ).isoformat()
+    acc.config = cfg
     session.flush()
 
 
@@ -553,14 +637,20 @@ def recheck_unreachable_with_probe(
     now: datetime | None = None,
     lease_s: float = UNREACHABLE_PROBE_LEASE_S,
 ) -> int:
-    """Half-open real-probe closed loop for stale UNREACHABLE accounts.
+    """Half-open real-probe closed loop for due UNREACHABLE accounts.
 
-    Phase 1 (short read tx): select due UNREACHABLE accounts (>= 15m or missing stamps).
-    Phase 1b (short write tx): atomically claim a JSONB lease per account so only
+    Phase 1 (short read tx): select accounts whose ``unreachable_probe_next_at``
+    has arrived (or, for legacy rows, whose failure stamps are older than the
+    base interval).  Paused-but-credential-valid accounts are included; invalid
+    credentials are excluded.
+    Phase 1b (short write tx): atomically claim a token lease per account so only
     one distributed worker executes the probe.
     Phase 2 (outside any DB tx): run lightweight real reachability probe.
-    Phase 3 (short write tx): restore CONNECTED (+ enqueue discovery if needed),
-    invalidate credential on AUTH error, or refresh UNREACHABLE backoff timestamp.
+    Phase 3 (short write tx): settle under the AUTH/TRANSPORT/UNKNOWN/CONTROL
+    matrix.  Only the executor that still owns the claim token may write;
+    successes restore CONNECTED with a background discovery enqueue, transport
+    failures advance the bounded exponential recheck, control deferrals honor
+    ``retry_after``, and unknown failures keep diagnostics only.
     """
     current_time = now or datetime.now(timezone.utc)
     factory = provider_factory or _default_unreachable_probe_provider
@@ -575,13 +665,13 @@ def recheck_unreachable_with_probe(
         try:
             with session_factory() as session:
                 try:
-                    claimed = _claim_unreachable_probe_lease(
+                    claim_token = _claim_unreachable_probe_lease(
                         session,
                         account_id=account_id,
                         now=current_time,
                         lease_s=lease_s,
                     )
-                    if claimed:
+                    if claim_token is not None:
                         session.commit()
                     else:
                         session.rollback()
@@ -602,6 +692,7 @@ def recheck_unreachable_with_probe(
                         session,
                         account_id=account_id,
                         probe_exc=probe_exc,
+                        claim_token=claim_token,
                         now=current_time,
                     )
                     session.commit()
@@ -845,7 +936,11 @@ def _tick(worker_id: str, *, block: bool = True, limit: int | None = None) -> Ti
             if not jobs:
                 break
             job = jobs[0]
-            tc = traffic_class_for_job(job.job_type, payload=job.payload)
+            tc = traffic_class_for_job(
+                job.job_type,
+                payload=job.payload,
+                execution_origin=job.execution_origin,
+            )
             claimed_jobs.append((job.id, tc, job.locked_at))
             session.commit()
         free_slots -= 1

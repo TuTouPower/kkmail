@@ -176,3 +176,63 @@ def test_credential_edit_allows_readonly_environment_secret(monkeypatch):
         data["access_token"] = "rotated"
 
     assert json.loads(os.environ["OAUTH_SECRET"]) == {"access_token": "old"}
+
+
+def test_update_account_credentials_restores_invalid_credential_and_sync():
+    mock_session = MagicMock()
+    acc = Account(
+        id=uuid.uuid4(),
+        email="recover@example.test",
+        provider="imap",
+        credential_ref="ref-recover",
+        credential_state="invalid",
+        sync_enabled=False,
+        config={"imap_host": "imap.example.test"},
+    )
+    mock_session.scalar.return_value = acc
+    mock_session.get.return_value = acc
+    store = DictCredentialStore({"ref-recover": json.dumps({"password": "old"})})
+
+    with (
+        patch("mail_core.accounts.service.lock_sidebar_layout"),
+        patch("mail_core.accounts.connection.validate_connection"),
+        patch("mail_core.accounts.connection.validate_outbound_proxy_config"),
+        patch("mail_core.accounts.service.get_credential_store", return_value=store),
+    ):
+        update_account(mock_session, acc.id, credentials={"password": "new"})
+
+    assert acc.credential_state == "valid"
+    assert acc.sync_enabled is True
+    assert json.loads(store.get_secret("ref-recover"))["password"] == "new"
+
+
+def test_update_account_explicit_sync_pause_overrides_credential_reset():
+    mock_session = MagicMock()
+    acc = Account(
+        id=uuid.uuid4(),
+        email="recover-paused@example.test",
+        provider="imap",
+        credential_ref="ref-recover-paused",
+        credential_state="invalid",
+        sync_enabled=False,
+        config={"imap_host": "imap.example.test"},
+    )
+    mock_session.scalar.return_value = acc
+    mock_session.get.return_value = acc
+    store = DictCredentialStore({"ref-recover-paused": json.dumps({"password": "old"})})
+
+    with (
+        patch("mail_core.accounts.service.lock_sidebar_layout"),
+        patch("mail_core.accounts.connection.validate_connection"),
+        patch("mail_core.accounts.connection.validate_outbound_proxy_config"),
+        patch("mail_core.accounts.service.get_credential_store", return_value=store),
+    ):
+        update_account(
+            mock_session,
+            acc.id,
+            credentials={"password": "new"},
+            sync_enabled=False,
+        )
+
+    assert acc.credential_state == "valid"
+    assert acc.sync_enabled is False

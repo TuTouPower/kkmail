@@ -21,6 +21,7 @@ No send/SMTP. Access tokens are never logged.
 
 from __future__ import annotations
 
+import json
 import logging
 import math as _math
 import re
@@ -88,8 +89,22 @@ TokenHttpFn = Callable[[str, str, dict[str, str], dict[str, str] | None], dict[s
 # (method, url, form_body, headers) -> JSON dict
 
 
+#: OAuth error codes that mean the grant can never succeed again without a
+#: new credential/consent.  Producers (token endpoint) map these to AUTH at
+#: the boundary; consumers never re-classify from response prose.
+PERMANENT_OAUTH_ERROR_CODES = frozenset(
+    {
+        "invalid_grant",
+        "invalid_client",
+        "unauthorized_client",
+        "interaction_required",
+        "consent_required",
+    }
+)
+
+
 class OAuthError(RuntimeError):
-    """Token endpoint failure."""
+    """Token endpoint failure with a producer-assigned failure domain."""
 
     def __init__(
         self,
@@ -97,22 +112,67 @@ class OAuthError(RuntimeError):
         *,
         status: int | None = None,
         retry_after_seconds: float | None = None,
+        error_code: str | None = None,
+        permanent_auth: bool = False,
     ) -> None:
         super().__init__(message)
         self.status = status
         self.retry_after_seconds = retry_after_seconds
+        self.code = _oauth_error_code(error_code)
+        if permanent_auth or self.code in PERMANENT_OAUTH_ERROR_CODES:
+            self._failure_domain = "auth"
+
+
+def _oauth_error_code(value: Any) -> str | None:
+    """Extract the first token of an OAuth ``error`` value, if it is a safe code."""
+    if isinstance(value, dict):
+        value = value.get("error")
+    text = _sanitize_token_error_text(value, limit=80)
+    if not text:
+        return None
+    token = text.split()[0].lower()
+    if re.fullmatch(r"[a-z][a-z0-9_]{0,63}", token):
+        return token
+    return None
+
+
+def _oauth_error_code_from_body(body: Any) -> str | None:
+    """Read a permanent/reject code from an HTTP error body without echoing it."""
+    if isinstance(body, dict):
+        return _oauth_error_code(body)
+    if isinstance(body, (bytes, bytearray)):
+        body = bytes(body).decode("utf-8", errors="replace")
+    if not isinstance(body, str):
+        return None
+    stripped = body.strip()
+    if not stripped:
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except (TypeError, ValueError):
+        parsed = None
+    if isinstance(parsed, dict):
+        return _oauth_error_code(parsed)
+    return _oauth_error_code(stripped)
 
 
 def _raise_oauth_http_error(exc: ProviderHttpError) -> None:
+    code = _oauth_error_code_from_body(getattr(exc, "body", None))
+    permanent = code in PERMANENT_OAUTH_ERROR_CODES
     prefix = f"token endpoint HTTP {exc.status}" if exc.status is not None else "token endpoint transport error"
     err = OAuthError(
-        f"{prefix}: {exc}",
+        f"{prefix}: {code}" if code else prefix,
         status=exc.status,
         retry_after_seconds=getattr(exc, "retry_after_seconds", None),
+        error_code=code,
+        permanent_auth=permanent,
     )
-    inferred_phase = StructuredFailure.from_exception(exc).phase
-    phase = inferred_phase or (FailurePhase.AUTH if exc.status == 401 else FailurePhase.HTTP)
-    attach_failure_phase(err, phase)
+    if permanent:
+        attach_failure_phase(err, FailurePhase.AUTH)
+    else:
+        inferred_phase = StructuredFailure.from_exception(exc).phase
+        phase = inferred_phase or (FailurePhase.AUTH if exc.status == 401 else FailurePhase.HTTP)
+        attach_failure_phase(err, phase)
     raise err from exc
 
 
@@ -254,10 +314,16 @@ class OAuthTokenClient:
             except ProviderHttpError as exc:
                 _raise_oauth_http_error(exc)
             if resp.get("error"):
-                error_code = _sanitize_token_error_text(resp.get("error"), limit=80)
-                error_description = _sanitize_token_error_text(resp.get("error_description"), limit=200)
-                details = " ".join(part for part in (error_code, error_description) if part)
-                raise OAuthError(f"token endpoint error: {details}")
+                code = _oauth_error_code(resp.get("error"))
+                permanent = code in PERMANENT_OAUTH_ERROR_CODES
+                err = OAuthError(
+                    f"token endpoint error: {code}" if code else "token endpoint error",
+                    error_code=code,
+                    permanent_auth=permanent,
+                )
+                if permanent:
+                    attach_failure_phase(err, FailurePhase.AUTH)
+                raise err
             access = resp.get("access_token")
             if not access:
                 raise OAuthError("token endpoint returned no access_token")
@@ -329,9 +395,10 @@ def _unwrap_circuit_open(exc: BaseException) -> EndpointCircuitOpenError | None:
 def _raise_token_http_error(exc: Any, *, attempt: int, max_retries: int, sleep: Any) -> None:
     raw = exc.read().decode("utf-8", errors="replace")
     hdrs = dict(exc.headers or {})
+    message = f"token endpoint HTTP {exc.code}" if exc.code is not None else "token endpoint transport error"
     if exc.code == 429:
         raise attach_failure_phase(
-            RateLimitedError(raw or str(exc), status=429, body=raw, headers=hdrs),
+            RateLimitedError(message, status=429, body=raw, headers=hdrs),
             FailurePhase.HTTP,
         ) from exc
     if exc.code in (503, 504) and attempt <= max_retries:
@@ -339,7 +406,7 @@ def _raise_token_http_error(exc: Any, *, attempt: int, max_retries: int, sleep: 
         return
     phase = FailurePhase.AUTH if exc.code == 401 else FailurePhase.HTTP
     raise attach_failure_phase(
-        ProviderHttpError(raw or str(exc), status=exc.code, body=raw, headers=hdrs),
+        ProviderHttpError(message, status=exc.code, body=raw, headers=hdrs),
         phase,
     ) from exc
 

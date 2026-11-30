@@ -20,17 +20,19 @@ type Scope = Section | 'password'
 const BATCH_CONCURRENCY = 4
 type Feedback = { message: string; error?: boolean }
 const providers: Record<string, string> = { imap: 'IMAP', graph: 'Microsoft Graph' }
-type HealthState = 'invalid' | 'unreachable' | 'degraded' | 'syncing' | 'idle'
+type HealthState = 'invalid' | 'paused' | 'unreachable' | 'degraded' | 'syncing' | 'idle'
 const healthLabels: Record<HealthState, string> = {
   invalid: '认证失败',
+  paused: '已暂停·探测失败',
   unreachable: '网络不可达',
   degraded: '网络异常·重试中',
   syncing: '同步中',
   idle: '空闲',
 }
-const healthIsError = (state: HealthState) => state === 'invalid' || state === 'unreachable' || state === 'degraded'
+const healthIsError = (state: HealthState) => state === 'invalid' || state === 'paused' || state === 'unreachable' || state === 'degraded'
 function accountHealth(account: AccountSummary): HealthState {
   if (account.credential_state === 'invalid') return 'invalid'
+  if (account.sync_enabled === false && account.connectivity_state === 'unreachable') return 'paused'
   if (account.connectivity_state === 'unreachable') return 'unreachable'
   if (account.connectivity_state === 'degraded') return 'degraded'
   if (account.sync_activity === 'syncing') return 'syncing'
@@ -465,7 +467,7 @@ export default function SettingsPage({
               <div className="settings-toolbar">
                 <label className="settings-search"><Search size={15} /><input type="search" aria-label="搜索账户" placeholder="搜索邮箱、域名、服务商或分组" value={search} onChange={event => setSearch(event.target.value)} /></label>
                 <Select ariaLabel="按分组筛选" value={groupFilter} onChange={setGroupFilter} disabled={groupsQuery.isError} options={[{ value: 'all', label: '所有分组' }, { value: 'ungrouped', label: '未分组' }, ...groups.map(group => ({ value: group.id, label: group.name }))]} />
-                <Select ariaLabel="按同步状态筛选" value={stateFilter} onChange={setStateFilter} options={[{ value: 'all', label: '全部状态' }, { value: 'enabled', label: '已启用同步' }, { value: 'disabled', label: '已暂停同步' }, { value: 'invalid', label: '认证失败' }, { value: 'unreachable', label: '网络不可达' }, { value: 'degraded', label: '网络异常·重试中' }, { value: 'syncing', label: '同步中' }, { value: 'idle', label: '空闲' }]} />
+                <Select ariaLabel="按同步状态筛选" value={stateFilter} onChange={setStateFilter} options={[{ value: 'all', label: '全部状态' }, { value: 'enabled', label: '已启用同步' }, { value: 'disabled', label: '已暂停同步' }, { value: 'invalid', label: '认证失败' }, { value: 'paused', label: '已暂停·探测失败' }, { value: 'unreachable', label: '网络不可达' }, { value: 'degraded', label: '网络异常·重试中' }, { value: 'syncing', label: '同步中' }, { value: 'idle', label: '空闲' }]} />
                 <Select ariaLabel="按邮箱域名筛选" value={domainFilter} onChange={setDomainFilter} options={[{ value: 'all', label: '所有域名' }, ...domains.map(domain => ({ value: domain, label: domain }))]} />
               </div>
             </div>

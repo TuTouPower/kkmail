@@ -129,17 +129,53 @@ def test_connectivity_transition_publishes_account_event():
     assert session.events[1].payload == {"connectivity_state": ConnectivityState.CONNECTED.value}
 
 
-def test_unreachable_breaker_is_rechecked_after_a_bounded_interval():
+def test_unreachable_probe_due_uses_explicit_next_at_then_failure_timestamps():
+    cfg = {health.CFG_FAILURE_TIMESTAMPS: [_BASE.isoformat()]}
+    assert health.unreachable_probe_due(cfg, now=_BASE + timedelta(minutes=10)) is False
+    assert health.unreachable_probe_due(cfg, now=_BASE + timedelta(minutes=20)) is True
+
+    cfg[health.CFG_UNREACHABLE_PROBE_NEXT_AT] = (
+        _BASE + timedelta(hours=2)
+    ).isoformat()
+    assert health.unreachable_probe_due(cfg, now=_BASE + timedelta(minutes=20)) is False
+    assert health.unreachable_probe_due(cfg, now=_BASE + timedelta(hours=2)) is True
+
+
+def test_connectivity_success_and_credential_reset_clear_stale_probe_state():
     acc = _account()
     session = _FakeSession(acc)
-    for offset in (0, 60, 120, 180, 300):
-        health.record_connectivity_failure(
-            session, uuid.uuid4(), error="timeout", now=_BASE + timedelta(seconds=offset)
-        )
-    assert acc.connectivity_state == ConnectivityState.UNREACHABLE.value
-    assert health.recheck_unreachable(session, uuid.uuid4(), now=_BASE + timedelta(minutes=10)) is None
-    assert health.recheck_unreachable(session, uuid.uuid4(), now=_BASE + timedelta(minutes=20)) is ConnectivityState.DEGRADED
-    assert acc.connectivity_state == ConnectivityState.DEGRADED.value
+    acc.config = {
+        health.CFG_UNREACHABLE_PROBE_ATTEMPTS: 4,
+        health.CFG_UNREACHABLE_PROBE_NEXT_AT: _BASE.isoformat(),
+        health.CFG_UNREACHABLE_PROBE_LAST_ERROR: "ConnectionError",
+    }
+    health.record_connectivity_success(session, uuid.uuid4(), now=_BASE)
+    assert acc.connectivity_state == ConnectivityState.CONNECTED.value
+    for key in (
+        health.CFG_UNREACHABLE_PROBE_ATTEMPTS,
+        health.CFG_UNREACHABLE_PROBE_NEXT_AT,
+        health.CFG_UNREACHABLE_PROBE_LAST_ERROR,
+    ):
+        assert key not in acc.config
+
+    acc.credential_state = CredentialState.INVALID.value
+    acc.config = {
+        health.CFG_UNREACHABLE_PROBE_ATTEMPTS: 2,
+        health.CFG_UNREACHABLE_PROBE_NEXT_AT: _BASE.isoformat(),
+    }
+    health.reset_credential(session, uuid.uuid4())
+    assert acc.credential_state == CredentialState.VALID.value
+    assert health.CFG_UNREACHABLE_PROBE_ATTEMPTS not in acc.config
+    assert health.CFG_UNREACHABLE_PROBE_NEXT_AT not in acc.config
+
+
+def test_unreachable_probe_backoff_is_exponential_and_capped():
+    assert health.next_unreachable_probe_delay(1) == health.UNREACHABLE_RECHECK_INTERVAL
+    assert health.next_unreachable_probe_delay(2) == health.UNREACHABLE_RECHECK_INTERVAL * 2
+    assert (
+        health.next_unreachable_probe_delay(20)
+        == health.UNREACHABLE_RECHECK_MAX_INTERVAL
+    )
 
 
 def test_connectivity_success_closes_breaker_and_clears_diagnostics():

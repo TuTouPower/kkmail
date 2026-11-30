@@ -34,10 +34,30 @@ from mail_core.mail.storage.models import Account, OutboxEvent
 CONNECTIVITY_FAILURE_THRESHOLD = 5
 CONNECTIVITY_WINDOW = timedelta(seconds=300)
 UNREACHABLE_RECHECK_INTERVAL = timedelta(minutes=15)
+#: Latest re-probe bound: exponential recheck delay never exceeds this, so an
+#: unreachable account is always re-probed within a verifiable finite window.
+UNREACHABLE_RECHECK_MAX_INTERVAL = timedelta(hours=6)
 
 CFG_FAILURE_TIMESTAMPS = "connectivity_failure_timestamps"
 CFG_LAST_CONNECTIVITY_ERROR = "last_connectivity_error"
 CFG_LAST_SYNCED_AT = "last_synced_at"
+CFG_UNREACHABLE_PROBE_ATTEMPTS = "unreachable_probe_attempts"
+CFG_UNREACHABLE_PROBE_NEXT_AT = "unreachable_probe_next_at"
+CFG_UNREACHABLE_PROBE_LAST_ERROR = "unreachable_probe_last_error"
+CFG_UNREACHABLE_PROBE_CLAIMED_AT = "unreachable_probe_claimed_at"
+CFG_UNREACHABLE_PROBE_CLAIM_TOKEN = "unreachable_probe_claim_token"
+
+
+def _clear_unreachable_probe_state(cfg: dict[str, Any]) -> None:
+    """Drop half-open probe scheduling/diagnostics from a health config snapshot."""
+    for key in (
+        CFG_UNREACHABLE_PROBE_ATTEMPTS,
+        CFG_UNREACHABLE_PROBE_NEXT_AT,
+        CFG_UNREACHABLE_PROBE_LAST_ERROR,
+        CFG_UNREACHABLE_PROBE_CLAIMED_AT,
+        CFG_UNREACHABLE_PROBE_CLAIM_TOKEN,
+    ):
+        cfg.pop(key, None)
 
 
 def _now() -> datetime:
@@ -136,6 +156,9 @@ def reset_credential(session: Session, account_id: uuid.UUID) -> Account | None:
         return None
     acc.credential_state = CredentialState.VALID.value
     acc.sync_enabled = True
+    cfg = _config(acc)
+    _clear_unreachable_probe_state(cfg)
+    acc.config = cfg
     session.flush()
     return acc
 
@@ -164,6 +187,7 @@ def record_connectivity_success(
     cfg.pop(CFG_FAILURE_TIMESTAMPS, None)
     cfg.pop(CFG_LAST_CONNECTIVITY_ERROR, None)
     cfg.pop("last_sync_error", None)
+    _clear_unreachable_probe_state(cfg)
     cfg[CFG_LAST_SYNCED_AT] = now.isoformat()
     acc.config = cfg
     _publish_connectivity_change(session, acc, previous)
@@ -211,33 +235,34 @@ def record_connectivity_failure(
     return state
 
 
-def recheck_unreachable(
-    session: Session, account_id: uuid.UUID, *, now: datetime | None = None
-) -> ConnectivityState | None:
-    """Bounded half-open re-check: demote a stale open breaker to degraded.
+def unreachable_probe_due(cfg: dict[str, Any], *, now: datetime) -> bool:
+    """Whether an UNREACHABLE account is due for its bounded half-open probe.
 
-    Normal periodic sync then supplies the success event that closes the
-    breaker.  Without this, an account with no foreground activity (paused or
-    IDLE-held) keeps an open breaker forever, and any retry text is a lie.
+    An explicit ``unreachable_probe_next_at`` (set by transport/control/unknown
+    settlements) is authoritative; legacy accounts without it fall back to the
+    last failure timestamp and the base recheck interval.
     """
 
-    acc = session.get(Account, account_id)
-    if acc is None or acc.connectivity_state != ConnectivityState.UNREACHABLE.value:
-        return None
-    now = now or _now()
-    stamps = _stored_failure_timestamps(_config(acc))
-    if not stamps or now - max(stamps) < UNREACHABLE_RECHECK_INTERVAL:
-        return None
-    previous = acc.connectivity_state
-    acc.connectivity_state = ConnectivityState.DEGRADED.value
-    cfg = _config(acc)
-    cfg[CFG_FAILURE_TIMESTAMPS] = [
-        stamp.isoformat() for stamp in stamps if stamp >= now - CONNECTIVITY_WINDOW
-    ]
-    acc.config = cfg
-    _publish_connectivity_change(session, acc, previous)
-    session.flush()
-    return ConnectivityState.DEGRADED
+    raw_next = cfg.get(CFG_UNREACHABLE_PROBE_NEXT_AT)
+    if raw_next:
+        try:
+            next_at = datetime.fromisoformat(str(raw_next))
+        except (ValueError, TypeError):
+            next_at = None
+        if next_at is not None:
+            if next_at.tzinfo is None:
+                next_at = next_at.replace(tzinfo=timezone.utc)
+            return now >= next_at
+    stamps = _stored_failure_timestamps(cfg)
+    return not stamps or (now - max(stamps)) >= UNREACHABLE_RECHECK_INTERVAL
+
+
+def next_unreachable_probe_delay(attempts: int) -> timedelta:
+    """Exponential recheck delay capped at ``UNREACHABLE_RECHECK_MAX_INTERVAL``."""
+
+    exponent = max(0, int(attempts) - 1)
+    delay_s = UNREACHABLE_RECHECK_INTERVAL.total_seconds() * (2**exponent)
+    return timedelta(seconds=min(delay_s, UNREACHABLE_RECHECK_MAX_INTERVAL.total_seconds()))
 
 
 def health_fields(acc: Account) -> dict[str, Any]:

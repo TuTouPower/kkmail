@@ -21,6 +21,7 @@ loading SQL) stay in test_t061_idle_watcher.py as db_only tests.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import uuid
@@ -486,3 +487,145 @@ def test_stopped_manager_accepts_no_new_sessions():
     manager._open_session(cand)  # noqa: SLF001 - guarded by the stop flag
     assert manager._sessions == {}  # noqa: SLF001
     assert len(calls) == calls_after_stop
+
+
+class _StubbornReaderProvider:
+    """Execution thread exits, reader survives, and abort() cannot wake it."""
+
+    def __init__(self) -> None:
+        self.reader_release = threading.Event()
+        self.reader_thread = threading.Thread(
+            target=lambda: self.reader_release.wait(timeout=30.0),
+            name="imap-idle-reader-stubborn",
+            daemon=True,
+        )
+        self.reader_thread.start()
+
+    def wait_for_change(self, *, timeout_s: float, stop_event: threading.Event) -> str:
+        stop_event.wait(min(timeout_s, 0.05))
+        return "stopped" if stop_event.is_set() else "timeout"
+
+    def close(self) -> None:
+        return None
+
+    def abort(self) -> None:
+        return None
+
+
+def _detached_session(manager, accounts, folders, acc_id, folder_id, provider):
+    from mail_core.sync.idle_watcher import IdleWatchSession
+
+    session = IdleWatchSession(
+        account_id=acc_id,
+        folder_id=folder_id,
+        fingerprint="fp-stop",
+        account_snapshot=accounts[acc_id],
+        folder_snapshot=folders[folder_id],
+        session_factory=lambda: _FakeDbSession(accounts, folders),
+        idle_session_factory=lambda account, folder_row: provider,
+        config=IdleWatcherConfig(enabled=True, backoff_base_s=0.01, backoff_max_s=0.02),
+        host=manager,
+    )
+    session._enqueue_catchup = lambda: True  # noqa: SLF001
+    return session
+
+
+def test_stop_cleans_active_session_whose_execution_thread_exited_but_reader_lives():
+    """AC-006: an active session is cleaned even when only its provider reader
+    thread is still alive at stop()."""
+    acc_id, folder_id = uuid.uuid4(), uuid.uuid4()
+    accounts = {acc_id: _account(acc_id)}
+    folders = {folder_id: _folder(folder_id, acc_id)}
+    provider = _AbortableReaderProvider()
+    manager = _manager(accounts, folders, lambda account, folder_row: provider)
+    session = _detached_session(manager, accounts, folders, acc_id, folder_id, provider)
+    session.start()
+    try:
+        assert _wait_until(lambda: session.provider_session is not None)
+        session.request_stop()
+        assert _wait_until(lambda: session.thread is not None and not session.thread.is_alive())
+        assert provider.reader_thread.is_alive()
+        manager._sessions[acc_id] = session  # noqa: SLF001
+
+        stop_done = threading.Event()
+        threading.Thread(
+            target=lambda: (manager.stop(), stop_done.set()),
+            name="t107-stop-active-reader",
+            daemon=True,
+        ).start()
+        assert stop_done.wait(timeout=2.0), "stop() did not return"
+        assert provider.aborted.is_set(), "active session reader was not aborted"
+        assert not provider.reader_thread.is_alive(), "stop() returned with a live reader"
+    finally:
+        provider.reader_release.set()
+        manager.stop()
+
+
+def test_stop_aborts_active_and_closing_resources_together():
+    """AC-006: active sessions and already-registered closing resources are
+    aborted and joined under the same stop pass."""
+    acc_a, folder_a = uuid.uuid4(), uuid.uuid4()
+    acc_b, folder_b = uuid.uuid4(), uuid.uuid4()
+    accounts = {acc_a: _account(acc_a), acc_b: _account(acc_b)}
+    folders = {folder_a: _folder(folder_a, acc_a), folder_b: _folder(folder_b, acc_b)}
+    provider_a = _AbortableReaderProvider()
+    provider_b = _AbortableReaderProvider()
+    manager = _manager(accounts, folders, lambda account, folder_row: provider_a)
+    active = _detached_session(manager, accounts, folders, acc_a, folder_a, provider_a)
+    closing = _detached_session(manager, accounts, folders, acc_b, folder_b, provider_b)
+    try:
+        active.start()
+        closing.start()
+        assert _wait_until(lambda: active.provider_session is not None)
+        assert _wait_until(lambda: closing.provider_session is not None)
+        closing.request_stop()
+        assert _wait_until(lambda: closing.thread is not None and not closing.thread.is_alive())
+        manager._sessions[acc_a] = active  # noqa: SLF001
+        manager._record_closing_locked(closing)  # noqa: SLF001
+        assert provider_a.reader_thread.is_alive() and provider_b.reader_thread.is_alive()
+
+        manager.stop()
+
+        assert provider_a.aborted.is_set()
+        assert provider_b.aborted.is_set()
+        assert not provider_a.reader_thread.is_alive()
+        assert not provider_b.reader_thread.is_alive()
+    finally:
+        provider_a.reader_release.set()
+        provider_b.reader_release.set()
+        manager.stop()
+
+
+def test_stop_deadline_logs_lingering_reader_and_records_closing(caplog):
+    """AC-006: a reader that ignores the deadline is logged and retained in
+    the closing registry instead of being silently skipped."""
+    acc_id, folder_id = uuid.uuid4(), uuid.uuid4()
+    accounts = {acc_id: _account(acc_id)}
+    folders = {folder_id: _folder(folder_id, acc_id)}
+    provider = _StubbornReaderProvider()
+    manager = _manager(
+        accounts,
+        folders,
+        lambda account, folder_row: provider,
+        close_timeout_s=0.05,
+    )
+    session = _detached_session(manager, accounts, folders, acc_id, folder_id, provider)
+    session.start()
+    try:
+        assert _wait_until(lambda: session.provider_session is not None)
+        session.request_stop()
+        assert _wait_until(lambda: session.thread is not None and not session.thread.is_alive())
+        manager._sessions[acc_id] = session  # noqa: SLF001
+
+        with caplog.at_level(logging.WARNING, logger="mail_core.sync.idle_watcher"):
+            manager.stop()
+
+        assert any(
+            "stop deadline exceeded" in record.getMessage() and str(acc_id) in record.getMessage()
+            for record in caplog.records
+        )
+        assert any(resource.watch is session for resource in manager._closing)  # noqa: SLF001
+        assert provider.reader_thread.is_alive()
+    finally:
+        provider.reader_release.set()
+        manager.stop()

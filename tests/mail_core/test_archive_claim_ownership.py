@@ -390,6 +390,42 @@ def test_provider_construction_failure_persists_error_instead_of_silent_pending(
     assert bool(state.last_error) is True
 
 
+@pytest.mark.parametrize("raise_in", ["build", "fetch"])
+def test_archive_permanent_auth_failure_invalidates_account_and_stops_batch(raise_in):
+    """AC-001: a permanent OAuth AUTH rejection in archive must invalidate the
+    credential and surface provider_error instead of a retried ok batch."""
+    from mail_core.providers.oauth import OAuthError
+
+    def _auth_error():
+        return OAuthError(
+            "token endpoint HTTP 400: invalid_grant",
+            status=400,
+            error_code="invalid_grant",
+            permanent_auth=True,
+        )
+
+    db, claim, _msg, state, acc = _make_rows()
+    if raise_in == "build":
+
+        def _build(*_args, **_kwargs):
+            raise _auth_error()
+
+        result, _res, _rel = _run_batch(db, claim, build_provider=_build)
+    else:
+        provider = SimpleNamespace(
+            fetch_mime=lambda _remote_id: (_ for _ in ()).throw(_auth_error())
+        )
+        result, _res, _rel = _run_batch(
+            db, claim, build_provider=lambda *_args, **_kwargs: provider
+        )
+
+    assert result["status"] == "provider_error"
+    assert result["failure_code"] == "auth"
+    assert acc.credential_state == "invalid"
+    assert acc.sync_enabled is False
+    assert state.state == ArchiveState.ARCHIVE_PENDING.value
+
+
 def test_mime_quota_reservation_failure_pauses_quota_without_nameerror():
     """R05: MIME reserve_quota -> None must produce archive_paused_quota
     (the removed `fencing` reference used to raise NameError here)."""

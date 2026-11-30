@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from mail_core.mail.domain.enums import (
+    CredentialState,
     ExecutionOrigin,
     JobType,
     ProviderType,
@@ -169,6 +170,13 @@ def update_account(
             saved.clear()
             saved.update(merged_credentials)
         acc.credential_ref = ref
+        if credentials and acc.credential_state == CredentialState.INVALID.value:
+            # A credential update is the documented recovery path: restore the
+            # credential and let an explicit sync_enabled argument (applied
+            # below) override the automatic re-enable.
+            from mail_core.accounts.health import reset_credential
+
+            reset_credential(session, acc.id)
     if display_name is not None:
         acc.display_name = display_name
     if group_id is not ...:
