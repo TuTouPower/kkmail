@@ -95,6 +95,7 @@ Windows/Linux 原生窗口行为应在对应系统实际运行验证；无法使
 |**写回收敛与统计一致性**|批次自动续跑、意图保护与孤儿恢复|`scripts/run-mail-core-tests.sh run -k test_mark_read_convergence_suite`|
 |**连接健康状态机与故障分类**|滑动窗口连续失败、结构化故障分类、`unreachable` 复核与状态广播|`scripts/run-mail-core-tests.sh unit -k "test_account_health_state_machine or test_failure_classification" ` 及 `(cd src/frontend && npm test -t Sidebar)`|
 |**MIME 解析错误与前端可见性**|正文/报头/附件名解析失败、API 传递与跨邮件状态隔离|`scripts/run-mail-core-tests.sh run -k test_archive_decode_failure` 及 `(cd src/frontend && npm test -t MessageReader)`|
+|**翻译 API/服务（t103/t110）**|翻译端点鉴权、limits、目标语言设置与 TranslationService 请求契约；属于 full PG 门禁，不是可选单测|`scripts/run-mail-core-tests.sh run -k "test_translation_api or test_translation_service"`；取证：`.scratch/test_runs/<UUID>/junit.xml` 必须列出 `tests/mail_core/test_translation_api.py` 与 `test_translation_service.py` 的 passed 用例|
 
 敏感文档门禁适用边界（`scripts/check_doc_sensitive.py`，t078 重构）：文档**承载值**才可能泄漏，**讨论值**不算泄漏。邮箱、宿主用户路径、`口令长 N 位` 只在值形态区域检测——孤立 `key = value` 赋值的 RHS，或去掉 markdown 标记后整行即单个裸值；散文、表格、代码引用中的示例字符串不进入判定。私钥头（`-----BEGIN ... PRIVATE KEY-----`）与 token 签名（`ghp_` / `github_pat_` / `AKIA` / `sk-`）属高危签名，仍对整行无条件拦截。凭据赋值检测维持 default-deny：仅显式白名单占位、整值模板/环境引用、以及不含任何 ASCII 字母数字的纯散文值放行；同行多个赋值按语句分隔符（`;`、`&&`、`,` 后紧跟新的 `key=`）切成片段逐个判定。未加引号的多词值与散文在形状上不可区分：只取首词作候选值，且其余词使片段非孤立而不进入判定——这是检测原理边界，不是豁免承诺（加引号的多词值会整值捕获并判定）。
 
@@ -109,7 +110,7 @@ UV_CACHE_DIR=.scratch/uv_cache uv venv .venv
 UV_CACHE_DIR=.scratch/uv_cache uv pip install --python .venv/bin/python -r requirements-dev.txt
 ```
 
-启动前由操作者设置随机专用 `KKMAIL_TEST_PG_PASSWORD`。禁止复用业务 `.env` 密码。服务采用 `config/test_pg_compose.yaml`，独立 Compose project `kkmail_test`，PostgreSQL 16 仅绑定 `127.0.0.1`，默认端口 15433；端口可经 `KKMAIL_TEST_PG_PORT` 指定。不得连接业务 Compose 或挂载业务卷。
+启动前由操作者设置随机专用 `KKMAIL_TEST_PG_PASSWORD`。禁止复用业务 `.env` 密码。服务采用 `config/test_pg_compose.yaml`；每个 worktree 由 canonical root 派生独立 Compose project（`kkmail_test_<hash>`）与独立 PG/IMAP 容器，PostgreSQL 16 与 Dovecot 仅绑定 `127.0.0.1`，宿主端口由 OS 动态分配并从容器 inspect 读取。不得连接业务 Compose 或挂载业务卷；旧全局 project `kkmail_test` 的遗留资源不视为本 worktree 所有，工具只报告、不回收。
 
 ```bash
 scripts/run-mail-core-tests.sh run               # 按需建立会话并运行；会话内复用容器
@@ -118,7 +119,7 @@ scripts/run-mail-core-tests.sh session-end       # 立即回收会话
 scripts/run-mail-core-tests.sh unit              # 显式快速模式，不碰测试服务
 ```
 
-测试服务采用会话生命周期：无测试活动时容器不存在；首次 `run` 按需拉起 postgres 与 imap，同一会话内连续运行复用同一组容器，只轮换一次性数据库。`KKMAIL_TEST_SESSION_IDLE_S`（默认 900 秒）空闲阈值到期后自动回收：先清理会话注册表内全部 owned 数据库与未结束 run，再销毁容器。异常中断后再次调用按注册表恢复，无需人工指定 run UUID。`run` 每轮创建唯一 `kkmail_test_<UUID>` 数据库，经生产 Alembic 升级后运行 Python 套件。容器 ID、PG cluster system identifier、数据库 comment 和仓库所有权记录必须一致，才允许迁移、fixture 删除和清理。直接 pytest 也执行保护；URL 查询参数一律拒绝。`unit` 明确报告未执行 PG 套件，不代表全量通过。
+测试服务采用会话生命周期：无测试活动时容器不存在；首次 `run` 按需拉起本 worktree 的 postgres 与 imap，同一会话内连续运行复用同一组容器，只轮换一次性数据库。`KKMAIL_TEST_SESSION_IDLE_S`（默认 900 秒）空闲阈值到期后自动回收，但仅在没有任何可证明活跃或不可核验的 run 时生效：活跃判定以登记的真实包装器/pytest 子进程身份与启动标记（防 PID 复用）为准，运行期间每 10 秒更新 heartbeat 与 `last_activity`；PID 存活、心跳滞后按存活保留，身份核验失败 fail-closed 保留并报告 degraded，绝不按运行时长猜测回收。关闭或 stale 重建前必须证明没有其他活跃 run；分配与注册在同一会话锁内两阶段完成（先登记再建库，会话变更则重试），显式 `cleanup` 同样拒绝活跃 run。异常中断后再次调用按注册表恢复，无需人工指定 run UUID。`run` 每轮创建唯一 `kkmail_test_<UUID>` 数据库，经生产 Alembic 升级后运行 Python 套件；PG/IMAP 动态端口写入会话并传播给测试进程、pg 客户端包装器与全栈 E2E。容器 ID、project、PG cluster system identifier、数据库 comment 和仓库所有权记录必须一致，才允许迁移、fixture 删除和清理。直接 pytest 也执行保护；URL 查询参数一律拒绝。`unit` 明确报告未执行 PG 套件，不代表全量通过。
 
 门禁策略（T5）：默认门禁（无参数或 `run`）必须有测试 PostgreSQL。无活跃会话时 `run` 按需建立会话；仍不可用（例如无 Docker）时以退出码 2 显式失败并给出出路，绝不静默降级为 unit 模式充当基线。`MAIL_CORE_DATABASE_URL` 供应用、E2E 与定向 harness 直连使用；pytest 门禁因 fixture 会 TRUNCATE 全部表，始终只使用专用测试服务上的一次性 owned 数据库，不接受外部 URL。`unit` 仅保留为显式选择的快速模式。
 
@@ -128,7 +129,7 @@ scripts/run-mail-core-tests.sh unit              # 显式快速模式，不碰�
 scripts/run-mail-core-tests.sh cleanup <run_uuid>
 ```
 
-所有权或实例身份不符时拒绝清理；不扫描删除未知数据库。显式 `stop` 遇到带运行标记的数据库时拒绝停止。每轮使用独立 NOLOGIN owner role 原子标记建库归属，覆盖建库与 comment 写入间中断；creating 状态仅回收所有者匹配的确切数据库，运行态额外要求 comment 匹配。
+所有权或实例身份不符时拒绝清理；不扫描删除未知数据库。显式 `stop` 遇到带运行标记的数据库时拒绝停止。每轮使用独立 NOLOGIN owner role 原子标记建库归属，覆盖建库与 comment 写入间中断；creating 状态仅回收所有者匹配的确切数据库，运行态额外要求 comment 匹配。回收范围严格限于本 worktree 派生 project：`docker compose -p kkmail_test` 等无法确认归属的遗留资源拒绝回收并在 `session-status` 输出诊断。
 
 t013/t014 的测试数量、seed 与运行产物属于当时的 task 结果，以 [t013 task archive](../archive/tasks/t013_test_pg_runtime/task.md)、[t014 task archive](../archive/tasks/t014_backend_test_isolation/task.md) 及其 review 为准。本文件只在下方“当前验证基线”保留近期门禁计数。
 
@@ -177,7 +178,7 @@ KKMAIL_TEST_SEED=41 scripts/run-mail-core-tests.sh run
 
 ## 真实 IMAP 与服务商协议契约验证
 
-真实 IMAP 服务由专用测试 Compose 提供（`config/test_pg_compose.yaml` 中的 `imap` 服务，基于 Dovecot，绑定 `127.0.0.1:1143`），由 `scripts/start-mail-core-imap.sh` 启动，与业务数据库及业务 Compose 完全隔离，不使用业务口令或生产卷：
+真实 IMAP 服务由专用测试 Compose 提供（`config/test_pg_compose.yaml` 中的 `imap` 服务，基于 Dovecot，随会话绑定动态 `127.0.0.1` 端口），由 `scripts/run-mail-core-tests.sh run` 随会话启动；`scripts/start-mail-core-imap.sh` 仅用于手工单独拉起本 worktree 的 IMAP 并打印动态端口。服务与业务数据库及业务 Compose 完全隔离，不使用业务口令或生产卷：
 
 ```bash
 scripts/start-mail-core-imap.sh
@@ -202,7 +203,7 @@ python3 scripts/run_full_stack_e2e.py
 
 执行流程与环境规范：
 
-- 由 `scripts/run_full_stack_e2e.py` 自动化控制器统筹调度；
+- 由 `scripts/run_full_stack_e2e.py` 自动化控制器统筹调度；控制器按本 worktree 会话登记 E2E 活跃 run 并持续 heartbeat，PG/IMAP 端口直接取自会话，不再假设 `15433`/`1143`；
 - 动态在测试 PostgreSQL 实例中分配 `kkmail_e2e_<uuid>` 测试库与专属所有者 role，执行 Alembic head 迁移；
 - 启动真实 FastAPI 服务（通过 `KKMAIL_FRONTEND_DIST` 挂载 `src/frontend/dist` 生产构建），分配空闲端口并探测 `/health`；
 - 启动后台真实 Worker 进程处理同步与入库；
@@ -314,7 +315,8 @@ python3 scripts/benchmark_mailbox.py --compare .scratch/base.json .scratch/candi
 |**前端全量**|样式/类型/单元/构建/OpenAPI|`(cd src/frontend && npm test && npx tsc -b && npm run build && npm run lint)`|
 |**桌面全量**|进程管理单测 + 原生打包冒烟|`(cd src/desktop && npm test && npm run test:packaged)`|
 |**后端快速**|无数据库/内存 Provider 单元|`scripts/run-mail-core-tests.sh unit`|
-|**后端全量**|专用 PG (15433) + 真实 IMAP (1143)|`scripts/run-mail-core-tests.sh run`|
+|**后端全量**|本 worktree 专用 PG + 真实 IMAP（动态端口）|`scripts/run-mail-core-tests.sh run`|
+|**翻译链路**|翻译 API/服务用例完整 PG 执行并留 JUnit|`scripts/run-mail-core-tests.sh run -k "test_translation_api or test_translation_service"`|
 |**全栈 E2E**|真实 FastAPI + PG + Worker + SPA|`python3 scripts/run_full_stack_e2e.py`|
 |**快速 E2E**|轻量浏览器 stubApi 冒烟|`npm --prefix src/frontend run test:e2e`|
 |**扩展演练**|备份跨库还原 / 迁移升级 / 混沌恢复|`scripts/run-mail-core-tests.sh run -k "test_backup_restore_drill_live or test_migration_validation or test_worker_process_recovery"`|
@@ -323,7 +325,7 @@ python3 scripts/benchmark_mailbox.py --compare .scratch/base.json .scratch/candi
 ### 2. CI 工作流映射与运行环境
 
 - **无远程 CI**：仓库不运行 GitHub Actions 远程 CI，测试门禁由开发者在本地直接执行上述矩阵命令进行自验证；
-- **真实本地 Docker 运行环境接入**：本地开发与测试环境已接入 OrbStack (arm64) 运行的标准 Docker 基础设施，专用测试服务容器已真实就绪运行（PostgreSQL 测试实例端口 `15433`，Dovecot IMAP 协议测试服务端口 `1143`），由官方测试调度门禁 `scripts/run-mail-core-tests.sh` 统一调度与管理，测试库生命周期严格隔离且退出自动清理；
+- **真实本地 Docker 运行环境接入**：本地开发与测试环境已接入 OrbStack (arm64) 运行的标准 Docker 基础设施；专用测试服务由官方测试调度门禁 `scripts/run-mail-core-tests.sh` 按 worktree 会话统一调度，每个 worktree 使用独立 compose project、独立 PG/IMAP 容器与动态 loopback 端口，测试库生命周期严格隔离且退出自动清理；
 - **权限与环境安全**：避免在远端依赖不透明环境，所有测试数据库与凭据均在本地受控环境中运行。
 
 ### 3. 当前验证基线（最近证据：2026-11-11，基线 HEAD `adf93f62`）

@@ -47,6 +47,22 @@ def test_read_log_tail_missing_and_empty(tmp_path):
 def test_readiness_failure_echoes_log_tails_and_paths(tmp_path, monkeypatch, caplog):
     module = _load_runner()
     module.ROOT = tmp_path
+    class _Beat:
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(module, "ensure_session", lambda: {
+        "session_id": "s", "pg_port": 23456, "imap_port": 23457, "container_id": "cid"})
+    monkeypatch.setattr(module, "begin_run", lambda run_id, session_id=None: True)
+    monkeypatch.setattr(module, "heartbeat_run", lambda run_id: True)
+    monkeypatch.setattr(module, "unregister_run", lambda run_id: None)
+    monkeypatch.setattr(module, "RunHeartbeat", lambda run_id, update: _Beat())
+    monkeypatch.setattr(module, "add_run_process", lambda run_id, pid: None)
+    monkeypatch.setattr(module, "remove_run_process", lambda run_id, pid: None)
+
     monkeypatch.setattr(module, "load_env_test", lambda: None)
     monkeypatch.setattr(module, "API_READY_TIMEOUT_SECONDS", 0.2)
     monkeypatch.setattr(module, "API_READY_POLL_SECONDS", 0.01)
@@ -83,6 +99,8 @@ def test_readiness_failure_echoes_log_tails_and_paths(tmp_path, monkeypatch, cap
     monkeypatch.setattr(module, "find_free_port", lambda: next(ports))
 
     class FakeProc:
+        pid = 4242
+
         def __init__(self, args, **kwargs):
             self.args = [str(a) for a in args]
             out = kwargs.get("stdout")

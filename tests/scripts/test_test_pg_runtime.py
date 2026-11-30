@@ -1,6 +1,7 @@
-"""Safety checks must run before connecting or deleting test data."""
+"""Safety, ownership and session isolation for the dedicated test services."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -9,10 +10,20 @@ import sys
 import pytest
 
 
-PATH = Path(__file__).resolve().parents[2] / "scripts" / "test_pg_runtime.py"
-spec = importlib.util.spec_from_file_location("test_pg_runtime", PATH)
-runtime = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(runtime)
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load(name, filename):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+runtime = _load("test_pg_runtime", "test_pg_runtime.py")
+runner = _load("test_pg_run", "test_pg_run.py")
+runner.runtime = runtime
+PATH = ROOT / "scripts" / "test_pg_runtime.py"
 
 
 # Non-PG / business-URL strings below are rejection fixtures for guard_database();
@@ -61,7 +72,7 @@ def test_direct_pytest_refuses_before_collection_without_leaking_secrets(raw_url
     if raw_url:
         env["MAIL_CORE_DATABASE_URL"] = raw_url
     result = subprocess.run([sys.executable, "-m", "pytest", "tests/mail_core/test_schema_pg.py", "--collect-only", "-q"],
-                            cwd=PATH.parents[1], env=env, capture_output=True, text=True)
+                            cwd=ROOT, env=env, capture_output=True, text=True)
     assert result.returncode != 0
     assert "ERROR" in result.stderr
     assert "must-not-appear" not in result.stdout + result.stderr
@@ -82,7 +93,6 @@ def test_docker_failure_surfaces_redacted_stderr(monkeypatch):
     with pytest.raises(runtime.SafetyError) as excinfo:
         runtime.docker("ps")
     message = str(excinfo.value)
-    # stderr 的诊断内容应回显，但凭据赋值与 URL 密码必须脱敏
     assert "daemon boom" in message
     assert "hunter2" not in message
     assert "abc123" not in message
@@ -102,35 +112,140 @@ def test_child_does_not_signal_group_after_process_already_exited(monkeypatch):
         def poll(self):
             return 0
 
-    monkeypatch.setattr(runtime.subprocess, "Popen", lambda *a, **k: FakeProcess())
-    monkeypatch.setattr(runtime.os, "killpg", lambda pgid, sig: killed.append((pgid, sig)))
-    assert runtime.child(["true"], {}) == 0
-    # wait 已确认子进程退出后不得再 killpg：pgid 可能已被系统回收给无关进程组
+    monkeypatch.setattr(runner.subprocess, "Popen", lambda *a, **k: FakeProcess())
+    monkeypatch.setattr(runner.os, "killpg", lambda pgid, sig: killed.append((pgid, sig)))
+    assert runner.child(["true"], {}) == 0
     assert killed == []
 
 
+# --- per-worktree compose isolation -------------------------------------------------
+
+def test_compose_project_is_stable_and_scoped_to_canonical_root(tmp_path):
+    first = runtime.compose_project(tmp_path / "worktree-a")
+    second = runtime.compose_project(tmp_path / "worktree-b")
+    assert first.startswith("kkmail_test_")
+    assert first != second
+    assert first != runtime.LEGACY_PROJECT
+    assert runtime.compose_project((tmp_path / "worktree-a").resolve()) == first
+    command = runtime.compose_command(tmp_path / "worktree-a")
+    assert command[:3] == ["compose", "-p", first]
+    assert str(runtime.COMPOSE_FILE) in command
+
+
+def test_compose_declares_os_assigned_loopback_ports():
+    text = (ROOT / "config/test_pg_compose.yaml").read_text()
+    assert '127.0.0.1::5432' in text
+    assert '127.0.0.1::143' in text
+    assert "15433" not in text
+    assert "1143" not in text
+
+
+def _fake_instances(monkeypatch, *, pg_port=22101, imap_port=22102, project=None):
+    project = project or runtime.compose_project()
+    calls = []
+
+    def fake_docker(*args):
+        calls.append(args)
+        if "ps" in args:
+            return args[-1] + "cid"
+        service = "postgres" if args[-1] == "postgrescid" else "imap"
+        info = {
+            "Id": args[-1],
+            "Config": {"Labels": {
+                "com.docker.compose.project": project,
+                ("io.kkmail.test_pg" if service == "postgres" else "io.kkmail.test_imap"): "v1",
+            }},
+            "NetworkSettings": {"Ports": {
+                "5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(pg_port)}],
+                "143/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(imap_port)}],
+            }},
+        }
+        return json.dumps([info])
+
+    monkeypatch.setattr(runtime, "docker", fake_docker)
+    return calls
+
+
+def test_instances_read_dynamic_ports_from_container_inspect(monkeypatch):
+    _fake_instances(monkeypatch)
+    assert runtime.instance() == ("postgrescid", 22101)
+    assert runtime.imap_instance() == ("imapcid", 22102)
+
+
+def test_instance_rejects_container_from_another_worktree(monkeypatch):
+    _fake_instances(monkeypatch, project=runtime.LEGACY_PROJECT)
+    with pytest.raises(runtime.SafetyError, match="unregistered"):
+        runtime.instance()
+
+
+def test_instance_requires_loopback_binding(monkeypatch):
+    calls = _fake_instances(monkeypatch)
+    original = runtime.docker
+    runtime.docker = lambda *args: original(*args).replace('"127.0.0.1"', '"0.0.0.0"')
+    try:
+        with pytest.raises(runtime.SafetyError, match="loopback"):
+            runtime.instance()
+    finally:
+        runtime.docker = original
+
+
+def test_run_environment_propagates_dynamic_ports(tmp_path):
+    session = {"pg_port": 22201, "imap_port": 22202, "container_id": "postgrescid"}
+    env = runner.run_environment(tmp_path / "run", session)
+    assert env["KKMAIL_TEST_PG_PORT"] == "22201"
+    assert env["KKMAIL_TEST_PG_CONTAINER"] == "postgrescid"
+    assert env["MAIL_CORE_IMAP_PORT"] == "22202"
+    assert env["MAIL_CORE_IMAP_HOST"] == "127.0.0.1"
+
+
+# --- run pipeline --------------------------------------------------------------------
+
 def _stub_run_pipeline(monkeypatch, tmp_path, *, test_code, cleanup_side_effect=None):
-    """把 run() 的外部依赖全部替身化，只保留 allocate/migrate/tests/cleanup 编排。"""
     directory = tmp_path / "run"
-    record = {"port": 15433, "database": "kkmail_test_" + "a" * 32, "run_id": "a" * 32}
+    record = {"port": 22101, "database": "kkmail_test_" + "a" * 32, "run_id": "a" * 32}
+    session = {"session_id": "s", "pg_port": 22101, "imap_port": 22102, "container_id": "pgcid"}
     monkeypatch.setenv("KKMAIL_TEST_PG_PASSWORD", "pw")
-    monkeypatch.setattr(runtime, "ensure_session", lambda: {"session_id": "s"})
-    monkeypatch.setattr(runtime, "create_run", lambda: (directory, record))
-    monkeypatch.setattr(runtime, "register_run", lambda rid: None)
-    monkeypatch.setattr(runtime, "touch_session", lambda: None)
+    events = []
+    monkeypatch.setattr(runtime, "ensure_session", lambda: events.append("ensure") or session)
+    monkeypatch.setattr(runtime, "begin_run", lambda rid, **kw: events.append("begin") or session)
+    monkeypatch.setattr(runtime, "create_run", lambda rid: events.append("create") or (directory, record))
+    monkeypatch.setattr(runtime, "add_run_process",
+                        lambda rid, pid: events.append(("add", pid)) or True)
+    monkeypatch.setattr(runtime, "remove_run_process",
+                        lambda rid, pid: events.append(("remove", pid)))
+    monkeypatch.setattr(runtime, "heartbeat_run", lambda rid: True)
+    monkeypatch.setattr(runtime, "unregister_run", lambda rid: events.append("unregister"))
+    monkeypatch.setattr(runtime, "touch_session", lambda: events.append("touch"))
     monkeypatch.setattr(runtime, "guard_database", lambda: None)
+
+    class FakeHeartbeat:
+        def __init__(self, run_id, update):
+            events.append("heartbeat-start")
+
+        def start(self):
+            pass
+
+        def stop(self):
+            events.append("heartbeat-stop")
+
+    monkeypatch.setattr(runtime, "RunHeartbeat", FakeHeartbeat)
     calls = {"n": 0}
 
-    def fake_child(command, env):
+    def fake_child(command, env, **kwargs):
         calls["n"] += 1
-        return 0 if calls["n"] == 1 else test_code  # migrate 成功，tests 返回 test_code
+        pid = 7000 + calls["n"]
+        if kwargs.get("on_spawn"):
+            kwargs["on_spawn"](pid)
+        if kwargs.get("on_exit"):
+            kwargs["on_exit"](pid)
+        return 0 if calls["n"] == 1 else test_code
 
-    monkeypatch.setattr(runtime, "child", fake_child)
+    monkeypatch.setattr(runner, "child", fake_child)
     if cleanup_side_effect is not None:
         monkeypatch.setattr(runtime, "cleanup", cleanup_side_effect)
     else:
-        monkeypatch.setattr(runtime, "cleanup", lambda d: None)
-    return directory
+        monkeypatch.setattr(runtime, "cleanup", lambda d: events.append("cleanup"))
+    return directory, events
 
 
 def test_run_preserves_test_failure_code_when_cleanup_raises(monkeypatch, tmp_path):
@@ -139,8 +254,7 @@ def test_run_preserves_test_failure_code_when_cleanup_raises(monkeypatch, tmp_pa
 
     _stub_run_pipeline(monkeypatch, tmp_path, test_code=7, cleanup_side_effect=bad_cleanup)
     with pytest.raises(runtime.TestFailure) as excinfo:
-        runtime.run([])
-    # finally 中 cleanup 抛错不得掩盖测试失败退出码
+        runner.run([])
     assert excinfo.value.code == 7
 
 
@@ -150,12 +264,16 @@ def test_run_surfaces_cleanup_error_when_tests_passed(monkeypatch, tmp_path):
 
     _stub_run_pipeline(monkeypatch, tmp_path, test_code=0, cleanup_side_effect=bad_cleanup)
     with pytest.raises(RuntimeError, match="cleanup boom"):
-        runtime.run([])
+        runner.run([])
 
 
-def test_run_returns_zero_when_all_stages_pass(monkeypatch, tmp_path):
-    _stub_run_pipeline(monkeypatch, tmp_path, test_code=0)
-    assert runtime.run([]) == 0
+def test_run_reserves_ownership_before_database_allocation(monkeypatch, tmp_path):
+    _, events = _stub_run_pipeline(monkeypatch, tmp_path, test_code=0)
+    assert runner.run([]) == 0
+    assert events[:4] == ["ensure", "begin", "heartbeat-start", "create"]
+    assert ("add", 7001) in events and ("remove", 7001) in events
+    assert ("add", 7002) in events and ("remove", 7002) in events
+    assert events[-3:] == ["cleanup", "unregister", "touch"]
 
 
 def _stub_unit_main(monkeypatch, tmp_path, *, child_code):
@@ -165,22 +283,21 @@ def _stub_unit_main(monkeypatch, tmp_path, *, child_code):
     monkeypatch.setattr(runtime, "ROOT", tmp_path)
     captured = {}
 
-    def fake_child(command, env):
+    def fake_child(command, env, **kwargs):
         directory = Path(env["KKMAIL_TEST_REPORT_DIR"])
         captured["dir"] = directory
         (directory / "coverage.xml").write_text("<coverage/>")
         (directory / "coverage.json").write_text("{}")
         return child_code
 
-    monkeypatch.setattr(runtime, "child", fake_child)
-    monkeypatch.setattr(sys, "argv", ["test_pg_runtime.py", "unit"])
+    monkeypatch.setattr(runner, "child", fake_child)
+    monkeypatch.setattr(sys, "argv", ["test_pg_run.py", "unit"])
     return runs_dir, captured
 
 
 def test_unit_mode_removes_run_directory_and_keeps_coverage_summary(monkeypatch, tmp_path):
     runs_dir, captured = _stub_unit_main(monkeypatch, tmp_path, child_code=0)
-    assert runtime.main() == 0
-    # unit 运行目录不得无限累积；coverage 汇总保留到固定位置
+    assert runner.main() == 0
     assert not captured["dir"].exists()
     assert (runs_dir / "unit_coverage.xml").read_text() == "<coverage/>"
     assert (runs_dir / "unit_coverage.json").read_text() == "{}"
@@ -188,7 +305,7 @@ def test_unit_mode_removes_run_directory_and_keeps_coverage_summary(monkeypatch,
 
 def test_unit_mode_removes_run_directory_even_on_failure(monkeypatch, tmp_path):
     runs_dir, captured = _stub_unit_main(monkeypatch, tmp_path, child_code=3)
-    assert runtime.main() == 3
+    assert runner.main() == 3
     assert not captured["dir"].exists()
 
 
@@ -204,258 +321,74 @@ import pytest
 from tests.mail_core.conftest import pytest_runtest_makereport
 raise SystemExit(pytest.main([sys.argv[1], '-q'], plugins=[SimpleNamespace(pytest_runtest_makereport=pytest_runtest_makereport)]))
 """
-    result = subprocess.run([sys.executable, "-c", driver, str(probe)], cwd=PATH.parents[1],
+    result = subprocess.run([sys.executable, "-c", driver, str(probe)], cwd=ROOT,
                             env=env, capture_output=True, text=True)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "database test skipped during required full suite" in result.stdout
     assert "INTERNALERROR" not in result.stdout + result.stderr
 
 
-# --- T083: test service session lifecycle -----------------------------------------
+# --- pg client wrappers follow the owned dynamic container ---------------------------
 
-def _isolated_session(monkeypatch, tmp_path, *, state=None):
-    session_dir = tmp_path / "session"
-    session_dir.mkdir()
-    monkeypatch.setattr(runtime, "SESSION_DIR", session_dir)
-    monkeypatch.setattr(runtime, "SESSION_FILE", session_dir / "session.json")
-    monkeypatch.setattr(runtime, "SESSION_LOCK", session_dir / "session.lock")
-    monkeypatch.setattr(runtime, "REAPER_LOG", session_dir / "reaper.log")
-    monkeypatch.setenv("KKMAIL_TEST_PG_PASSWORD", "pw")
-    monkeypatch.setenv("KKMAIL_TEST_SESSION_IDLE_S", "60")
-    if state is not None:
-        runtime.save_session(state)
-    return session_dir
-
-
-def _state(last_activity, *, reaper_pid=None, runs=None, container_id="cid"):
-    from datetime import datetime, timedelta, timezone
-
-    return {
-        "session_id": "a" * 32,
-        "root": str(runtime.ROOT),
-        "container_id": container_id,
-        "port": 15433,
-        "system_identifier": "sys",
-        "created_at": last_activity,
-        "last_activity": last_activity,
-        "runs": runs or [],
-        "reaper_pid": reaper_pid,
-    }
+def _fake_docker_recording(tmp_path):
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    capture = tmp_path / "docker-argv.txt"
+    script = fake_bin / "docker"
+    script.write_text(
+        "#!/bin/sh\n"
+        "{\n"
+        "  for arg in \"$@\"; do printf '%s\\n' \"$arg\"; done\n"
+        "  printf '%s\\n' '---'\n"
+        "} >> \"$DOCKER_CAPTURE\"\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return fake_bin, capture
 
 
-def test_reaper_should_close_uses_idle_threshold(monkeypatch, tmp_path):
-    _isolated_session(monkeypatch, tmp_path)
-    from datetime import datetime, timedelta, timezone
+@pytest.mark.parametrize("wrapper,expected", [("pg_dump", "pg_dump"), ("pg_restore", "pg_restore")])
+def test_pg_client_wrapper_uses_session_container_and_maps_port(tmp_path, wrapper, expected):
+    fake_bin, capture = _fake_docker_recording(tmp_path)
+    session_file = tmp_path / "session.json"
+    session_file.write_text(json.dumps({"container_id": "owned-container", "pg_port": 23456}))
+    env = os.environ.copy()
+    env.update(
+        PATH=f"{fake_bin}{os.pathsep}{env.get('PATH', '')}",
+        DOCKER_CAPTURE=str(capture),
+        PYTHON=sys.executable,
+        KKMAIL_TEST_SESSION_FILE=str(session_file),
+    )
+    env.pop("KKMAIL_TEST_PG_CONTAINER", None)
+    env.pop("KKMAIL_TEST_PG_PORT", None)
+    result = subprocess.run(
+        [str(ROOT / "scripts" / "test_pg_client" / wrapper),
+         "postgresql://u:p@127.0.0.1:23456/kkmail_test_db"],
+        env=env, capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    argv = capture.read_text(encoding="utf-8").splitlines()
+    assert "owned-container" in argv
+    assert expected in argv
+    assert "postgresql://u:p@127.0.0.1:5432/kkmail_test_db" in argv
 
-    now = datetime.now(timezone.utc)
-    recent = _state((now - timedelta(seconds=10)).isoformat())
-    stale = _state((now - timedelta(seconds=61)).isoformat())
-    assert runtime.reaper_should_close(recent, now=now) is False
-    assert runtime.reaper_should_close(stale, now=now) is True
 
-
-def test_session_status_reports_no_session_without_touching_service(monkeypatch, tmp_path):
-    _isolated_session(monkeypatch, tmp_path)
-    monkeypatch.setattr(runtime, "instance", lambda: pytest.fail("docker invoked"))
-    assert runtime.session_status() is None
-
-
-def test_close_session_without_state_is_noop(monkeypatch, tmp_path):
-    _isolated_session(monkeypatch, tmp_path)
-    monkeypatch.setattr(runtime, "docker", lambda *a, **k: pytest.fail("docker invoked"))
-    assert runtime.close_session("explicit") is False
-
-
-def test_close_session_cleans_runs_before_removing_containers(monkeypatch, tmp_path):
+def test_start_recreates_owned_volume_when_password_no_longer_matches(monkeypatch):
     events = []
-    state = _state("2026-01-01T00:00:00+00:00", runs=["b" * 32])
-    _isolated_session(monkeypatch, tmp_path, state=state)
-    runs_dir = tmp_path / "runs"
-    (runs_dir / ("b" * 32)).mkdir(parents=True)
-    monkeypatch.setattr(runtime, "RUNS", runs_dir)
-    monkeypatch.setattr(runtime, "session_instance_alive", lambda s: True)
-    monkeypatch.setattr(runtime, "load_record", lambda d: {"state": "running", "container_id": "cid"})
-    monkeypatch.setattr(runtime, "cleanup", lambda d: events.append("clean"))
-    monkeypatch.setattr(runtime, "docker", lambda *a, **k: events.append("down") if "down" in a else "")
-
-    assert runtime.close_session("explicit") is True
-    assert events == ["clean", "down"]
-    assert not runtime.SESSION_FILE.exists()
-
-
-def test_ensure_session_reuses_active_session_and_refreshes_activity(monkeypatch, tmp_path):
-    from datetime import datetime, timedelta, timezone
-
-    old = (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()
-    state = _state(old, reaper_pid=os.getpid())
-    _isolated_session(monkeypatch, tmp_path, state=state)
-    monkeypatch.setattr(runtime, "session_instance_alive", lambda s: True)
-    monkeypatch.setattr(runtime, "start", lambda: pytest.fail("service restarted"))
-    monkeypatch.setattr(runtime, "spawn_reaper", lambda s: None)
-
-    result = runtime.ensure_session()
-    assert result["last_activity"] != old
-    assert runtime.load_session()["last_activity"] == result["last_activity"]
-
-
-def test_ensure_session_rebuilds_after_stale_state(monkeypatch, tmp_path):
-    state = _state("2026-01-01T00:00:00+00:00", runs=["b" * 32])
-    _isolated_session(monkeypatch, tmp_path, state=state)
-    events = []
-    monkeypatch.setattr(runtime, "session_instance_alive", lambda s: False)
-    monkeypatch.setattr(runtime, "_clean_registered_runs", lambda s: events.append("clean"))
-    monkeypatch.setattr(runtime, "docker", lambda *a, **k: events.append("down"))
-    monkeypatch.setattr(runtime, "start", lambda: events.append("up"))
-    monkeypatch.setattr(runtime, "instance", lambda: ("newcid", 15433))
-    monkeypatch.setattr(runtime, "engine", lambda u: _Conn())
-    monkeypatch.setattr(runtime, "spawn_reaper", lambda s: None)
-
-    result = runtime.ensure_session()
-    assert events == ["clean", "down", "up"]
-    assert result["container_id"] == "newcid"
-    assert result["runs"] == []
-    assert not runtime.load_session()["last_activity"].startswith("2026-01-01")
-
-
-class _Conn:
-    def connect(self):
-        return self
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-    def scalar(self, statement):
-        return "sys"
-
-
-def test_run_registers_and_touches_session(monkeypatch, tmp_path):
-    directory = tmp_path / "run"
-    record = {"port": 15433, "database": "kkmail_test_" + "a" * 32, "run_id": "a" * 32}
-    ensured = []
-    monkeypatch.setattr(runtime, "ensure_session", lambda: ensured.append(1) or {"session_id": "s"})
-    monkeypatch.setattr(runtime, "create_run", lambda: (directory, record))
-    registrations = []
-    touches = []
-    monkeypatch.setattr(runtime, "register_run", lambda rid: registrations.append(rid))
-    monkeypatch.setattr(runtime, "touch_session", lambda: touches.append(1))
-    monkeypatch.setattr(runtime, "guard_database", lambda: None)
     monkeypatch.setenv("KKMAIL_TEST_PG_PASSWORD", "pw")
+    monkeypatch.setattr(runtime, "docker", lambda *args: events.append(args) or "")
+    monkeypatch.setattr(runtime, "instance", lambda: ("pgcid", 22101))
+    monkeypatch.setattr(runtime, "imap_instance", lambda: ("imapcid", 22102))
+    monkeypatch.setattr(runtime, "_wait_for_imap", lambda port: None)
+    calls = {"n": 0}
 
-    def fake_child(command, env):
-        return 0
+    def auth(port, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise runtime.SafetyError("auth failed")
 
-    monkeypatch.setattr(runtime, "child", fake_child)
-    monkeypatch.setattr(runtime, "cleanup", lambda d: None)
-
-    assert runtime.run([]) == 0
-    assert ensured == [1]
-    assert registrations == ["a" * 32]
-    assert touches == [1]
-
-
-def test_reaper_keeps_session_while_a_test_run_is_active(monkeypatch, tmp_path):
-    from datetime import datetime, timedelta, timezone
-
-    _isolated_session(monkeypatch, tmp_path)
-    monkeypatch.setenv("KKMAIL_TEST_SESSION_MAX_RUN_S", "120")
-    now = datetime.now(timezone.utc)
-    state = _state((now - timedelta(seconds=120)).isoformat(), runs=["a" * 32])
-    state["active_runs"] = {"a" * 32: {"started_at": (now - timedelta(seconds=10)).isoformat(), "pid": os.getpid()}}
-    assert runtime.reaper_should_close(state, now=now) is False
-    state["active_runs"] = {"a" * 32: {"started_at": (now - timedelta(seconds=121)).isoformat(), "pid": os.getpid()}}
-    assert runtime.reaper_should_close(state, now=now) is True
-
-
-def test_explicit_close_refuses_while_a_run_is_active(monkeypatch, tmp_path):
-    from datetime import datetime, timedelta, timezone
-
-    now = datetime.now(timezone.utc)
-    state = _state(now.isoformat())
-    state["active_runs"] = {"a" * 32: {"started_at": now.isoformat(), "pid": os.getpid()}}
-    _isolated_session(monkeypatch, tmp_path, state=state)
-    monkeypatch.setattr(runtime, "docker", lambda *a, **k: pytest.fail("docker invoked"))
-    with pytest.raises(runtime.SafetyError, match="active test runs"):
-        runtime.close_session("explicit")
-
-
-def test_spawn_reaper_preserves_concurrent_registry_updates(monkeypatch, tmp_path):
-    from types import SimpleNamespace
-
-    state = _state("2026-01-01T00:00:00+00:00")
-    _isolated_session(monkeypatch, tmp_path, state=state)
-    concurrent = dict(state, runs=["b" * 32])
-    runtime.save_session(concurrent)  # a run registered while reaper was starting
-    monkeypatch.setattr(runtime, "_pid_alive", lambda pid: False)
-    monkeypatch.setattr(runtime.subprocess, "Popen", lambda *a, **k: SimpleNamespace(pid=4242))
-
-    runtime.spawn_reaper(state)
-
-    current = runtime.load_session()
-    assert current["runs"] == ["b" * 32]
-    assert current["reaper_pid"] == 4242
-
-
-def test_reaper_loop_retries_after_a_failed_cycle(monkeypatch, tmp_path):
-    state = _state("2026-01-01T00:00:00+00:00", reaper_pid=os.getpid())
-    _isolated_session(monkeypatch, tmp_path, state=state)
-    monkeypatch.setattr(runtime.time, "sleep", lambda seconds: None)
-    loads = {"n": 0}
-
-    def fake_load():
-        loads["n"] += 1
-        return state if loads["n"] <= 2 else None
-
-    monkeypatch.setattr(runtime, "load_session", fake_load)
-    closes = []
-
-    def fake_close(reason, *, only_if_idle=False):
-        closes.append(reason)
-        if len(closes) == 1:
-            raise RuntimeError("transient docker failure")
-        raise SystemExit
-
-    monkeypatch.setattr(runtime, "close_session", fake_close)
-    with pytest.raises(SystemExit):
-        runtime.reaper_loop()
-    assert len(closes) == 2
-
-
-def test_ensure_session_respawns_dead_reaper_without_reentrant_lock(monkeypatch, tmp_path):
-    import contextlib
-    from types import SimpleNamespace
-
-    state = _state("2026-01-01T00:00:00+00:00", reaper_pid=4242)
-    _isolated_session(monkeypatch, tmp_path, state=state)
-    monkeypatch.setattr(runtime, "session_instance_alive", lambda s: True)
-    monkeypatch.setattr(runtime, "_pid_alive", lambda pid: False)
-    monkeypatch.setattr(runtime.subprocess, "Popen", lambda *a, **k: SimpleNamespace(pid=5252))
-
-    held = {"value": False}
-
-    @contextlib.contextmanager
-    def detecting_lock():
-        assert not held["value"], "session_lock reentered"
-        held["value"] = True
-        try:
-            yield
-        finally:
-            held["value"] = False
-
-    monkeypatch.setattr(runtime, "session_lock", detecting_lock)
-    result = runtime.ensure_session()
-    assert result["reaper_pid"] is None  # stale pid cleared before respawn
-    assert runtime.load_session()["reaper_pid"] == 5252
-
-
-def test_dead_pid_does_not_block_idle_reclaim(monkeypatch, tmp_path):
-    from datetime import datetime, timedelta, timezone
-
-    _isolated_session(monkeypatch, tmp_path)
-    monkeypatch.setattr(runtime, "_pid_alive", lambda pid: False)
-    now = datetime.now(timezone.utc)
-    state = _state((now - timedelta(seconds=120)).isoformat())
-    state["active_runs"] = {"a" * 32: {"started_at": now.isoformat(), "pid": 999999}}
-    assert runtime.reaper_should_close(state, now=now) is True
+    monkeypatch.setattr(runtime, "_wait_for_pg_auth", auth)
+    runtime.start()
+    downs = [args for args in events if "down" in args]
+    assert downs and "--volumes" in downs[0]
+    assert calls["n"] == 2

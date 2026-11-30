@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Proxy pg_restore to dedicated test postgres container
-CONTAINER="kkmail_test-postgres-1"
+# Proxy pg_restore to the PostgreSQL container owned by this worktree's session.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/scripts/test_pg_client/_owned_container"
 ARGS=()
 FILE=""
 for arg in "$@"; do
   if [[ -f "$arg" ]]; then
     FILE="$arg"
   else
-    mapped="${arg//:15433/:5432}"
-    mapped="${mapped//15433/5432}"
-    ARGS+=("$mapped")
+    ARGS+=("${arg//127.0.0.1:$PORT/127.0.0.1:5432}")
   fi
 done
 

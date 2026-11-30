@@ -1,0 +1,15 @@
+{
+  "tid": "t112",
+  "attempt": 1,
+  "execution_id": "494d16c638a1490fa655157a386ef941",
+  "status": "done",
+  "branch": "t112_test_pg_ownership_and_deploy_tooling",
+  "base_sha": "4846e00d7d77a0b09a0c6122b0fdaceb457760e8",
+  "spec_source_sha": "4846e00d7d77a0b09a0c6122b0fdaceb457760e8",
+  "tests": "pytest tests/scripts 268 passed/37 skipped；模板契约 389 passed/1 skipped；full PG 2533 passed/2 skipped；frontend test/tsc/build、desktop test、敏感扫描通过",
+  "blackbox": "`npm --prefix src/frontend run test:e2e` 29 passed",
+  "review": "Round 3 code PASS / test PASS（全部 AC TICK-VALID，0 未解决 important；2 条 minor 撤回）",
+  "review_scope": "4460b5ed4f0e6eab",
+  "pending": [],
+  "findings": []
+}

@@ -365,13 +365,15 @@ def test_chaos_script_uses_owned_test_runtime():
     assert "test_worker_kill_allows_lease_steal_and_rejects_stale_fencing" in chaos
 
 
-# 旧测试 test_other_scripts_prefer_python3_and_venv 整体删除理由：
-# 原断言 assert "--profile imap" in start 因剥离主 compose 回退而失效。
-# 由下述新测试覆盖：start 脚本指向专用测试 compose（-p kkmail_test），且优先 python3/venv。
-def test_other_scripts_prefer_python3_and_venv():
+# 旧断言固定 project `kkmail_test` 的语义已被 t112 取代：每个 worktree 使用
+# canonical root 派生的独立 project 与动态 IMAP 端口。测试改为断言新语义，
+# 同时保留 python3/venv 优先约束。
+def test_start_script_uses_worktree_project_and_dynamic_imap_port():
     start = Path("scripts/start-mail-core-imap.sh").read_text()
-    assert "-p kkmail_test" in start
+    assert "compose_project" in start
+    assert 'compose -p "$project"' in start
     assert "config/test_pg_compose.yaml" in start
+    assert "port imap 143" in start
     assert "command -v python3" in start
     side = Path("scripts/build-sidecar.sh").read_text()
     assert ".venv/bin/python" in side

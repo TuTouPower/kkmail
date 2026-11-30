@@ -23,6 +23,17 @@ ROOT = Path(__file__).resolve().parents[1]
 if sys.executable != str(ROOT / ".venv/bin/python") and (ROOT / ".venv/bin/python").is_file():
     os.execv(str(ROOT / ".venv/bin/python"), [str(ROOT / ".venv/bin/python"), *sys.argv])
 
+sys.path.insert(0, str(ROOT / "scripts"))
+from test_pg_ownership import RunHeartbeat  # noqa: E402
+from test_pg_runtime import (  # noqa: E402
+    add_run_process,
+    begin_run,
+    ensure_session,
+    heartbeat_run,
+    remove_run_process,
+    unregister_run,
+)
+
 LOG = logging.getLogger("full_stack_e2e")
 
 API_READY_TIMEOUT_SECONDS = 20
@@ -121,18 +132,20 @@ def main():
         )
         sys.exit(2)
 
-    # 1. Ensure Dovecot IMAP fixture is running
-    LOG.info("Checking dedicated test Dovecot IMAP...")
-    imap_port = int(os.environ.get("MAIL_CORE_IMAP_PORT", "1143"))
-    try:
-        with socket.create_connection(("127.0.0.1", imap_port), timeout=1):
-            pass
-    except OSError:
-        LOG.info("Starting Dovecot IMAP via start script...")
-        run_cmd([str(ROOT / "scripts/start-mail-core-imap.sh")])
+    # 1. Own this worktree's session (PG + IMAP containers, dynamic ports)
+    e2e_run_id = uuid.uuid4().hex
+    while True:
+        session = ensure_session()
+        if begin_run(e2e_run_id, session_id=session["session_id"]):
+            break
+        LOG.warning("Test session changed during E2E reservation; retrying")
+    heartbeat = RunHeartbeat(e2e_run_id, heartbeat_run)
+    heartbeat.start()
+    pg_port = int(session["pg_port"])
+    imap_port = int(session["imap_port"])
+    LOG.info("Dedicated test services ready pg=:%d imap=:%d", pg_port, imap_port)
 
     # 2. Allocate test database
-    pg_port = int(os.environ.get("KKMAIL_TEST_PG_PORT", "15433"))
     run_id = uuid.uuid4().hex[:12]
     db_name = f"kkmail_e2e_{run_id}"
     owner_role = f"kkmail_e2e_owner_{run_id}"
@@ -191,6 +204,8 @@ def main():
             KKMAIL_AUTH_PASSWORD=e2e_password,
             MAIL_CORE_ALLOW_PRIVATE_HOSTS="1",
             MAIL_CORE_ALLOW_TEST_PROVIDERS="1",
+            MAIL_CORE_IMAP_HOST="127.0.0.1",
+            MAIL_CORE_IMAP_PORT=str(imap_port),
             KKMAIL_FRONTEND_DIST=str(ROOT / "src/frontend/dist"),
             MAIL_CORE_LOG_LEVEL="INFO",
         )
@@ -232,6 +247,7 @@ def main():
                 stderr=subprocess.STDOUT,
                 cwd=ROOT,
             )
+            add_run_process(e2e_run_id, api_proc.pid)
 
             # 5. Start Worker process (once; not restarted on API retry)
             if attempt == 0:
@@ -243,6 +259,7 @@ def main():
                     stderr=subprocess.STDOUT,
                     cwd=ROOT,
                 )
+                add_run_process(e2e_run_id, worker_proc.pid)
 
             # 6. Wait for healthcheck
             base_url = f"http://127.0.0.1:{app_port}"
@@ -260,6 +277,7 @@ def main():
                     api_proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     api_proc.kill()
+                remove_run_process(e2e_run_id, api_proc.pid)
                 api_proc = None
 
         if not ready:
@@ -309,6 +327,8 @@ def main():
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+            if proc is not None:
+                remove_run_process(e2e_run_id, proc.pid)
 
         if api_log is not None:
             api_log.close()
@@ -326,6 +346,9 @@ def main():
                 LOG.info("Cleaned up database %s", db_name)
             finally:
                 engine.dispose()
+
+        heartbeat.stop()
+        unregister_run(e2e_run_id)
 
 
 if __name__ == "__main__":

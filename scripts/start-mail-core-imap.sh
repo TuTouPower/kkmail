@@ -59,7 +59,27 @@ raise SystemExit(1)
 PY
 }
 
-if docker compose -p kkmail_test -f config/test_pg_compose.yaml up -d imap; then
+RUNTIME_PY="$ROOT/.venv/bin/python"
+[[ -x "$RUNTIME_PY" ]] || RUNTIME_PY="$PY"
+project="$("$RUNTIME_PY" - "$ROOT" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(sys.argv[1]) / "scripts"))
+from test_pg_runtime import compose_project
+
+print(compose_project(sys.argv[1]))
+PY
+)" || { echo "Cannot derive the worktree compose project (install .venv dependencies)." >&2; exit 1; }
+
+if docker compose -p "$project" -f config/test_pg_compose.yaml up -d imap; then
+  mapped="$(docker compose -p "$project" -f config/test_pg_compose.yaml port imap 143 2>/dev/null || true)"
+  PORT="${mapped##*:}"
+  if [[ ! "$PORT" =~ ^[0-9]+$ ]]; then
+    echo "Cannot determine the dynamic IMAP host port for project $project." >&2
+    exit 1
+  fi
+  export MAIL_CORE_IMAP_PORT="$PORT"
   if wait_for_imap_ready; then
     echo "Dovecot IMAP via test compose on :$PORT"
     exit 0
@@ -89,7 +109,7 @@ fi
 
 cat >&2 <<HINT
 Neither test compose imap nor pymap is available.
-  docker compose -p kkmail_test -f config/test_pg_compose.yaml up -d imap
+  docker compose -p ${project:-<worktree-project>} -f config/test_pg_compose.yaml up -d imap
   # or: python3 -m pip install pymap && ./scripts/start-mail-core-imap.sh
 HINT
 if [[ -z "${KKMAIL_TEST_PG_PASSWORD:-}" ]]; then
