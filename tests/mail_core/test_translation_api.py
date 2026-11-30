@@ -7,16 +7,30 @@ import json
 import os
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi.testclient import TestClient
 
 from mail_core.api.app import app
 from mail_core.config import MailCoreConfig
 from mail_core.db.session import get_session_factory
-from mail_core.mail.storage.models import Account, Message
+from mail_core.accounts.settings_store import update_public_settings
+from mail_core.mail.storage.models import Account, AppSetting, Message
 from mail_core.translation import TranslationService
 from tests.mail_core.conftest import TEST_API_KEY
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _alembic_config() -> Config:
+    cfg = Config(str(ROOT / "src/mail_core/db/alembic.ini"))
+    cfg.set_main_option("script_location", str(ROOT / "src/mail_core/db/alembic"))
+    cfg.set_main_option("sqlalchemy.url", os.environ["MAIL_CORE_DATABASE_URL"].replace("%", "%%"))
+    return cfg
 
 
 _db_required = pytest.mark.skipif(
@@ -79,7 +93,11 @@ def _patch_service(monkeypatch, translations):
     monkeypatch.setenv("KKMAIL_TEST_TRANSLATION_KEY", "api-test-secret")
     monkeypatch.setattr(
         "mail_core.api.mail.TranslationService",
-        lambda: TranslationService(config, urlopen_fn=fake),
+        lambda config=None, **kwargs: TranslationService(config, urlopen_fn=fake),
+    )
+    monkeypatch.setattr(
+        "mail_core.api.mail.translation_config_from_settings",
+        lambda base, overrides: config,
     )
 
 
@@ -103,18 +121,19 @@ def test_translate_endpoint_not_configured(monkeypatch):
 
 
 @_db_required
-def test_translate_endpoint_rejects_markup(monkeypatch):
-    _patch_service(monkeypatch, ["x"])
+def test_translate_endpoint_accepts_quotes_angle_brackets_and_blank_segments(monkeypatch):
+    _patch_service(monkeypatch, ["引用", "小于"])
     message_id = _make_message()
     client = TestClient(app)
     headers = {"Authorization": f"Bearer {TEST_API_KEY}"}
 
     res = client.post(
         f"/api/mail/messages/{message_id}/translate",
-        json={"segments": ["<script>alert(1)</script>"]},
+        json={"segments": ["> quoted", "   ", "a < b"]},
         headers=headers,
     )
-    assert res.status_code == 422
+    assert res.status_code == 200
+    assert res.json() == {"translations": ["引用", "   ", "小于"], "target_lang": "zh-CN"}
 
 
 @_db_required
@@ -144,3 +163,52 @@ def test_translate_endpoint_missing_message(monkeypatch):
         headers=headers,
     )
     assert res.status_code == 404
+
+
+@_db_required
+def test_translation_limits_endpoint_uses_effective_settings(monkeypatch):
+    Session = get_session_factory()
+    with Session() as session:
+        update_public_settings(
+            session,
+            {"translation_max_chars": "1234", "translation_timeout_s": "45"},
+        )
+        session.commit()
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {TEST_API_KEY}"}
+
+    res = client.get("/api/mail/translation/limits", headers=headers)
+
+    assert res.status_code == 200
+    assert res.json() == {"max_segments": 500, "max_chars": 1234, "timeout_s": 45.0}
+
+
+@_db_required
+def test_settings_api_rejects_removed_target_lang_key(monkeypatch):
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {TEST_API_KEY}"}
+
+    res = client.put(
+        "/api/settings",
+        json={"settings": {"translation_target_lang": "fr"}},
+        headers=headers,
+    )
+
+    assert res.status_code == 400
+    assert "translation_target_lang" in res.json()["detail"]
+
+
+@_db_required
+def test_upgrade_removes_legacy_target_lang_setting():
+    cfg = _alembic_config()
+    Session = get_session_factory()
+    try:
+        command.downgrade(cfg, "20261129_0009")
+        with Session() as session:
+            session.add(AppSetting(key="translation_target_lang", value="fr"))
+            session.commit()
+        command.upgrade(cfg, "head")
+        with Session() as session:
+            assert session.get(AppSetting, "translation_target_lang") is None
+    finally:
+        command.upgrade(cfg, "head")

@@ -584,7 +584,7 @@ export interface paths {
         put?: never;
         /**
          * Api Translate Message
-         * @description Translate visible body segments of one message into the UI language.
+         * @description Translate visible body segments of one message into Simplified Chinese (zh-CN).
          *
          *     Only explicit user action reaches this endpoint, and only caller-provided
          *     plain-text segments are forwarded. Fixed error strings keep message bodies
@@ -760,6 +760,26 @@ export interface paths {
         };
         /** Api Get Sync Request */
         get: operations["api_get_sync_request_api_mail_sync_requests__request_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/translation/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Api Translation Limits
+         * @description Effective server-side segment, character and timeout budget for the SPA.
+         */
+        get: operations["api_translation_limits_api_mail_translation_limits_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1784,6 +1804,15 @@ export interface components {
             target_lang: string;
             /** Translations */
             translations: string[];
+        };
+        /** TranslationLimitsOut */
+        TranslationLimitsOut: {
+            /** Max Chars */
+            max_chars: number;
+            /** Max Segments */
+            max_segments: number;
+            /** Timeout S */
+            timeout_s: number;
         };
         /** ValidationError */
         ValidationError: {
@@ -3290,6 +3319,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_translation_limits_api_mail_translation_limits_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranslationLimitsOut"];
                 };
             };
         };

@@ -658,6 +658,11 @@ export async function setupStubApi(page: Page, options: SetupStubApiOptions = {}
       return route.fulfill({ status: 200, json: { success: true, remote_images_allowed: true } })
     }
 
+    // 7.1a Effective translation limits (t110)
+    if (path === '/api/mail/translation/limits' && method === 'GET') {
+      return route.fulfill({ status: 200, json: { max_segments: 500, max_chars: 20000, timeout_s: 30 } })
+    }
+
     // 7.1b Body translation endpoint (t103)
     const translateMatch = path.match(/^\/api\/mail\/messages\/([^/]+)\/translate$/)
     if (translateMatch && method === 'POST') {

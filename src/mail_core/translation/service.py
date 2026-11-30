@@ -19,11 +19,17 @@ from dataclasses import dataclass, replace
 from mail_core.config import MailCoreConfig, get_config
 from mail_core.net.http_client import urlopen_outbound
 from mail_core.security.credentials import CredentialStore, get_credential_store
+from mail_core.translation_contract import (
+    MAX_TRANSLATION_SEGMENTS,
+    TARGET_LANG,
+    control_characters_present,
+    is_blank_segment,
+    unicode_length,
+)
 
-MAX_SEGMENTS = 500
+MAX_SEGMENTS = MAX_TRANSLATION_SEGMENTS
 
 _LITERAL_RE = re.compile(r"(https?://[^\s<>]+|www\.[^\s<>]+|\b\d{4,12}\b)")
-_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 _SYSTEM_PROMPT = (
     "You are an email body translation engine. Detect the source language automatically; "
@@ -84,7 +90,7 @@ def _restore_literals(text: str, literals: Sequence[tuple[str, str]]) -> str:
             restored = restored.replace(token, literal)
         else:
             restored = f"{restored} {literal}"
-    return restored.strip()
+    return restored
 
 
 def translation_config_from_settings(
@@ -101,7 +107,6 @@ def translation_config_from_settings(
     for key in (
         "translation_endpoint",
         "translation_model",
-        "translation_target_lang",
     ):
         if key in overrides:
             changes[key] = overrides[key]
@@ -130,7 +135,19 @@ class TranslationService:
 
     @property
     def target_lang(self) -> str:
-        return self._config.translation_target_lang
+        return TARGET_LANG
+
+    @property
+    def max_segments(self) -> int:
+        return MAX_SEGMENTS
+
+    @property
+    def max_chars(self) -> int:
+        return self._config.translation_max_chars
+
+    @property
+    def timeout_s(self) -> float:
+        return self._config.translation_timeout_s
 
     @property
     def configured(self) -> bool:
@@ -158,22 +175,31 @@ class TranslationService:
             raise TranslationInputError("translation segments must be an array of strings")
         if not texts:
             raise TranslationInputError("translation segments must not be empty")
-        if len(texts) > MAX_SEGMENTS:
-            raise TranslationInputError("too many translation segments")
+        outbound = 0
         total = 0
         for text in texts:
-            if not isinstance(text, str) or not text.strip():
-                raise TranslationInputError("translation segments must be non-empty strings")
-            if "<" in text or ">" in text or _CONTROL_RE.search(text):
-                raise TranslationInputError("translation segments must be plain text")
-            total += len(text)
+            if not isinstance(text, str):
+                raise TranslationInputError("translation segments must be an array of strings")
+            if control_characters_present(text):
+                raise TranslationInputError("translation segments contain unsupported control characters")
+            if is_blank_segment(text):
+                continue
+            outbound += 1
+            total += unicode_length(text)
+        if outbound > MAX_SEGMENTS:
+            raise TranslationInputError("too many translation segments")
         if total > self._config.translation_max_chars:
             raise TranslationInputError("translation content exceeds the configured limit")
 
     def translate(self, texts: Sequence[str]) -> TranslationResult:
         self._validate(texts)
+        outbound_indexes = [index for index, text in enumerate(texts) if not is_blank_segment(text)]
+        if not outbound_indexes:
+            return TranslationResult(translations=tuple(texts), target_lang=TARGET_LANG)
+
         api_key = self._api_key()
-        protected, per_text_literals = _protect_literals(texts)
+        outbound_texts = [texts[index] for index in outbound_indexes]
+        protected, per_text_literals = _protect_literals(outbound_texts)
 
         payload = {
             "model": self._config.translation_model,
@@ -224,10 +250,11 @@ class TranslationService:
         ):
             raise TranslationServiceUnavailable("translation service returned an invalid response")
 
-        return TranslationResult(
-            translations=tuple(
-                _restore_literals(item, literals)
-                for item, literals in zip(translations, per_text_literals)
-            ),
-            target_lang=self.target_lang,
+        translated = tuple(
+            _restore_literals(item, literals)
+            for item, literals in zip(translations, per_text_literals)
         )
+        merged = list(texts)
+        for index, translation in zip(outbound_indexes, translated):
+            merged[index] = translation
+        return TranslationResult(translations=tuple(merged), target_lang=TARGET_LANG)

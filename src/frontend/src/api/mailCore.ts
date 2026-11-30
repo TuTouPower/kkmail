@@ -16,6 +16,7 @@ import type {
   SenderRemoteImageAllowOut,
   SyncBodyAcceptedOut,
   TranslateOut,
+  TranslationLimitsOut,
 } from './schemaTypes'
 
 export type {
@@ -31,6 +32,7 @@ export type {
   SenderRemoteImageAllowOut,
   SyncBodyAcceptedOut,
   TranslateOut,
+  TranslationLimitsOut,
 } from './schemaTypes'
 
 export interface MailCoreInboxQuery {
@@ -230,16 +232,21 @@ export async function allowSenderRemoteImages(messageId: string, signal?: AbortS
   return res.success && res.remote_images_allowed
 }
 
-/** Translate visible body segments of one message into the UI language. */
+/** Effective server-side segment/character/timeout budget for translation. */
+export function fetchTranslationLimits(signal?: AbortSignal): Promise<TranslationLimitsOut> {
+  return apiRequest<TranslationLimitsOut>('/api/mail/translation/limits', { signal })
+}
+
+/** Translate visible body segments of one message into Simplified Chinese. */
 export async function translateMessage(
   messageId: string,
   segments: string[],
-  signal?: AbortSignal,
+  opts: { signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<TranslateOut> {
   return postJson<TranslateOut>(
     `/api/mail/messages/${encodeURIComponent(messageId)}/translate`,
     { segments },
-    signal ? { signal } : undefined,
+    opts,
   )
 }
 

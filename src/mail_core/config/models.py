@@ -6,6 +6,10 @@ from dataclasses import dataclass, field
 import math
 
 from mail_core import runtime_budget
+from mail_core.translation_contract import (
+    parse_translation_max_chars,
+    parse_translation_timeout_s,
+)
 
 
 class ConfigError(ValueError):
@@ -82,7 +86,6 @@ class MailCoreConfig:
     translation_endpoint: str = ""
     translation_model: str = ""
     translation_api_key_ref: str = "env:MAIL_CORE_TRANSLATION_API_KEY"
-    translation_target_lang: str = "zh-CN"
     translation_max_chars: int = 20000
     translation_timeout_s: float = 30.0
 
@@ -199,14 +202,16 @@ class MailCoreConfig:
                 "(must be finite and >= folder_patrol_interval_s)"
             )
 
-        if self.translation_max_chars <= 0:
+        if parse_translation_max_chars(self.translation_max_chars) is None:
             raise ConfigError(
-                f"invalid translation_max_chars: {self.translation_max_chars} (must be > 0)"
+                "invalid translation_max_chars: "
+                f"{self.translation_max_chars} (must be an integer between 1 and 2000000)"
             )
 
-        if not math.isfinite(self.translation_timeout_s) or self.translation_timeout_s <= 0:
+        if parse_translation_timeout_s(self.translation_timeout_s) is None:
             raise ConfigError(
-                f"invalid translation_timeout_s: {self.translation_timeout_s} (must be finite > 0)"
+                "invalid translation_timeout_s: "
+                f"{self.translation_timeout_s} (must be finite and between 1 and 600 seconds)"
             )
 
         if self.translation_enabled:

@@ -12,7 +12,7 @@ import {
   postMailCoreSyncMessageBody,
 } from '../api/mailCore'
 import { useMenu } from '../design-system/useMenu'
-import { translateSegments, TranslationNotConfiguredError } from '../lib/translationProvider'
+import { translateSegments, TranslationNotConfiguredError, TranslationRequestError } from '../lib/translationProvider'
 import { mailKey } from '../lib/mailKey'
 import {
   applyTranslationsToHtml,
@@ -452,9 +452,7 @@ const MessageReader = memo(function MessageReader() {
           translatedBody: null,
           targetLang: '',
           engine: 'browser',
-          error: notConfigured
-            ? '浏览器翻译不可用，且未配置服务端翻译。阅读页右上角「翻译」按钮可直接测试；也可在「设置 → 通用 → 翻译服务」配置服务端翻译或检查浏览器是否支持内置翻译。'
-            : '翻译失败，请重试。',
+          error: err instanceof TranslationRequestError ? err.message : '翻译失败，请重试。',
           notConfigured,
           progress: null,
         },

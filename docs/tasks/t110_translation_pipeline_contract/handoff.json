@@ -1,0 +1,15 @@
+{
+  "tid": "t110",
+  "attempt": 1,
+  "execution_id": "3c09a0dfb87d49f99cb6994ef7c73579",
+  "status": "done",
+  "branch": "t110_translation_pipeline_contract",
+  "base_sha": "ae32fae082a3912ae1a34d32e22e6c57feee1dcd",
+  "spec_source_sha": "ae32fae082a3912ae1a34d32e22e6c57feee1dcd",
+  "tests": "后端 full PG `scripts/run-mail-core-tests.sh run` → 2497 passed, 2 skipped（3561.27s）；定向翻译 38 passed；前端 `npm test` 661 passed、`npx tsc -b`、`npm run build`、`npm run lint`；模板 contract 389 passed, 1 skipped；桌面端 `npm test` 通过；敏感文档扫描 0 违规；OpenAPI `--check` 与 `openapi:check` 通过。",
+  "blackbox": "`npm --prefix src/frontend run test:e2e` → 29 passed。",
+  "review": "Round 1 FAIL（2 important + 3 minor，均已修）；Round 2 FAIL（1 important + 2 minor，均已修）；Round 3 PASS（1 minor 已修）；Round 4 PASS（0 finding）",
+  "review_scope": "17b7a578df533ade",
+  "pending": [],
+  "findings": []
+}
