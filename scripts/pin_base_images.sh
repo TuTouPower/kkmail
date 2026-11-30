@@ -35,12 +35,17 @@ else
     fail "need shasum or sha256sum to verify the pinned tool"
 fi
 
+normalize_arch() {
+    case "$1" in
+        x86_64|amd64) printf 'amd64\n' ;;
+        aarch64|arm64) printf 'arm64\n' ;;
+        *) return 1 ;;
+    esac
+}
+
 host_os="$(uname -s | tr '[:upper:]' '[:lower:]')"
-host_arch="$(uname -m)"
-case "$host_arch" in
-    arm64|aarch64) host_arch=arm64 ;;
-    x86_64) host_arch=amd64 ;;
-esac
+host_arch_raw="$(uname -m)"
+host_arch="$(normalize_arch "$host_arch_raw")" || fail "unsupported host architecture: $host_arch_raw"
 host_key="${host_os}_${host_arch}"
 
 tool_info="$("$python_bin" - "$lock" "$host_key" <<'PY'
@@ -89,8 +94,8 @@ if [[ ! -x "$skopeo" ]] || [[ "$(checksum "$skopeo")" != "$expected_sha" ]]; the
     download_skopeo
 fi
 
-read -r target_os target_arch <<<"$(docker info --format '{{.OSType}} {{.Architecture}}')"
-[[ "$target_arch" != "aarch64" ]] || target_arch=arm64
+read -r target_os target_arch_raw <<<"$(docker info --format '{{.OSType}} {{.Architecture}}')"
+target_arch="$(normalize_arch "$target_arch_raw")" || fail "unsupported daemon architecture: $target_arch_raw"
 
 count=0
 while read -r tag digest; do

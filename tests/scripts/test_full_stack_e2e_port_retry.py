@@ -35,6 +35,23 @@ class _OkResponse:
 def _run_main_with_ports(tmp_path, monkeypatch, ports, ready_port):
     module = _load_runner()
     module.ROOT = tmp_path
+    class _Beat:
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(module, "ensure_session", lambda: {
+        "session_id": "s", "pg_port": 23456, "imap_port": 23457, "container_id": "cid"})
+    monkeypatch.setattr(module, "begin_run", lambda run_id, session_id=None: True)
+    monkeypatch.setattr(module, "heartbeat_run", lambda run_id: True)
+    monkeypatch.setattr(module, "unregister_run", lambda run_id: None)
+    monkeypatch.setattr(module, "RunHeartbeat", lambda run_id, update: _Beat())
+    registered = []
+    monkeypatch.setattr(module, "add_run_process", lambda run_id, pid: registered.append(pid))
+    monkeypatch.setattr(module, "remove_run_process", lambda run_id, pid: None)
+
     monkeypatch.setattr(module, "load_env_test", lambda: None)
     monkeypatch.setattr(module, "API_READY_TIMEOUT_SECONDS", 0.3)
     monkeypatch.setattr(module, "API_READY_POLL_SECONDS", 0.01)
@@ -87,9 +104,12 @@ def _run_main_with_ports(tmp_path, monkeypatch, ports, ready_port):
 
     popen_calls = []
 
+    next_pid = iter(range(1000, 2000))
+
     class FakeProc:
         def __init__(self, args, **kwargs):
             self.args = [str(a) for a in args]
+            self.pid = next(next_pid)
             self.terminated = False
             popen_calls.append(self)
 
@@ -125,11 +145,11 @@ def _run_main_with_ports(tmp_path, monkeypatch, ports, ready_port):
         for p in popen_calls
         if "--port" in p.args
     ]
-    return events, api_ports, popen_calls
+    return events, api_ports, popen_calls, registered
 
 
 def test_port_allocated_after_migrations_and_retried_once(tmp_path, monkeypatch):
-    events, api_ports, popen_calls = _run_main_with_ports(
+    events, api_ports, popen_calls, registered = _run_main_with_ports(
         tmp_path, monkeypatch, ports=[11111, 22222], ready_port=22222
     )
     # Allocation deferred until launch time (after migrations), and the
@@ -138,10 +158,11 @@ def test_port_allocated_after_migrations_and_retried_once(tmp_path, monkeypatch)
     assert api_ports == [11111, 22222]
     api_procs = [p for p in popen_calls if "--port" in p.args]
     assert api_procs[0].terminated  # failed attempt cleaned up before retry
+    assert len(registered) >= 2  # API + Worker children own the E2E database
 
 
 def test_first_port_success_means_no_retry(tmp_path, monkeypatch):
-    _events, api_ports, _calls = _run_main_with_ports(
+    _events, api_ports, _calls, _registered = _run_main_with_ports(
         tmp_path, monkeypatch, ports=[33333], ready_port=33333
     )
     assert api_ports == [33333]

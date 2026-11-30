@@ -1,0 +1,21 @@
+# Resolve the live PostgreSQL container and dynamic port of this worktree.
+CONTAINER="${KKMAIL_TEST_PG_CONTAINER:-}"
+PORT="${KKMAIL_TEST_PG_PORT:-}"
+if [[ -z "$CONTAINER" || -z "$PORT" ]]; then
+  SESSION_FILE="${KKMAIL_TEST_SESSION_FILE:-$ROOT/.scratch/test_session/session.json}"
+  if [[ -f "$SESSION_FILE" ]]; then
+    read -r CONTAINER PORT <<<"$(
+      "${PYTHON:-python3}" - "$SESSION_FILE" <<'PY'
+import json
+import sys
+
+state = json.load(open(sys.argv[1]))
+print(state["container_id"], state["pg_port"])
+PY
+    )"
+  fi
+fi
+if [[ -z "$CONTAINER" || -z "$PORT" ]]; then
+  echo "test_pg_client: no owned test session; run scripts/run-mail-core-tests.sh run first" >&2
+  exit 2
+fi

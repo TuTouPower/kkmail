@@ -22,7 +22,15 @@ def _write_executable(path: Path, content: str) -> None:
 def test_docker_success_waits_for_imap_tcp_readiness(tmp_path):
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
-    _write_executable(fake_bin / "docker", "#!/bin/sh\nsleep 0.1\nexit 0\n")
+    _write_executable(
+        fake_bin / "docker",
+        "#!/bin/sh\n"
+        "case \"$*\" in\n"
+        "  *port*) echo \"127.0.0.1:${FAKE_IMAP_PORT}\" ;;\n"
+        "  *) sleep 0.1 ;;\n"
+        "esac\n"
+        "exit 0\n",
+    )
 
     server = socket.socket()
     server.bind(("127.0.0.1", 0))
@@ -40,7 +48,8 @@ def test_docker_success_waits_for_imap_tcp_readiness(tmp_path):
     env.update(
         PATH=f"{fake_bin}{os.pathsep}{env.get('PATH', '')}",
         MAIL_CORE_IMAP_HOST="127.0.0.1",
-        MAIL_CORE_IMAP_PORT=str(port),
+        MAIL_CORE_IMAP_PORT="1143",
+        FAKE_IMAP_PORT=str(port),
         KKMAIL_TEST_PG_PASSWORD="test-only",
     )
     started = time.monotonic()

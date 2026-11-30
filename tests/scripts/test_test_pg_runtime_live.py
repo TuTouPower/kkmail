@@ -14,6 +14,11 @@ PATH = Path(__file__).resolve().parents[2] / "scripts" / "test_pg_runtime.py"
 spec = importlib.util.spec_from_file_location("test_pg_runtime_live", PATH)
 runtime = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runtime)
+RUN_PATH = Path(__file__).resolve().parents[2] / "scripts" / "test_pg_run.py"
+run_spec = importlib.util.spec_from_file_location("test_pg_run_live", RUN_PATH)
+runner = importlib.util.module_from_spec(run_spec)
+run_spec.loader.exec_module(runner)
+runner.runtime = runtime
 
 pytestmark = pytest.mark.skipif(os.environ.get("KKMAIL_TEST_MODE") == "unit" or not os.environ.get("KKMAIL_TEST_PG_PASSWORD"),
                                 reason="dedicated runtime probes require explicit test credentials")
@@ -77,23 +82,23 @@ def test_direct_pytest_and_cleanup_reject_unowned_sentinel(tmp_path):
 def test_real_migration_failure_cleans_database(monkeypatch):
     created = []
     original_create = runtime.create_run
-    original_child = runtime.child
+    original_child = runner.child
 
-    def capture_run():
-        result = original_create()
+    def capture_run(run_id=None):
+        result = original_create(run_id)
         created.append(result[0])
         return result
 
-    def broken_revision(command, env):
+    def broken_revision(command, env, **kwargs):
         with runtime.engine(env["MAIL_CORE_DATABASE_URL"]).begin() as connection:
             connection.execute(text("CREATE TABLE alembic_version (version_num varchar(32) PRIMARY KEY)"))
             connection.execute(text("INSERT INTO alembic_version VALUES ('missing_test_revision')"))
-        return original_child(command, env)
+        return original_child(command, env, **kwargs)
 
-    monkeypatch.setattr(runtime, "child", broken_revision)
+    monkeypatch.setattr(runner, "child", broken_revision)
     monkeypatch.setattr(runtime, "create_run", capture_run)
     with pytest.raises(runtime.TestFailure):
-        runtime.run([])
+        runner.run([])
     assert len(created) == 1
     record = runtime.load_record(created.pop())
     assert record["state"] == "cleaned"

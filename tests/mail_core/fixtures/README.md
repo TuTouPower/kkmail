@@ -8,10 +8,9 @@
 ## 启动与运行
 
 ```bash
-docker compose -p kkmail_test -f config/test_pg_compose.yaml up -d --build imap
-# 或者使用脚本一键拉起
+# 每个 worktree 使用独立 project 与动态端口；脚本会打印实际端口
 ./scripts/start-mail-core-imap.sh
 
-export MAIL_CORE_IMAP_PORT=1143
+export MAIL_CORE_IMAP_PORT=<脚本打印的动态端口>
 pytest tests/mail_core/test_imap_provider_live.py -q
 ```

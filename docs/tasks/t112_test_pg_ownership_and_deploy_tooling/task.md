@@ -33,13 +33,13 @@
 
 <!-- /规范 -->
 
-- [ ] AC-001：两个 worktree 同时运行测试时各自使用独立 compose project、独立 PG/IMAP 容器与动态宿主端口，互不使用对方端口或 fixture 状态；worktree A 分别通过 `session-end` 与 reaper 两条关闭路径触发后，worktree B 的持续查询与测试仍完成，不出现连接中断。
-- [ ] AC-002：运行超过 2 小时的活跃测试 run 不会被 reaper 关闭；执行期间 heartbeat 持续更新，包装器退出但 pytest 子进程仍使用 DB 时按子进程身份保持会话；PID 存活但心跳滞后、PID 复用、核验失败分别按定义的保留/回收规则处置。
-- [ ] AC-003：PID 已死亡且无子进程使用 DB 的陈旧 run 会被清理；无法确认归属的遗留 `kkmail_test` 资源拒绝回收并输出明确诊断；不因取消年龄上限而永久占用会话。
-- [ ] AC-004：资源分配、注册、显式 cleanup、stale 处理共享同一所有权/互斥约束；A 正在分配或注册时 B 执行关闭不会拆掉 A；关闭/回收前后均可证明没有其他活跃 run；降级状态可观测。
-- [ ] AC-005：`pin_base_images.sh` 通过命令替身捕获真实 skopeo argv：宿主 `x86_64` 与 daemon `x86_64` 映射为 OCI `amd64`，`aarch64`/`arm64` 映射为 `arm64`，宿主与 daemon 不同架构的组合也使用正确参数；本机构件选择仍按宿主 arch。
-- [ ] AC-006：`docs/blueprint/testing.md` 明确列出翻译 API/服务用例属于 full PG 门禁；t110 修复后的 `test_translation_api.py` 在 full PG 门禁中实际执行并通过，JUnit 结果证明选定用例被收集并运行，而不是只在矩阵中声明。
-- [ ] AC-007：测试工具相关单测、脚本静态检查与项目门禁全量通过；门禁命令与取证口径按 `docs/blueprint/testing.md` 与本 task 测试策略执行。
+- [x] AC-001：两个 worktree 同时运行测试时各自使用独立 compose project、独立 PG/IMAP 容器与动态宿主端口，互不使用对方端口或 fixture 状态；worktree A 分别通过 `session-end` 与 reaper 两条关闭路径触发后，worktree B 的持续查询与测试仍完成，不出现连接中断。
+- [x] AC-002：运行超过 2 小时的活跃测试 run 不会被 reaper 关闭；执行期间 heartbeat 持续更新，包装器退出但 pytest 子进程仍使用 DB 时按子进程身份保持会话；PID 存活但心跳滞后、PID 复用、核验失败分别按定义的保留/回收规则处置。
+- [x] AC-003：PID 已死亡且无子进程使用 DB 的陈旧 run 会被清理；无法确认归属的遗留 `kkmail_test` 资源拒绝回收并输出明确诊断；不因取消年龄上限而永久占用会话。
+- [x] AC-004：资源分配、注册、显式 cleanup、stale 处理共享同一所有权/互斥约束；A 正在分配或注册时 B 执行关闭不会拆掉 A；关闭/回收前后均可证明没有其他活跃 run；降级状态可观测。
+- [x] AC-005：`pin_base_images.sh` 通过命令替身捕获真实 skopeo argv：宿主 `x86_64` 与 daemon `x86_64` 映射为 OCI `amd64`，`aarch64`/`arm64` 映射为 `arm64`，宿主与 daemon 不同架构的组合也使用正确参数；本机构件选择仍按宿主 arch。
+- [x] AC-006：`docs/blueprint/testing.md` 明确列出翻译 API/服务用例属于 full PG 门禁；t110 修复后的 `test_translation_api.py` 在 full PG 门禁中实际执行并通过，JUnit 结果证明选定用例被收集并运行，而不是只在矩阵中声明。
+- [x] AC-007：测试工具相关单测、脚本静态检查与项目门禁全量通过；门禁命令与取证口径按 `docs/blueprint/testing.md` 与本 task 测试策略执行。
 
 ### 可测试性声明
 

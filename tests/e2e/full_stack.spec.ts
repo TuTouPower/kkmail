@@ -108,7 +108,7 @@ test.describe('全栈端到端真实测试 (Full Stack E2E)', () => {
     if (await sslCheckbox.isChecked()) {
       await sslCheckbox.uncheck()
     }
-    // 再次确认端口为 1143
+    // 再次确认动态 IMAP 端口来自当前会话
     await page.locator('#account-imap-port').fill(IMAP_PORT)
 
     await page.locator('#account-password').fill(IMAP_PASS)

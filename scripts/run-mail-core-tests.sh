@@ -24,4 +24,4 @@ export KKMAIL_TEST_IMAP_REVISION
 if [[ $# -eq 0 ]]; then
     set -- run
 fi
-exec "$PYTHON" "$ROOT/scripts/test_pg_runtime.py" "$@"
+exec "$PYTHON" "$ROOT/scripts/test_pg_run.py" "$@"
