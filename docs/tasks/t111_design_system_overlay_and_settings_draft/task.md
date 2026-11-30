@@ -33,13 +33,13 @@ t085 把设置页原生 select 迁移为 `Select` 原语，t104 又为阅读页�
 
 <!-- /规范 -->
 
-- [ ] AC-001：设置账号表在 `@container (max-width:700px)` 与 360px 视口下，分组 `Select` 位于 `group` 网格区域且不与状态/操作区重叠；工具栏筛选 `Select` 正常撑开；无横向溢出。
-- [ ] AC-002：账号表底部行打开分组下拉时，弹层完整可见、可点击，不被 `.settings-account-rows` 或 `.settings-account-table` 裁剪；宽屏滚动容器与 360px 场景均覆盖底行翻转、滚动跟随、选项点击、外部点击与关闭。
-- [ ] AC-003：`Select`、`Combobox` 与阅读页图片菜单共用同一弹层状态机（结构性约束）；行为 AC 分别验证 Select/Combobox 的 listbox、`aria-activedescendant` 与键盘选择，图片菜单的焦点进入/恢复，以及嵌套对话框第一次 Escape 只关弹层。
-- [ ] AC-004：在时区设置输入未保存值时切换到翻译服务输入并保存，`PUT /api/settings` 只包含翻译字段，时区草稿仍在且未被提前持久化；重新读取服务端值后时区草稿可继续保存。反向保存时区同样不清除翻译草稿；保存失败保留当前草稿。
-- [ ] AC-005：首次点击“测试浏览器翻译”时，语言包下载进度即时显示，不再只有“测试中…”；测试完成/失败后进入终态，迟到的 progress 事件不覆盖终态。
-- [ ] AC-006：`npm run css:check` 在任一 design-system CSS 新增未登记 `@media`/`@container` 宽度、遗留原生 select CSS 选择器或应用源码新增原生 `<select>`/`<datalist>` 时失败；合法 `.ds-select` 与已登记断点通过。反例至少含另一 CSS 文件的未登记容器宽度、CSS 原生选择器与 TSX 原生控件。
-- [ ] AC-007：前端单测、类型检查、构建与项目门禁全量通过；门禁命令与取证口径按 `docs/blueprint/testing.md` 与本 task 测试策略执行。
+- [x] AC-001：设置账号表在 `@container (max-width:700px)` 与 360px 视口下，分组 `Select` 位于 `group` 网格区域且不与状态/操作区重叠；工具栏筛选 `Select` 正常撑开；无横向溢出。
+- [x] AC-002：账号表底部行打开分组下拉时，弹层完整可见、可点击，不被 `.settings-account-rows` 或 `.settings-account-table` 裁剪；宽屏滚动容器与 360px 场景均覆盖底行翻转、滚动跟随、选项点击、外部点击与关闭。
+- [x] AC-003：`Select`、`Combobox` 与阅读页图片菜单共用同一弹层状态机（结构性约束）；行为 AC 分别验证 Select/Combobox 的 listbox、`aria-activedescendant` 与键盘选择，图片菜单的焦点进入/恢复，以及嵌套对话框第一次 Escape 只关弹层。
+- [x] AC-004：在时区设置输入未保存值时切换到翻译服务输入并保存，`PUT /api/settings` 只包含翻译字段，时区草稿仍在且未被提前持久化；重新读取服务端值后时区草稿可继续保存。反向保存时区同样不清除翻译草稿；保存失败保留当前草稿。
+- [x] AC-005：首次点击“测试浏览器翻译”时，语言包下载进度即时显示，不再只有“测试中…”；测试完成/失败后进入终态，迟到的 progress 事件不覆盖终态。
+- [x] AC-006：`npm run css:check` 在任一 design-system CSS 新增未登记 `@media`/`@container` 宽度、遗留原生 select CSS 选择器或应用源码新增原生 `<select>`/`<datalist>` 时失败；合法 `.ds-select` 与已登记断点通过。反例至少含另一 CSS 文件的未登记容器宽度、CSS 原生选择器与 TSX 原生控件。
+- [x] AC-007：前端单测、类型检查、构建与项目门禁全量通过；门禁命令与取证口径按 `docs/blueprint/testing.md` 与本 task 测试策略执行。
 
 ### 可测试性声明
 

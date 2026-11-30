@@ -1445,10 +1445,8 @@
 }
 
 .remote-image-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: var(--z-menu);
+  position: fixed;
+  z-index: var(--z-popover);
   min-width: 180px;
   padding: 4px;
   border: 1px solid var(--line);
@@ -1938,7 +1936,7 @@
   .settings-account-row { grid-template-columns: 18px minmax(0, 1fr) 36px 96px; grid-template-areas: "check identity toggle actions" ". group status status"; gap: 8px 10px; padding: 12px; }
   .settings-account-row > input { grid-area: check; }
   .settings-account-identity { grid-area: identity; }
-  .settings-account-row > select { grid-area: group; max-width: 190px; }
+  .settings-account-row > .ds-select { grid-area: group; max-width: 190px; }
   .settings-sync-status { grid-area: status; justify-self: end; }
   .settings-switch { grid-area: toggle; }
   .settings-row-actions { grid-area: actions; }
@@ -1946,7 +1944,7 @@
   .settings-theme-grid { gap: 8px; }
   .settings-theme-preview { height: 60px; }
   .settings-toolbar .settings-search { flex-basis: 100%; }
-  .settings-toolbar select { flex: 1; max-width: none; }
+  .settings-toolbar .ds-select { flex: 1; max-width: none; }
 }
 @media (max-width: 1100px) { .settings-nav { width: 155px; } .settings-page .settings-content { padding: 22px 18px; } }
 /* Short windows and phones use one page scroll so bulk controls cannot clip the list. */

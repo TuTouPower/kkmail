@@ -18,7 +18,7 @@
 4. **HTTP 传输与状态机**：
     - 前端写操作一律走 `src/frontend/src/api/client.ts` 的 `apiRequest` / `postJson`；
     - 不安全请求自动带 `X-CSRF-Token`，缺失立即 Fail-Closed；
-    - 移动端响应式断点的唯一来源为 `src/frontend/src/design-system/breakpoints.ts`，由 `viewport.ts` 复用；CSS 媒体查询值必须经 `check_layout_contracts.mjs` 校验一致，禁止手工同步注释；导航统一走 Zustand store。
+    - 响应式断点的唯一来源为 `src/frontend/src/design-system/breakpoints.ts`，由 `viewport.ts` 复用；全部 design-system CSS 的 `@media` 与 `@container` 宽度（min/max 与 range 语法）必须经 `check_layout_contracts.mjs` 校验一致，禁止手工同步注释；导航统一走 Zustand store。
 5. **工具栏布局契约**：
     - 所有顶部工具栏（阅读页、列表、设置）使用共享 `.app-toolbar` 原语：主信息槽 `.app-toolbar-primary` 为 `flex:1; min-width:0` 并省略溢出文本，操作槽 `.app-toolbar-actions` 为常规 flex 项 `flex:0 0 auto`；
     - 严禁以绝对定位把操作按钮覆盖到主信息之上；窄屏（≤断点）时保持 36px 点击目标，次要信息省略或换行，不得切掉账号地址等主信息；
@@ -117,6 +117,8 @@
     - 添加账户按需打开原生 dialog，限制焦点范围并在关闭后恢复触发按钮焦点；凭据通过命名字段输入并经既有 API 加密存储，不要求用户编辑 JSON；供应商与认证方式旁提供帮助图标和独立说明弹窗。
     - 已有账户编辑通过 `PATCH /api/accounts/{account_id}` 更新连接配置、凭据与分组；账户摘要只返回白名单 IMAP 连接字段（含独立登录名）、供应商品牌与 OAuth 客户端类型，凭据不回显，编辑表单的空凭据输入保持已有凭据不变。
     - 外观与账号图标偏好即时保存在当前客户端；时区和拉信超时显式保存至服务端，后台刷新不得覆盖未保存草稿。操作反馈分别归属账户、分组、通用设置或登录安全区域。
+    - 设置草稿按表单 section 独立：通用（时区/拉信超时）与翻译服务各自维护未保存输入，保存一处只提交本 section 的字段并只清空本 section 草稿，不得清除或提前持久化另一 section 的草稿；保存失败保留当前草稿。
+    - 「测试浏览器翻译」首次点击立即进入进度占位态并接收 `downloadprogress` 实时显示百分比；完成或失败后进入终态，迟到进度事件不得覆盖终态文案。
 
 ## 六、 UI 稳定编号与引用规范
 
@@ -136,7 +138,9 @@
 1. 应用源码禁止原生 `<select>` / `<datalist>`；单选与建议输入统一使用 `src/frontend/src/design-system/Select.tsx` 的 `Select` / `Combobox` 原语。
 2. 弹出层必须由应用内 DOM 渲染，不接受 `appearance:none` 或只美化关闭态；表面、边框、圆角、选中高亮、悬停与焦点环仅引用 `--dropdown-*` 语义 token，双主题分别验证。
 3. 原语必须支持方向键导航、Enter 提交、Escape 关闭并恢复焦点、外部点击关闭、disabled 与无障碍名称；建议输入保留自由文本能力。
-4. `check_native_select.mjs` 作为静态门禁禁止新增原生控件，并经 `npm run css:check` 纳入 `test_cmd`。
+4. `check_native_select.mjs` 作为静态门禁禁止新增原生控件，并经 `npm run css:check` 纳入 `test_cmd`；同时拦截 design-system CSS 中的原生 `select` / `datalist` 元素选择器，合法类名 `.ds-select*` 不受影响。
+5. `Select`、`Combobox` 与阅读页图片菜单共用 `src/frontend/src/design-system/usePopover.ts` 的单一弹层状态机（open、外部指针、Escape、焦点恢复、定位/翻转），禁止新增第二套 open/outside/Escape 实现。
+6. 弹层表面由 `PopoverSurface` portal 到最近的打开 dialog 或 body，使用 fixed 定位与视口内翻转/钳制；滚动容器不能裁剪弹层，滚动与窗口尺寸变化时跟随锚点。弹层打开时 Escape 只关闭弹层并恢复触发元素焦点，不得级联关闭外层 dialog。
 
 ## 七、 状态收敛与统计可见性规范
 
@@ -283,4 +287,4 @@ Google 仅提供 IMAP 应用专用密码（`imap.gmail.com`），不提供 Gmail
 
 1. **翻译数据边界与引擎选择**：翻译由统一 `TranslationProvider`（前端）按能力选择引擎——浏览器内置翻译可用时优先使用（正文不出设备），否则回退服务端。目标语言固定为简体中文：浏览器内部语言标记固定 `zh`，API `target_lang` 恒为 `zh-CN`，不再提供运行时目标语言配置。源语言仅当 `LanguageDetector.availability()` 为 `available` 时由真实检测给出；`downloadable`/`downloading` 的 detector 模型一律不 `create`、不触发下载。detector 不可用时仅对非拉丁脚本使用本地 Unicode 字符区间兜底，拉丁文字不得再固定判为 `en`，应直接回退服务端；两者都不可用时显示可操作的配置提示。浏览器内置 `Translator` 的 `availability()` 返回 `downloadable`/`downloading` 时必须调用 `create()` 触发语言包下载并上报 `downloadprogress`（点击翻译提供 user activation），只在 `unavailable`/无 API/失败时才回退，禁止把 `downloadable` 当不可用而跳过 `create()`。服务端默认关闭，可由部署环境变量或应用内「设置 → 通用 → 翻译服务」配置（端点/模型/凭据引用/字符上限/超时为非 secret app settings，运行时覆盖 env 默认；凭据引用只指向部署提供的密钥，密钥本体与日志永不外泄）。设置页提供「测试浏览器翻译」按钮，只验证 `en→zh` 样例；阅读页按正文实际语言独立反馈，不得把自测成功当作所有正文路径可用。只有用户点击「翻译」才调用；前端只提交经净化的可见纯文本片段（允许 `<`/`>` 与引用前缀，空白片段本地恒等回填、不外发），按服务端 `GET /api/mail/translation/limits` 返回的生效段数与 Unicode 码点字符上限分块；单段超限前先以占位符保护 URL/验证码，再按句子/空白切分并以稳定 gap 索引原位回填；除 `\t`/`\n`/`\r` 外的 C0/C1 控制字符由后端拒绝。服务端单批上游时限取 `translation_timeout_s`（env 与 DB 设置共用 1–600 秒校验），客户端单批等待为该值再加 5 秒余量；整次翻译总等待预算取 10 分钟与单批上限的较大者，最多 200 批，超出预算或批次上限即取消剩余批次并结算为明确的超时/输入错误；每批前检查取消信号，中途失败或切信不产生半写正文。原始 HTML、邮件头、附件、链接目标、脚本/样式/隐藏节点与翻译凭据永不外发；URL 与验证码以占位符保护后按原值还原。日志与用户可见错误均为固定脱敏文案，不含正文或凭据；未配置、输入超限、服务不可用/超时与等待超时分别给出可操作提示。
 2. **原位渲染规则**：译文只通过 `mailTranslation.ts` 的可见文本节点收集与 `textContent` 写回替换文字，保留段落、表格、列表、图片位置、链接目标、强调标签与深浅色渲染；写回结果必须再次经过 `prepareMailHtml` / `buildMailSrcdoc` 与同一 CSP/iframe sandbox，不新增 `allow-scripts` 或 `allow-same-origin`。切信晚到响应以 `{message_id, generation}` 过滤，原文/译文按邮件 ID 隔离并在会话内缓存。浏览器内置翻译必须在宿主 top-level 页面执行（sandbox iframe 的 opaque origin 无 `Translator`），只在用户点击后调用。
-3. **图片提示交互**：远程图片拦截提示压缩为单行状态与「加载图片」分裂按钮；防追踪说明由提示条自身的 `title` / `aria-label` 承载（不设无行为的问号按钮）；发件人长期放行收进相邻菜单。菜单交互统一走设计系统 `useMenu` 原语：箭头 toggle 开合（再次点击收起）、Escape 关闭并把焦点恢复到箭头、外部指针点击关闭，守卫须同时包含菜单面板与触发箭头以消除二次点击的「关闭→重开」闪烁。纯文本、仅内联图片与已放行邮件不显示提示。译文切换不得改变图片授权状态。
+3. **图片提示交互**：远程图片拦截提示压缩为单行状态与「加载图片」分裂按钮；防追踪说明由提示条自身的 `title` / `aria-label` 承载（不设无行为的问号按钮）；发件人长期放行收进相邻菜单。菜单交互统一走设计系统 `usePopover` 原语：箭头 toggle 开合（再次点击收起）、Escape 关闭并把焦点恢复到箭头、外部指针点击关闭，守卫须同时包含菜单面板与触发箭头以消除二次点击的「关闭→重开」闪烁。纯文本、仅内联图片与已放行邮件不显示提示。译文切换不得改变图片授权状态。

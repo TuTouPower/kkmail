@@ -1,4 +1,6 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useId, useState, type KeyboardEvent } from 'react'
+import { PopoverSurface } from './PopoverSurface'
+import { usePopover } from './usePopover'
 import './select.css'
 
 export interface SelectOption {
@@ -19,45 +21,30 @@ interface CommonProps {
 type SelectProps = CommonProps
 
 export function Select({ id, value, options, onChange, ariaLabel, disabled, placeholder }: SelectProps) {
-  const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
-  const rootRef = useRef<HTMLDivElement>(null)
-  const triggerRef = useRef<HTMLButtonElement>(null)
+  const popover = usePopover<HTMLButtonElement>({ matchAnchorWidth: true, maxHeight: 240 })
+  const { anchorRef } = popover
   const listId = useId()
   const selectedIndex = options.findIndex(option => option.value === value)
   const current = selectedIndex >= 0 ? options[selectedIndex] : undefined
-
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown)
-    return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [open])
-
-  const close = (restoreFocus: boolean) => {
-    setOpen(false)
-    if (restoreFocus) triggerRef.current?.focus()
-  }
 
   const commit = (index: number) => {
     const option = options[index]
     if (!option) return
     onChange(option.value)
-    close(true)
+    popover.hide(true)
   }
 
   const show = () => {
     setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0)
-    setOpen(true)
+    popover.show()
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (disabled) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
-      if (!open) {
+      if (!popover.open) {
         show()
         return
       }
@@ -67,38 +54,31 @@ export function Select({ id, value, options, onChange, ariaLabel, disabled, plac
     }
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
-      if (!open) show()
+      if (!popover.open) show()
       else commit(activeIndex)
       return
     }
-    if (event.key === 'Escape') {
-      if (open) {
-        event.preventDefault()
-        close(true)
-      }
-      return
-    }
-    if (event.key === 'Tab' && open) setOpen(false)
+    if (event.key === 'Tab' && popover.open) popover.hide(false)
   }
 
-  return <div className="ds-select" ref={rootRef}>
+  return <div className="ds-select">
     <button
-      ref={triggerRef}
+      ref={anchorRef}
       type="button"
       id={id}
       className="ds-select-trigger"
       data-select-value={value}
       role="combobox"
       aria-haspopup="listbox"
-      aria-expanded={open}
+      aria-expanded={popover.open}
       aria-controls={listId}
       aria-label={ariaLabel}
-      aria-activedescendant={open ? `${listId}-option-${activeIndex}` : undefined}
+      aria-activedescendant={popover.open ? `${listId}-option-${activeIndex}` : undefined}
       disabled={disabled}
-      onClick={() => open ? close(false) : show()}
+      onClick={() => popover.open ? popover.hide(false) : show()}
       onKeyDown={onKeyDown}
     ><span className="ds-select-value">{current?.label ?? placeholder ?? ''}</span></button>
-    {open && <div className="ds-select-popover" id={listId} role="listbox" data-select-open="true" data-select-popover-for={id ?? ariaLabel ?? ''}>
+    <PopoverSurface controller={popover} className="ds-select-popover" id={listId} role="listbox" data-select-open="true" data-select-popover-for={id ?? ariaLabel ?? ''}>
       {options.map((option, index) => <div
         key={option.value}
         id={`${listId}-option-${index}`}
@@ -109,46 +89,32 @@ export function Select({ id, value, options, onChange, ariaLabel, disabled, plac
         onMouseEnter={() => setActiveIndex(index)}
         onClick={() => commit(index)}
       >{option.label}</div>)}
-    </div>}
+    </PopoverSurface>
   </div>
 }
 
 export function Combobox({ id, value, options, onChange, ariaLabel, disabled, placeholder }: CommonProps) {
-  const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
-  const rootRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const popover = usePopover<HTMLInputElement>({ matchAnchorWidth: true, maxHeight: 240 })
+  const { anchorRef } = popover
   const listId = useId()
-  const matches = options.filter(option => !value || option.value.toLowerCase().includes(value.toLowerCase()) || option.label.toLowerCase().includes(value.toLowerCase()))
-
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown)
-    return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [open])
-
-  const close = (restoreFocus: boolean) => {
-    setOpen(false)
-    if (restoreFocus) inputRef.current?.focus()
-  }
+  const filterOptions = (input: string) => options.filter(option => !input || option.value.toLowerCase().includes(input.toLowerCase()) || option.label.toLowerCase().includes(input.toLowerCase()))
+  const matches = filterOptions(value)
 
   const commit = (index: number) => {
     const option = matches[index]
     if (!option) return
     onChange(option.value)
-    close(true)
+    popover.hide(true)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (disabled) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
-      if (!open) {
+      if (!popover.open) {
         setActiveIndex(0)
-        setOpen(true)
+        if (matches.length) popover.show()
         return
       }
       if (!matches.length) return
@@ -156,38 +122,39 @@ export function Combobox({ id, value, options, onChange, ariaLabel, disabled, pl
       setActiveIndex(current => (current + delta + matches.length) % matches.length)
       return
     }
-    if (event.key === 'Enter' && open && matches[activeIndex]) {
+    if (event.key === 'Enter' && popover.open && matches[activeIndex]) {
       event.preventDefault()
       commit(activeIndex)
       return
     }
-    if (event.key === 'Escape' && open) {
-      event.preventDefault()
-      close(true)
-      return
-    }
-    if (event.key === 'Tab' && open) setOpen(false)
+    if (event.key === 'Tab' && popover.open) popover.hide(false)
   }
 
-  return <div className="ds-select ds-combobox" ref={rootRef}>
+  return <div className="ds-select ds-combobox">
     <input
-      ref={inputRef}
+      ref={anchorRef}
       id={id}
       className="ds-select-trigger ds-combobox-input"
       role="combobox"
       aria-autocomplete="list"
-      aria-expanded={open}
+      aria-expanded={popover.open}
       aria-controls={listId}
       aria-label={ariaLabel}
-      aria-activedescendant={open && matches[activeIndex] ? `${listId}-option-${activeIndex}` : undefined}
+      aria-activedescendant={popover.open && matches[activeIndex] ? `${listId}-option-${activeIndex}` : undefined}
       disabled={disabled}
       value={value}
       placeholder={placeholder}
-      onChange={event => { onChange(event.target.value); setActiveIndex(0); setOpen(true) }}
-      onClick={() => setOpen(true)}
+      onChange={event => {
+        const next = event.target.value
+        onChange(next)
+        setActiveIndex(0)
+        if (filterOptions(next).length) popover.show()
+        else popover.hide(false)
+      }}
+      onClick={() => filterOptions(value).length ? popover.show() : popover.hide(false)}
       onKeyDown={onKeyDown}
     />
-    {open && matches.length > 0 && <div className="ds-select-popover" id={listId} role="listbox" data-select-open="true" data-select-popover-for={id ?? ariaLabel ?? ''}>
+    <PopoverSurface controller={popover} className="ds-select-popover" id={listId} role="listbox" data-select-open="true" data-select-popover-for={id ?? ariaLabel ?? ''}>
       {matches.map((option, index) => <div
         key={option.value}
         id={`${listId}-option-${index}`}
@@ -198,6 +165,6 @@ export function Combobox({ id, value, options, onChange, ariaLabel, disabled, pl
         onMouseEnter={() => setActiveIndex(index)}
         onClick={() => commit(index)}
       ><span>{option.value}</span>{option.label && option.label !== option.value && <small>{option.label}</small>}</div>)}
-    </div>}
+    </PopoverSurface>
   </div>
 }

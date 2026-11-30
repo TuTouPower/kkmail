@@ -1,0 +1,15 @@
+{
+  "tid": "t111",
+  "attempt": 1,
+  "execution_id": "bf20ad25a23549d28258d0e602cc86cb",
+  "status": "done",
+  "branch": "t111_design_system_overlay_and_settings_draft",
+  "base_sha": "4846e00d7d77a0b09a0c6122b0fdaceb457760e8",
+  "spec_source_sha": "4846e00d7d77a0b09a0c6122b0fdaceb457760e8",
+  "tests": "`pytest .repo_template/tests -q -m contract` 389 passed/1 skipped；`src/frontend npm test` 60 files/669 passed（含 openapi:check、css:check）；`npx tsc -b`、`npm run lint`、`npm run build` 通过；`src/desktop npm test` 通过；`check_doc_sensitive.py docs --check` 0 违规。",
+  "blackbox": "`npm --prefix src/frontend run test:e2e` 31 passed（含 settings_workspace 4 例：360px 几何、宽屏/360px 底行翻转命中、滚动跟随、嵌套 Escape）。",
+  "review": "Round 2 PASS（review_general.md，coverage 7/7 TICK-VALID；Round 1 的 1 important + 2 minor 均闭环）。",
+  "review_scope": "ea02bb767e573fb0",
+  "pending": [],
+  "findings": []
+}

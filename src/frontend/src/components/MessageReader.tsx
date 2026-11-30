@@ -11,7 +11,8 @@ import {
   postMailCoreMessageTrash,
   postMailCoreSyncMessageBody,
 } from '../api/mailCore'
-import { useMenu } from '../design-system/useMenu'
+import { PopoverSurface } from '../design-system/PopoverSurface'
+import { usePopover } from '../design-system/usePopover'
 import { translateSegments, TranslationNotConfiguredError, TranslationRequestError } from '../lib/translationProvider'
 import { mailKey } from '../lib/mailKey'
 import {
@@ -177,7 +178,15 @@ const MessageReader = memo(function MessageReader() {
   const [showOriginal, setShowOriginal] = useState(false)
   const translationGenerationRef = useRef(0)
   const translationAbortRef = useRef<AbortController | null>(null)
-  const { open: imageMenuOpen, triggerRef: imageMenuTriggerRef, menuRef: imageMenuRef, toggle: toggleImageMenu, close: closeImageMenu } = useMenu()
+  const {
+    open: imageMenuOpen,
+    anchorRef: imageMenuTriggerRef,
+    popoverRef: imageMenuRef,
+    placement: imageMenuPlacement,
+    portalTarget: imageMenuPortalTarget,
+    toggle: toggleImageMenu,
+    hide: closeImageMenu,
+  } = usePopover<HTMLButtonElement>({ initialFocus: 'first-menuitem' })
 
   const currentTranslation = selected?.id ? translationStates[selected.id] : undefined
   const translationStatus = currentTranslation?.status ?? 'idle'
@@ -749,19 +758,17 @@ const MessageReader = memo(function MessageReader() {
                           disabled={allowingImages}
                           onClick={toggleImageMenu}
                         >▾</button>
-                        {imageMenuOpen && (
-                          <div className="remote-image-menu" role="menu" ref={imageMenuRef}>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              disabled={allowingImages}
-                              onClick={() => {
-                                closeImageMenu()
-                                void handleAllowSenderImages()
-                              }}
-                            >始终加载此发件人的图片</button>
-                          </div>
-                        )}
+                        <PopoverSurface controller={{ open: imageMenuOpen, popoverRef: imageMenuRef, placement: imageMenuPlacement, portalTarget: imageMenuPortalTarget }} className="remote-image-menu" role="menu">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={allowingImages}
+                            onClick={() => {
+                              closeImageMenu()
+                              void handleAllowSenderImages()
+                            }}
+                          >始终加载此发件人的图片</button>
+                        </PopoverSurface>
                       </>
                     )}
                   </span>

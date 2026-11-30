@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act } from 'react'
 import SettingsPage from './SettingsModal'
 import Sidebar from './Sidebar'
 import { __resetCsrfForTests, UNAUTHORIZED_EVENT } from '../api/client'
@@ -210,6 +211,97 @@ describe('<SettingsModal />', () => {
     await waitFor(() => expect(puts).toEqual([
       { url: '/api/settings', body: { settings: { translation_endpoint: 'https://runtime.example/v1/chat/completions' } } },
     ]))
+  })
+
+  it('keeps general and translation drafts isolated and only submits the saved section (t111 AC-004)', async () => {
+    settingsResponse = {
+      app_timezone: 'Asia/Shanghai',
+      mail_fetch_timeout_seconds: '120',
+      translation_enabled: '0',
+      translation_endpoint: '',
+    }
+    const { container } = await render(<SettingsPage />)
+    await click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('通用')) || null)
+    const timezoneInput = container.querySelector('#settings-timezone') as HTMLInputElement
+    await waitFor(() => expect(timezoneInput.value).toBe('Asia/Shanghai'))
+    await typeInto(timezoneInput, 'UTC')
+
+    const card = container.querySelector('[data-ui=ST17]') as HTMLElement
+    const endpointInput = card.querySelector('input[type=url]') as HTMLInputElement
+    await typeInto(endpointInput, 'https://runtime.example/v1/chat/completions')
+    await click(card.querySelector('button[type=submit]'))
+
+    await waitFor(() => expect(puts).toEqual([
+      { url: '/api/settings', body: { settings: { translation_endpoint: 'https://runtime.example/v1/chat/completions' } } },
+    ]))
+    expect(timezoneInput.value).toBe('UTC')
+
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: queryKeys.settings }) })
+    expect(timezoneInput.value).toBe('UTC')
+
+    await typeInto(endpointInput, 'https://unsaved.example/v1/chat/completions')
+    const generalSave = timezoneInput.closest('form')?.querySelector('button[type=submit]') || null
+    await click(generalSave)
+    await waitFor(() => expect(puts).toEqual([
+      { url: '/api/settings', body: { settings: { translation_endpoint: 'https://runtime.example/v1/chat/completions' } } },
+      { url: '/api/settings', body: { settings: { app_timezone: 'UTC' } } },
+    ]))
+    expect(endpointInput.value).toBe('https://unsaved.example/v1/chat/completions')
+  })
+
+  it('keeps the other section draft when one save fails (t111 AC-004)', async () => {
+    settingsResponse = { app_timezone: 'Asia/Shanghai', mail_fetch_timeout_seconds: '120', translation_enabled: '0' }
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+      const u = String(url)
+      if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
+      if (u.startsWith('/api/accounts')) return json({ accounts: [], total: 0, limit: 200, offset: 0, has_more: false })
+      if (u === '/api/groups') return json({ groups: [] })
+      if (u === '/api/settings') {
+        if (init.method === 'PUT') return json({ detail: '设置写入失败' }, 500)
+        return json({ settings: settingsResponse })
+      }
+      return json({ detail: 'unexpected' }, 404)
+    }))
+    const { container } = await render(<SettingsPage />)
+    await click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('通用')) || null)
+    const timezoneInput = container.querySelector('#settings-timezone') as HTMLInputElement
+    await waitFor(() => expect(timezoneInput.value).toBe('Asia/Shanghai'))
+    await typeInto(timezoneInput, 'UTC')
+    const card = container.querySelector('[data-ui=ST17]') as HTMLElement
+    const endpointInput = card.querySelector('input[type=url]') as HTMLInputElement
+    await typeInto(endpointInput, 'https://runtime.example/v1/chat/completions')
+    await click(card.querySelector('button[type=submit]'))
+    await waitFor(() => expect(container.textContent).toContain('设置写入失败'))
+    expect(endpointInput.value).toBe('https://runtime.example/v1/chat/completions')
+    expect(timezoneInput.value).toBe('UTC')
+  })
+
+  it('shows language-pack download progress from the first click and ignores late progress (t111 AC-005)', async () => {
+    let emit: ((event: { loaded: number; total?: number }) => void) | null = null
+    let release: (() => void) | null = null
+    const created = new Promise<{ translate: (text: string) => Promise<string>; destroy: () => void }>((resolve) => {
+      release = () => resolve({ translate: async (text: string) => `译:${text}`, destroy: vi.fn() })
+    })
+    vi.stubGlobal('Translator', {
+      availability: vi.fn(async () => 'downloadable'),
+      create: vi.fn(async (options?: { monitor?: (monitor: { addEventListener: (type: string, cb: (event: { loaded: number; total?: number }) => void) => void }) => void }) => {
+        options?.monitor?.({ addEventListener: (type, cb) => { if (type === 'downloadprogress') emit = cb } })
+        return created
+      }),
+    })
+    const { container } = await render(<SettingsPage />)
+    await click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('通用')) || null)
+    const testBtn = container.querySelector('[data-ui=ST18]') as HTMLButtonElement
+    await waitFor(() => expect(testBtn).not.toBeNull())
+    await click(testBtn)
+    expect(container.textContent).toContain('正在检查浏览器翻译')
+    await act(async () => { emit?.({ loaded: 0.4, total: 1 }) })
+    await waitFor(() => expect(container.textContent).toContain('正在下载语言包 40%'))
+    await act(async () => { release?.() })
+    await waitFor(() => expect(container.textContent).toContain('浏览器翻译可用'))
+    await act(async () => { emit?.({ loaded: 0.9, total: 1 }) })
+    expect(container.textContent).not.toContain('正在下载语言包 90%')
+    expect(container.textContent).toContain('浏览器翻译可用')
   })
 
   it('consumes an App-delivered OAuth return when no active flow exists', async () => {
