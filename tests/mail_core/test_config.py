@@ -151,3 +151,47 @@ def test_ac006_config_validation_errors():
     # 4. Invalid retry seconds
     with pytest.raises(ConfigError, match="capacity_retry_seconds"):
         load_config({"MAIL_CORE_CAPACITY_RETRY_SECONDS": "0"})
+
+
+def test_outbound_network_config_captures_proxy_authority_and_limits():
+    cfg = load_config(
+        {
+            "MAIL_CORE_OUTBOUND_PROXY": "socks5h://core.test:1080",
+            "MAIL_CORE_NO_PROXY": "imap.internal.test",
+            "HTTP_PROXY": "http://http.test:8080",
+            "HTTPS_PROXY": "http://https.test:8443",
+            "ALL_PROXY": "socks5h://all.test:1080",
+            "MAIL_CORE_PROXY_ALLOW_CIDRS": "10.0.0.0/8",
+            "MAIL_CORE_CONNECT_TIMEOUT_S": "1.5",
+            "MAIL_CORE_CONNECT_ATTEMPT_TIMEOUT_S": "0.5",
+        }
+    )
+    assert cfg.outbound_proxy == "socks5h://core.test:1080"
+    assert cfg.no_proxy == "imap.internal.test"
+    assert cfg.standard_http_proxy == "http://http.test:8080"
+    assert cfg.standard_https_proxy == "http://https.test:8443"
+    assert cfg.standard_all_proxy == "socks5h://all.test:1080"
+    assert cfg.proxy_allow_cidrs == "10.0.0.0/8"
+    assert cfg.outbound_connect_timeout_s == 1.5
+    assert cfg.outbound_per_attempt_timeout_s == 0.5
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "file:///etc/passwd",
+        "ftp://translate.example.test/v1",
+        "https://user:pass@translate.example.test/v1",
+        "https://translate.example.test:99999/v1",
+        "http://127.0.0.1/v1",
+    ],
+)
+def test_translation_enabled_rejects_invalid_endpoint_at_startup(endpoint):
+    with pytest.raises(ConfigError, match="translation_endpoint"):
+        load_config(
+            {
+                "MAIL_CORE_TRANSLATION_ENABLED": "1",
+                "MAIL_CORE_TRANSLATION_ENDPOINT": endpoint,
+                "MAIL_CORE_TRANSLATION_MODEL": "test-model",
+            }
+        )

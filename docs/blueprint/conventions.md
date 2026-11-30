@@ -249,7 +249,7 @@ Google 仅提供 IMAP 应用专用密码（`imap.gmail.com`），不提供 Gmail
     - 外部图片统一通过服务端安全端点 `/api/mail/messages/{id}/remote-images?url=...&token=...` 代为拉取；
     - 维持主应用 SPA、桌面端及正文沙箱统一的 `img-src 'self' data: cid:` 策略，全站零外部出网；
     - 正文 URL 提取必须使用 HTML5 属性解析语义（标准库 `html.parser`），支持无引号/单双引号属性、字符引用解码与协议相对 URL 补全，禁止用手写正则匹配 `src=...`；前端重写必须使用同一规范化语义匹配映射 key；
-    - 安全图片白名单：`image/png`, `image/jpeg`, `image/gif`, `image/webp`，以及经静态安全扫描的 `image/svg+xml`；严格按文件头校验；SVG 含脚本、事件处理器、外部引用或嵌入对象时拒绝（415），且不超过 64 KiB；
+    - 安全图片白名单：`image/png`, `image/jpeg`, `image/gif`, `image/webp`；严格按文件头校验；所有 SVG 响应一律 415，服务端不做静态扫描放行；
     - 严格实施 SSRF 防护（排除私网、回环、链路本地、云元数据、保留段，直连校验安全 IP 防 DNS Rebinding，限 3 跳重定向，限 10 MiB 单图上限，限 5s/15s 超时）；DNS 多 IP 时按 IPv4 优先逐个回退；
     - 代理错误必须可区分：400 非法目标 / 401 Token / 403 未放行 / 404 消息缺失 / 502 上游或网络失败 / 504 超时 / 413 超限 / 415 格式；响应体不得回显内部 IP、异常栈或完整目标 URL；
     - 服务端访问日志对 `token` 与目标 `url` 自动脱敏。
@@ -261,12 +261,14 @@ Google 仅提供 IMAP 应用专用密码（`imap.gmail.com`），不提供 Gmail
     - 单信深色视图覆盖（`viewModeOverrides`）提升至应用全局内存 store（`mailStore`），按邮件 ID 字典管理，跨阅读器切信及设置页往返完整保留；
     - 排除在 `localStorage` 持久化之外，页面刷新重置为全局偏好；未单独覆盖的邮件遵循全局深色偏好。
 
-## 十三、 统一出站网络、代理与端点熔断约定 (t089)
+## 十三、 统一出站网络、代理与端点熔断约定 (t089/t106)
 
-1. **统一建连与禁裸连约定**：所有邮件协议（`ImapProvider` 含 `open_idle_session`）、安全图片代理与 OAuth HTTP 传输策略须通过 `src/mail_core/net/` 统一解析出站代理与执行建连；禁止在协议适配器内部直接调用裸 `imaplib.IMAP4_SSL` 或 `socket.create_connection`，禁止使用建连后 `sock.getpeername()` 补丁充当 SSRF 门禁。
-2. **代理策略与零凭据泄漏**：代理配置按 `proxy_mode="direct"` → 账号 `outbound_proxy` → `NO_PROXY` / `MAIL_CORE_NO_PROXY` → `MAIL_CORE_OUTBOUND_PROXY` → `HTTPS_PROXY` → `HTTP_PROXY` → `ALL_PROXY` 解析（含小写环境变体）；支持 `http`/`https`/`socks5`/`socks5h`，`ProxyConfig` 与异常/日志仅暴露脱敏 `safe_key()`，禁止包含代理账号口令；`remote_image_proxy.py` 强制直连禁代理，维持既有 SSRF 零外泄边界。
-3. **两段式超时与双栈错误保留**：建连与代理/TLS 握手全程受共享 `connect_timeout`（默认 10s，单尝试 5s）约束，完成后才切换为 `io_timeout`（默认 60s）；多 IP 解析强制 IPv4 优先尝试，禁止本地无 IPv6 路由触发的 `ENETUNREACH` 覆盖先前的远端 `TimeoutError` 或对端拒绝错误。
-4. **端点熔断与槽位隔离**：`EndpointBulkhead` 按 `(proxy_safe_key, host, port)` 对连续建连期传输失败开启有界冷却窗口与单探针半开恢复；开启期间在 `ConnectionPermit` 申请前快速失败或立即释放，认证拒绝对话不计入熔断计数。
+1. **统一建连与禁裸连约定**：所有邮件协议（`ImapProvider` 含 `open_idle_session`）、远程图片代理与 OAuth/翻译/Graph HTTP 传输必须经 `src/mail_core/net/` 单一网关解析出站策略并建连；禁止在协议适配器内部直接调用裸 `imaplib.IMAP4_SSL`、`socket.create_connection` 或 stdlib `urlopen`，禁止使用建连后 `sock.getpeername()` 补丁充当 SSRF 门禁。非 `http`/`https` scheme、userinfo 与非法端口在静态解析阶段拒绝。
+2. **代理策略与零凭据泄漏**：代理配置按 `proxy_mode="direct"` → 账号 `outbound_proxy` → `NO_PROXY` / `MAIL_CORE_NO_PROXY` → `MAIL_CORE_OUTBOUND_PROXY` → `HTTPS_PROXY` → `HTTP_PROXY` → `ALL_PROXY` 解析（含小写环境变体），解析结果由 `MailCoreConfig` 统一快照，`net` 层禁止直读 `os.environ`；支持 `http`/`https`/`socks5`/`socks5h`，`ProxyConfig` 与异常/日志仅暴露脱敏 `safe_key()`，禁止包含代理账号口令；直连与 `socks5` 校验全部解析地址，CONNECT/SOCKS5h 明确为代理解析模式；需要本地地址保证的策略在代理解析模式 fail-closed；`remote_image_proxy.py` 固定 direct-only，维持既有 SSRF 零外泄边界。
+3. **目标与重定向校验**：私网/回环字面量默认拒绝，`MAIL_CORE_ALLOW_PRIVATE_HOSTS` 与 `MAIL_CORE_PROXY_ALLOW_CIDRS` 是唯一放行来源；`127.1`、十进制/十六进制/八进制与尾点数字 IPv4 等非规范写法一律拒绝。重定向每一跳重新校验 scheme/host/port/代理与安全策略，禁止 `https → http` 降级，跨源跳转剥离 `Authorization`；重定向目标非法时不得完成最终连接。
+4. **两段式超时与双栈错误保留**：`outbound_connect_timeout_s` / `outbound_per_attempt_timeout_s` 由 `MailCoreConfig` 程序化注入并受共享建连预算约束，完成后才切换为 `io_timeout`；多 IP 解析强制 IPv4 优先尝试，禁止本地无 IPv6 路由触发的 `ENETUNREACH` 覆盖先前的远端 `TimeoutError` 或对端拒绝错误。`DialedIMAP4_SSL` 无显式上下文时创建 `ssl.create_default_context()`；HTTPS 代理桥泵线程写侧必须有界超时并在任一侧关闭时同时回收 peer/outer。
+5. **端点静态与建连双层校验**：翻译等可写端点设置与使用共用 `validate_http_url` 静态校验（scheme、userinfo、端口、私网字面量），建连时再校验全部解析地址；两类错误必须可区分，非法配置不得发起出站请求。远程图片对全部 SVG 返回 415，不保留静态扫描放行路径。
+6. **端点熔断与槽位隔离**：`EndpointBulkhead` 按 `(proxy_safe_key, host, port)` 对连续建连期传输失败开启有界冷却窗口与单探针半开恢复；开启期间在 `ConnectionPermit` 申请前快速失败或立即释放，认证拒绝对话不计入熔断计数。
 
 ## 十四、 单机运行时、探针与提交耐久性约定 (t095)
 

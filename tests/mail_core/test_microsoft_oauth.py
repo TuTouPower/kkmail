@@ -7,6 +7,8 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+
+from tests.mail_core.outbound_fixtures import patch_gateway
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -342,14 +344,21 @@ def test_microsoft_electron_dynamic_localhost_and_cookie_free_callback_pg(monkey
     supplier = ThreadingHTTPServer(('127.0.0.1', 0), Supplier)
     supplier_thread = threading.Thread(target=supplier.serve_forever, daemon=True)
     supplier_thread.start()
-    original_open = urllib.request.urlopen
+    from mail_core.net.http_client import urlopen_outbound as real_gateway
+    from mail_core.net.policy import OutboundSecurityPolicy
+
     def route(req, *args, **kwargs):
         if urlsplit(req.full_url).hostname in ('login.microsoftonline.com', 'graph.microsoft.com'):
             parsed = urlsplit(req.full_url)
             target = f'http://127.0.0.1:{supplier.server_port}{parsed.path}' + (f'?{parsed.query}' if parsed.query else '')
             req = urllib.request.Request(target, data=req.data, headers=dict(req.header_items()), method=req.method)
-        return original_open(req, *args, **kwargs)
-    monkeypatch.setattr(urllib.request, 'urlopen', route)
+        kwargs.pop('security_policy', None)
+        return real_gateway(req, security_policy=OutboundSecurityPolicy(allow_private_hosts=True), **kwargs)
+
+    monkeypatch.setattr('mail_core.providers.oauth.urlopen_outbound', route)
+    monkeypatch.setenv('MAIL_CORE_ALLOW_PRIVATE_HOSTS', '1')
+    from mail_core.config import reset_config
+    reset_config()
     sock = socket.socket()
     sock.bind(('127.0.0.1', 0))
     port = sock.getsockname()[1]
@@ -456,7 +465,7 @@ def test_production_token_transport_preserves_rate_limit_headers(monkeypatch):
     from mail_core.providers.oauth import default_urllib_token_post
     def limited(req, **kwargs):
         raise urllib.error.HTTPError(req.full_url, 429, 'limited', {'Retry-After': '30'}, io.BytesIO(b'{}'))
-    monkeypatch.setattr(urllib.request, 'urlopen', limited)
+    patch_gateway(monkeypatch, limited)
     with pytest.raises(ProviderHttpError) as caught:
         default_urllib_token_post('POST', 'https://login.microsoftonline.com/common/oauth2/v2.0/token', {})
     assert caught.value.status == 429 and caught.value.headers['retry-after'] == '30'

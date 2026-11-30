@@ -10,6 +10,8 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.mail_core.outbound_fixtures import patch_gateway
+
 from mail_core.blobs.gc import run_gc_blobs
 from mail_core.providers.http import ProviderHttpError
 from mail_core.providers.imap import ImapProvider
@@ -37,7 +39,7 @@ def test_urllib_json_request_wraps_urlerror(monkeypatch):
     def boom(*_a, **_k):
         raise urllib.error.URLError("timed out")
 
-    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    patch_gateway(monkeypatch, boom)
     with pytest.raises(ProviderHttpError) as ei:
         urllib_json_request("GET", "https://example.invalid/x")
     assert ei.value.status is None

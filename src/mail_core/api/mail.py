@@ -78,6 +78,7 @@ from mail_core.mail.storage.models import (
     MessageArchiveState,
 )
 from mail_core.translation import (
+    TranslationEndpointError,
     TranslationInputError,
     TranslationNotConfigured,
     TranslationService,
@@ -647,7 +648,10 @@ def api_translation_limits() -> TranslationLimitsOut:
     Session = get_session_factory()
     with Session() as session:
         overrides = get_translation_settings(session)
-    service = TranslationService(config=translation_config_from_settings(get_config(), overrides))
+    try:
+        service = TranslationService(config=translation_config_from_settings(get_config(), overrides))
+    except TranslationEndpointError as exc:
+        raise HTTPException(503, str(exc)) from None
     return TranslationLimitsOut(
         max_segments=service.max_segments,
         max_chars=service.max_chars,
@@ -669,10 +673,10 @@ def api_translate_message(message_id: UUID, body: TranslateBody) -> TranslateOut
             raise HTTPException(404, "message not found")
         overrides = get_translation_settings(session)
 
-    service = TranslationService(config=translation_config_from_settings(get_config(), overrides))
     try:
+        service = TranslationService(config=translation_config_from_settings(get_config(), overrides))
         result = service.translate(body.segments)
-    except TranslationNotConfigured as exc:
+    except (TranslationNotConfigured, TranslationEndpointError) as exc:
         raise HTTPException(503, str(exc)) from None
     except TranslationInputError as exc:
         raise HTTPException(422, str(exc)) from None

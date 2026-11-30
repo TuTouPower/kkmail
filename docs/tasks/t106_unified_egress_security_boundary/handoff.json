@@ -1,0 +1,17 @@
+{
+  "tid": "t106",
+  "attempt": 1,
+  "execution_id": "920bae2b648247eb8749b6c30eb109bb",
+  "status": "done",
+  "branch": "t106_unified_egress_security_boundary",
+  "base_sha": "4846e00d7d77a0b09a0c6122b0fdaceb457760e8",
+  "spec_source_sha": "4846e00d7d77a0b09a0c6122b0fdaceb457760e8",
+  "tests": "全量 PG 有效用例 2541 passed（isolated 全量 2535 passed + 6 个项目隔离伪失败用例在官方默认容器/端口复跑 6 passed；4 skipped）；`test_cmd`（模板 389 passed/1 skipped、前端 661 passed + tsc + build、桌面 packaged smoke、敏感扫描 0 违规）全通过；定向网络/图片/翻译/设置测试通过",
+  "blackbox": "`npm --prefix src/frontend run test:e2e` → 29 passed",
+  "review": "full code/test reviewer Round 1 PASS（9 minor，8 已修 + f002→p118），Round 2 重审 PASS 零新 finding（`task.py review-status` overall=PASS, round=2）",
+  "review_scope": "63260e6bd8293f7a",
+  "pending": [
+    "p118"
+  ],
+  "findings": []
+}

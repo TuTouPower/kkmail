@@ -7,6 +7,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
+
+from tests.mail_core.outbound_fixtures import patch_gateway
 from sqlalchemy import select
 
 from mail_core.accounts import create_account
@@ -63,11 +65,11 @@ def test_urllib_json_request_404_mapping(monkeypatch):
 
     import urllib.request
 
-    monkeypatch.setattr(urllib.request, "urlopen", boom_history)
+    patch_gateway(monkeypatch, boom_history)
     with pytest.raises(CursorInvalidError):
         urllib_json_request("GET", "https://graph.microsoft.com/v1.0/me/mailFolders/aa/messages/delta")
 
-    monkeypatch.setattr(urllib.request, "urlopen", boom_labels)
+    patch_gateway(monkeypatch, boom_labels)
     with pytest.raises(ProviderHttpError) as ei:
         urllib_json_request("GET", "https://graph.microsoft.com/v1.0/me/messages/abc/$value")
     assert not isinstance(ei.value, CursorInvalidError)

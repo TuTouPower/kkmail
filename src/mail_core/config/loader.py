@@ -65,14 +65,23 @@ def resolve_embedded_worker(
     return env.get("MAIL_CORE_EMBEDDED_WORKER") != "0"
 
 
+def _first_env(source: Mapping[str, str], keys: tuple[str, ...]) -> str | None:
+    for key in keys:
+        value = (source.get(key) or "").strip()
+        if value:
+            return value
+    return None
+
+
 def _load_outbound_network_fields(source: Mapping[str, str]) -> dict[str, Any]:
-    no_proxy = next(
-        (source[k].strip() for k in ("MAIL_CORE_NO_PROXY", "NO_PROXY", "no_proxy") if (source.get(k) or "").strip()),
-        None,
-    )
+    no_proxy = _first_env(source, ("MAIL_CORE_NO_PROXY", "NO_PROXY", "no_proxy"))
     return {
         "outbound_proxy": (source.get("MAIL_CORE_OUTBOUND_PROXY") or "").strip() or None,
         "no_proxy": no_proxy,
+        "standard_http_proxy": _first_env(source, ("HTTP_PROXY", "http_proxy")),
+        "standard_https_proxy": _first_env(source, ("HTTPS_PROXY", "https_proxy")),
+        "standard_all_proxy": _first_env(source, ("ALL_PROXY", "all_proxy")),
+        "proxy_allow_cidrs": (source.get("MAIL_CORE_PROXY_ALLOW_CIDRS") or "").strip(),
         "outbound_connect_timeout_s": _parse_float(
             source.get("MAIL_CORE_CONNECT_TIMEOUT_S"), 10.0, "outbound_connect_timeout_s"
         ),

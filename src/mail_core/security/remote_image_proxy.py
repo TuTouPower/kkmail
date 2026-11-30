@@ -1,76 +1,52 @@
-"""Security and network transport layer for remote image proxy (t068).
+"""Security and transport layer for the remote image proxy (t068/t106).
 
-Implements strict SSRF protection, DNS rebinding mitigation, safe bitmap magic number
-detection, stateless URL token signing, and bounded streaming for remote images.
-Implemented strictly using Python standard libraries (http.client, socket, ssl).
+Remote images use the single outbound gateway in direct-only mode: every
+resolved address is policy-validated, redirects are revalidated hop-by-hop and
+no outbound HTTP/SOCKS proxy is ever consulted. URL token signing, bounded
+streaming and bitmap magic-number verification remain local concerns.
 """
 
 from __future__ import annotations
 
 import hashlib
-import http.client
-import ipaddress
-import os
 import re
-import socket
-import ssl
-import time
+import urllib.error
 import urllib.parse
+import urllib.request
 import uuid
 from html.parser import HTMLParser
 from typing import Any, Callable, Iterator
 
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
-from mail_core.net.dialer import connect_ips_with_fallback, wrap_tls_socket
+from mail_core.net.http_client import urlopen_outbound
 from mail_core.net.policy import (
     NetworkSecurityError,
-    allowed_cidrs_from_env,
+    OutboundSecurityPolicy,
     is_safe_ip as _net_is_safe_ip,
+    validate_http_url,
 )
 from mail_core.security.auth import require_secret_key
 
 _REMOTE_IMAGE_SALT = "kkmail/remote-image-proxy/v1"
 REMOTE_IMAGE_TOKEN_MAX_AGE_SECONDS = 900  # 15 minutes
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MiB limit
-MAX_SVG_BYTES = 64 * 1024  # SVGs are scanned in full; larger ones are rejected
 CONNECT_TIMEOUT_SECONDS = 5.0
 TOTAL_CONNECT_TIMEOUT_SECONDS = 15.0
 READ_TIMEOUT_SECONDS = 15.0
 MAX_REDIRECTS = 3
 MAX_URL_LENGTH = 2048
 
-# Safe image MIME types allowed through the proxy. SVG is allowed only after a
-# static safety scan (no scripts, event handlers or external references).
+# Bitmap MIME types allowed through the proxy. SVG is rejected unconditionally
+# (415) before any payload-specific scanning.
 SUPPORTED_IMAGE_MIMES = frozenset({
     "image/png",
     "image/jpeg",
     "image/gif",
     "image/webp",
-    "image/svg+xml",
 })
 
 _CSS_URL_RE = re.compile(r"""url\(\s*['"]?([^'")]+)['"]?\s*\)""", re.IGNORECASE)
-
-# Defense-in-depth for proxied SVG: <img> context already disables scripts, but a
-# proxied URL can also be opened directly, so reject active or externally
-# referencing content instead of relying on the response CSP alone.
-_DANGEROUS_SVG_PATTERNS = (
-    b"<script",
-    b"<foreignobject",
-    b"<iframe",
-    b"<embed",
-    b"<object",
-    b"javascript:",
-    b"onload=",
-    b"onerror=",
-    b"onclick=",
-    b"onmouseover=",
-)
-_EXTERNAL_SVG_REF_RE = re.compile(
-    rb"""(?:href|src)\s*=\s*["']\s*(?:https?:)?//""",
-    re.IGNORECASE,
-)
 
 
 class SSRFSecurityError(NetworkSecurityError):
@@ -93,10 +69,9 @@ class RemoteImageFetchError(RuntimeError):
     """Raised when fetching a remote image encounters a transport or protocol error."""
 
 
-
-def is_safe_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+def is_safe_ip(ip_obj: Any) -> bool:
     """Return True if an IP is a public, non-reserved, non-loopback, non-private IP."""
-    return _net_is_safe_ip(ip_obj, allow_cidrs=allowed_cidrs_from_env())
+    return _net_is_safe_ip(ip_obj, allow_cidrs=OutboundSecurityPolicy.from_config().allow_cidrs)
 
 
 def validate_remote_url(raw_url: str) -> urllib.parse.SplitResult:
@@ -108,7 +83,10 @@ def validate_remote_url(raw_url: str) -> urllib.parse.SplitResult:
     if len(trimmed) > MAX_URL_LENGTH:
         raise SSRFSecurityError(f"URL exceeds max length of {MAX_URL_LENGTH}")
 
-    parts = urllib.parse.urlsplit(trimmed)
+    try:
+        parts = urllib.parse.urlsplit(trimmed)
+    except ValueError as exc:
+        raise SSRFSecurityError(f"invalid URL: {exc}") from exc
     scheme = parts.scheme.lower()
     if scheme not in ("http", "https"):
         raise SSRFSecurityError(f"Unsupported URL scheme: {parts.scheme!r}")
@@ -119,27 +97,28 @@ def validate_remote_url(raw_url: str) -> urllib.parse.SplitResult:
     if not parts.hostname:
         raise SSRFSecurityError("URL host is missing")
 
-    port = parts.port
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise SSRFSecurityError(f"invalid URL port: {exc}") from exc
     if port is not None:
         if scheme == "http" and port != 80:
             raise SSRFSecurityError(f"Non-standard HTTP port {port} is not allowed")
         if scheme == "https" and port != 443:
             raise SSRFSecurityError(f"Non-standard HTTPS port {port} is not allowed")
 
+    try:
+        validate_http_url(trimmed, policy=OutboundSecurityPolicy.from_config())
+    except NetworkSecurityError as exc:
+        raise SSRFSecurityError(str(exc)) from exc
     return parts
 
 
 def detect_safe_image_mime(header: bytes) -> str | None:
-    """Inspect payload header and return a safe image MIME or None.
+    """Inspect a payload header and return a supported bitmap MIME or None.
 
-    Supports PNG, JPEG, GIF, WebP and statically safe SVG. SVG content itself is
-    validated separately by :func:`validate_svg_payload`.
+    SVG, HTML and executables are never classified as images.
     """
-    head = header.lstrip(b"\xef\xbb\xbf").lstrip()
-    lowered = head[:1024].lower()
-    if lowered.startswith(b"<svg") or (lowered.startswith(b"<?xml") and b"<svg" in lowered):
-        return "image/svg+xml"
-
     if len(header) < 12:
         return None
 
@@ -160,20 +139,6 @@ def detect_safe_image_mime(header: bytes) -> str | None:
         return "image/webp"
 
     return None
-
-
-def validate_svg_payload(payload: bytes) -> None:
-    """Reject SVG documents containing active content or external references."""
-    if len(payload) > MAX_SVG_BYTES:
-        raise UnsupportedImageFormatError(
-            f"SVG exceeds the static scan limit of {MAX_SVG_BYTES} bytes"
-        )
-    lowered = payload.lower()
-    for pattern in _DANGEROUS_SVG_PATTERNS:
-        if pattern in lowered:
-            raise UnsupportedImageFormatError("SVG contains active content")
-    if _EXTERNAL_SVG_REF_RE.search(payload):
-        raise UnsupportedImageFormatError("SVG references external resources")
 
 
 def normalize_remote_image_url(raw: str | None) -> str | None:
@@ -249,7 +214,6 @@ def extract_remote_image_urls(html: str | None, max_urls: int = 200) -> list[str
     return parser.urls
 
 
-
 def _serializer() -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(
         require_secret_key(),
@@ -303,217 +267,108 @@ def build_remote_image_proxy_url(
     return f"/api/mail/messages/{message_id}/remote-images?url={encoded_url}&token={token}"
 
 
-def _connect_with_fallback(
-    safe_ips: list[str],
-    port: int,
-    timeout: float,
-    connector: Callable[[tuple[str, int], float], Any] | None = None,
-) -> Any:
-    """Connect direct-only to the first reachable safe IP within a shared budget.
-
-    Delegates Pin-IP IPv4-first dialing and error-priority preservation to
-    :func:`mail_core.net.dialer.connect_ips_with_fallback`. Remote image fetches
-    never use outbound HTTP/SOCKS proxies.
-    """
-    try:
-        return connect_ips_with_fallback(
-            safe_ips,
-            port,
-            total_timeout=timeout,
-            per_attempt_timeout=CONNECT_TIMEOUT_SECONDS,
-            connector=connector,
-            clock=time.monotonic,
-        )
-    except TimeoutError as exc:
-        raise RemoteImageTimeoutError("Connection timed out for all resolved addresses") from exc
-    except OSError as exc:
-        raise RemoteImageFetchError("All resolved addresses are unreachable") from exc
-
+def _map_gateway_error(exc: BaseException) -> BaseException:
+    if isinstance(exc, NetworkSecurityError):
+        return SSRFSecurityError(str(exc))
+    if isinstance(exc, (TimeoutError,)):
+        return RemoteImageTimeoutError("Remote image request timed out")
+    if isinstance(exc, urllib.error.HTTPError):
+        return RemoteImageFetchError(f"Upstream HTTP error status={exc.code}")
+    if isinstance(exc, urllib.error.URLError):
+        reason = exc.reason
+        if isinstance(reason, NetworkSecurityError):
+            return SSRFSecurityError(str(reason))
+        if isinstance(reason, TimeoutError):
+            return RemoteImageTimeoutError("Remote image request timed out")
+        return RemoteImageFetchError("Upstream request failed")
+    if isinstance(exc, OSError):
+        return RemoteImageFetchError("Upstream request failed")
+    return exc
 
 
 def fetch_safe_remote_image(
     target_url: str,
-    mock_opener: Any = None,
+    mock_opener: Callable[[str], tuple[str, Iterator[bytes]]] | None = None,
 ) -> tuple[str, Iterator[bytes]]:
-    """Fetch remote image through standard library socket/http.client with strict SSRF defense.
+    """Fetch a remote image through the direct-only outbound gateway.
 
-    Directly connects to resolved safe IP to prevent DNS rebinding while preserving SNI.
-    Enforces manual redirect inspection, max 10 MiB limit, and bitmap magic number verification.
+    The gateway validates every resolved address before dialing, revalidates
+    each redirect hop, and enforces a bounded connect/read budget. Parsed
+    payloads must match a supported bitmap magic number and stay under 10 MiB.
     """
     if mock_opener is not None:
         return mock_opener(target_url)
 
-    current_url = target_url
-    redirect_count = 0
-
-    while True:
-        parts = validate_remote_url(current_url)
-        host = parts.hostname
-        assert host is not None
-        scheme = parts.scheme.lower()
-        port = parts.port or (443 if scheme == "https" else 80)
-
-        # 1. Resolve host and inspect every resolved IP for SSRF
-        try:
-            addr_infos = socket.getaddrinfo(
-                host,
-                port,
-                family=socket.AF_UNSPEC,
-                type=socket.SOCK_STREAM,
-            )
-        except socket.gaierror as exc:
-            raise RemoteImageFetchError("DNS resolution failed") from exc
-
-        if not addr_infos:
-            raise RemoteImageFetchError("No IP resolved for host")
-
-        safe_ips: list[str] = []
-        for info in addr_infos:
-            ip_str = info[4][0]
-            try:
-                ip_obj = ipaddress.ip_address(ip_str)
-            except ValueError:
-                raise SSRFSecurityError(f"Invalid resolved IP: {ip_str}")
-            if not is_safe_ip(ip_obj):
-                raise SSRFSecurityError(f"SSRF blocked IP {ip_str} for host {host}")
-            safe_ips.append(ip_str)
-
-        # 2. Direct-only Pin-IP connect (never proxied, prevents DNS rebinding).
-        deadline = time.monotonic() + TOTAL_CONNECT_TIMEOUT_SECONDS
-        try:
-            raw_sock = _connect_with_fallback(safe_ips, port, TOTAL_CONNECT_TIMEOUT_SECONDS)
-        except RemoteImageTimeoutError:
-            raise
-        except RemoteImageFetchError:
-            raise
-        except Exception as exc:
-            raise RemoteImageFetchError("Connection failed") from exc
-
-        # 3. Bounded TLS handshake preserving SNI, then apply READ_TIMEOUT_SECONDS.
-        if scheme == "https":
-            ssl_ctx = ssl.create_default_context()
-            try:
-                conn_sock = wrap_tls_socket(
-                    raw_sock,
-                    server_hostname=host,
-                    ssl_context=ssl_ctx,
-                    deadline=deadline,
-                    clock=time.monotonic,
-                )
-            except TimeoutError as exc:
-                raise RemoteImageTimeoutError("TLS handshake timed out") from exc
-            except Exception as exc:
-                raise RemoteImageFetchError("TLS handshake failed") from exc
-        else:
-            conn_sock = raw_sock
-
-        conn_sock.settimeout(READ_TIMEOUT_SECONDS)
-        conn = http.client.HTTPConnection(host, port, timeout=READ_TIMEOUT_SECONDS)
-        conn.sock = conn_sock
-
-        req_path = parts.path or "/"
-        if parts.query:
-            req_path += "?" + parts.query
-
-        headers = {
-            "Host": host if (port in (80, 443)) else f"{host}:{port}",
-            "Accept": "image/png,image/jpeg,image/gif,image/webp,image/svg+xml,*/*;q=0.8",
+    validate_remote_url(target_url)
+    request = urllib.request.Request(
+        target_url,
+        headers={
+            "Accept": "image/png,image/jpeg,image/gif,image/webp,*/*;q=0.8",
             "User-Agent": "kkmail-image-proxy/1.0",
             "Connection": "close",
-        }
+        },
+        method="GET",
+    )
+
+    try:
+        response = urlopen_outbound(
+            request,
+            timeout=READ_TIMEOUT_SECONDS,
+            connect_timeout=TOTAL_CONNECT_TIMEOUT_SECONDS,
+            per_attempt_timeout=CONNECT_TIMEOUT_SECONDS,
+            proxy_mode="direct",
+            security_policy=OutboundSecurityPolicy.from_config(),
+            max_redirects=MAX_REDIRECTS,
+            redirect_validator=validate_remote_url,
+        )
+    except Exception as exc:
+        raise _map_gateway_error(exc) from exc
+
+    try:
+        first_chunk = response.read(16384)
+    except (TimeoutError, OSError) as exc:
+        response.close()
+        raise _map_gateway_error(exc) from exc
+    except Exception as exc:
+        response.close()
+        raise RemoteImageFetchError("Upstream response read failed") from exc
+
+    if not first_chunk:
+        response.close()
+        raise UnsupportedImageFormatError("Empty response body")
+
+    mime = detect_safe_image_mime(first_chunk)
+    if not mime or mime not in SUPPORTED_IMAGE_MIMES:
+        response.close()
+        raise UnsupportedImageFormatError(
+            f"Unsupported or dangerous image format (detected: {mime!r})"
+        )
+
+    def _bounded_stream() -> Iterator[bytes]:
+        total_bytes = len(first_chunk)
+        if total_bytes > MAX_IMAGE_BYTES:
+            response.close()
+            raise RemoteImageSizeLimitError(f"Image exceeds limit of {MAX_IMAGE_BYTES} bytes")
+        yield first_chunk
 
         try:
-            conn.request("GET", req_path, headers=headers)
-            resp = conn.getresponse()
+            while True:
+                chunk = response.read(16384)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > MAX_IMAGE_BYTES:
+                    raise RemoteImageSizeLimitError(
+                        f"Image exceeds limit of {MAX_IMAGE_BYTES} bytes"
+                    )
+                yield chunk
         except TimeoutError as exc:
-            conn.close()
-            raise RemoteImageTimeoutError("Upstream request timed out") from exc
-        except Exception as exc:
-            conn.close()
-            raise RemoteImageFetchError("Upstream request failed") from exc
-
-        # Handle redirects manually to enforce SSRF validation at every hop
-        if resp.status in (301, 302, 303, 307, 308):
-            location = resp.getheader("Location")
-            conn.close()
-            redirect_count += 1
-            if redirect_count > MAX_REDIRECTS:
-                raise SSRFSecurityError(f"Too many redirects (exceeded max {MAX_REDIRECTS})")
-            if not location:
-                raise RemoteImageFetchError("Redirect missing Location header")
-            current_url = urllib.parse.urljoin(current_url, location)
-            continue
-
-        if resp.status != 200:
-            conn.close()
-            raise RemoteImageFetchError(f"Upstream HTTP error status={resp.status}")
-
-        try:
-            first_chunk = resp.read(16384)
-        except TimeoutError as exc:
-            conn.close()
             raise RemoteImageTimeoutError("Upstream response read timed out") from exc
+        except RemoteImageSizeLimitError:
+            raise
         except Exception as exc:
-            conn.close()
             raise RemoteImageFetchError("Upstream response read failed") from exc
+        finally:
+            response.close()
 
-        if not first_chunk:
-            conn.close()
-            raise UnsupportedImageFormatError("Empty response body")
-
-        mime = detect_safe_image_mime(first_chunk)
-        if not mime or mime not in SUPPORTED_IMAGE_MIMES:
-            conn.close()
-            raise UnsupportedImageFormatError(
-                f"Unsupported or dangerous image format (detected: {mime!r})"
-            )
-
-        if mime == "image/svg+xml":
-            # SVGs are small; read the whole document so the static safety scan
-            # sees every element, then hand the verified bytes to the caller.
-            chunks = [first_chunk]
-            total = len(first_chunk)
-            try:
-                while total <= MAX_SVG_BYTES:
-                    chunk = resp.read(16384)
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-                    total += len(chunk)
-            except TimeoutError as exc:
-                conn.close()
-                raise RemoteImageTimeoutError("Upstream response read timed out") from exc
-            except Exception as exc:
-                conn.close()
-                raise RemoteImageFetchError("Upstream response read failed") from exc
-            finally:
-                conn.close()
-            payload = b"".join(chunks)
-            validate_svg_payload(payload)
-            return mime, iter([payload])
-
-        def _bounded_stream() -> Iterator[bytes]:
-            total_bytes = len(first_chunk)
-            if total_bytes > MAX_IMAGE_BYTES:
-                conn.close()
-                raise RemoteImageSizeLimitError(f"Image exceeds limit of {MAX_IMAGE_BYTES} bytes")
-            yield first_chunk
-
-            try:
-                while True:
-                    chunk = resp.read(16384)
-                    if not chunk:
-                        break
-                    total_bytes += len(chunk)
-                    if total_bytes > MAX_IMAGE_BYTES:
-                        conn.close()
-                        raise RemoteImageSizeLimitError(
-                            f"Image exceeds limit of {MAX_IMAGE_BYTES} bytes"
-                        )
-                    yield chunk
-            except TimeoutError as exc:
-                raise RemoteImageTimeoutError("Upstream response read timed out") from exc
-            finally:
-                conn.close()
-
-        return mime, _bounded_stream()
+    return mime, _bounded_stream()

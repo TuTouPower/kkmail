@@ -13,11 +13,17 @@ import re
 import socket
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from mail_core.config import MailCoreConfig, get_config
 from mail_core.net.http_client import urlopen_outbound
+from mail_core.net.policy import (
+    NetworkSecurityError,
+    OutboundSecurityPolicy,
+    parse_allowed_cidrs,
+    validate_http_url,
+)
 from mail_core.security.credentials import CredentialStore, get_credential_store
 from mail_core.translation_contract import (
     MAX_TRANSLATION_SEGMENTS,
@@ -50,12 +56,20 @@ class TranslationNotConfigured(TranslationError):
     """Translation is disabled or lacks endpoint / model / credentials."""
 
 
+class TranslationEndpointError(TranslationError):
+    """The configured endpoint fails static URL validation."""
+
+
 class TranslationInputError(TranslationError):
     """Caller-supplied segments are invalid or exceed the configured budget."""
 
 
 class TranslationServiceUnavailable(TranslationError):
     """The configured service failed, timed out or returned an invalid response."""
+
+
+class TranslationTargetBlocked(TranslationServiceUnavailable):
+    """The endpoint passed static validation but its resolved address was refused."""
 
 
 @dataclass(frozen=True)
@@ -126,12 +140,24 @@ class TranslationService:
         self,
         config: MailCoreConfig | None = None,
         *,
-        urlopen_fn: Callable[..., object] | None = None,
         credential_store: CredentialStore | None = None,
     ) -> None:
         self._config = config or get_config()
-        self._urlopen_fn = urlopen_fn
         self._credential_store = credential_store
+        self._validate_endpoint()
+
+    def _validate_endpoint(self) -> None:
+        endpoint = self._config.translation_endpoint.strip()
+        if not endpoint:
+            return
+        policy = OutboundSecurityPolicy(
+            allow_private_hosts=self._config.allow_private_hosts,
+            allow_cidrs=parse_allowed_cidrs(self._config.proxy_allow_cidrs),
+        )
+        try:
+            validate_http_url(endpoint, policy=policy)
+        except NetworkSecurityError as exc:
+            raise TranslationEndpointError(f"translation endpoint is invalid: {exc}") from exc
 
     @property
     def target_lang(self) -> str:
@@ -223,11 +249,16 @@ class TranslationService:
             with urlopen_outbound(
                 req,
                 timeout=self._config.translation_timeout_s,
-                _urlopen_fn=self._urlopen_fn,
+                security_policy=OutboundSecurityPolicy(
+                    allow_private_hosts=self._config.allow_private_hosts,
+                    allow_cidrs=parse_allowed_cidrs(self._config.proxy_allow_cidrs),
+                ),
             ) as response:
                 raw = response.read().decode("utf-8")
         except TranslationError:
             raise
+        except NetworkSecurityError as exc:
+            raise TranslationTargetBlocked("translation service target is not allowed") from None
         except (TimeoutError, socket.timeout):
             raise TranslationServiceUnavailable("translation service timed out") from None
         except (urllib.error.URLError, OSError):

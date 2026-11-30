@@ -8,6 +8,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mail_core.mail.storage.models import AppSetting
+from mail_core.net.policy import (
+    NetworkSecurityError,
+    OutboundSecurityPolicy,
+    validate_http_url,
+)
 from mail_core.translation_contract import (
     MAX_TRANSLATION_MAX_CHARS,
     MAX_TRANSLATION_TIMEOUT_S,
@@ -124,6 +129,16 @@ def update_public_settings(session: Session, patch: dict[str, str]) -> dict[str,
 
     if "translation_enabled" in patch and patch["translation_enabled"] not in {"0", "1"}:
         raise ValueError("translation_enabled must be '0' or '1'")
+
+    if "translation_endpoint" in patch:
+        endpoint = str(patch["translation_endpoint"]).strip()
+        if endpoint:
+            policy = OutboundSecurityPolicy.from_config()
+            try:
+                validate_http_url(endpoint, policy=policy)
+            except NetworkSecurityError as exc:
+                raise ValueError(f"invalid translation_endpoint: {exc}") from exc
+        patch = {**patch, "translation_endpoint": endpoint}
 
     if "translation_max_chars" in patch:
         chars = parse_translation_max_chars(patch["translation_max_chars"])

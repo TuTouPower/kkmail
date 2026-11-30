@@ -38,7 +38,8 @@ python -m mail_core --data-dir ./.kkmail-data
 |`MAIL_CORE_SSE_MAX_CONNECTIONS`|单进程最大并发 SSE 流连接数，默认为 128。|
 |`MAIL_CORE_FORWARDED_ALLOW_IPS`|受信任代理 IP/CIDR；未设置时禁用代理标头中间件。|
 |`MAIL_CORE_PUBLIC_ORIGIN`, `MAIL_CORE_ALLOW_LOOPBACK_OAUTH_ORIGIN`|Microsoft Web OAuth Origin 与本地测试 Loopback HTTP 许可；默认关闭。|
-|`MAIL_CORE_ALLOW_PRIVATE_HOSTS`|允许 IMAP 连接到私有/回环主机；默认关闭。|
+|`MAIL_CORE_ALLOW_PRIVATE_HOSTS`|允许出站目标使用私有/回环地址；默认关闭。|
+|`MAIL_CORE_PROXY_ALLOW_CIDRS`,`MAIL_CORE_OUTBOUND_PROXY`,`MAIL_CORE_NO_PROXY`|出站网关的 CIDR 放行列表与代理覆盖；标准 `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`/`NO_PROXY` 作为回落。|
 |`KKMAIL_SIDECAR`, `KKMAIL_INSTANCE_TOKEN`|仅限桌面端运行标记与 `/health` 握手令牌；Web 部署请勿配置。|
 |`KKMAIL_FRONTEND_DIST`|同源托管挂载在 `/` 的前端 SPA 产物目录。|
 |`MAIL_CORE_BLOB_KEY_V1`, `MAIL_CORE_BLOB_KEYS`, `MAIL_CORE_BLOB_KEY_VERSION`, `MAIL_CORE_BLOB_ACTIVE_VERSION`|Blob 与凭据密文密钥环。提供单个 base64 32字节密钥或版本映射 JSON；活跃版本默认为已配置的最高版本。|

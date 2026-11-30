@@ -1,4 +1,4 @@
-"""Stdlib HTTP/HTTPS opener adapter unified with outbound proxy policy and dial_stream."""
+"""Unified mandatory HTTP(S) outbound gateway over the shared dialer."""
 
 from __future__ import annotations
 
@@ -8,17 +8,18 @@ import ssl
 import urllib.error
 import urllib.request
 from typing import Any, Callable, Mapping
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from mail_core.net.bulkhead import EndpointBulkhead, EndpointCircuitOpenError
-from mail_core.net.dialer import (
-    DEFAULT_CONNECT_TIMEOUT_S,
-    DEFAULT_IO_TIMEOUT_S,
-    DEFAULT_PER_ATTEMPT_TIMEOUT_S,
-    dial_stream,
+from mail_core.net.dialer import DEFAULT_IO_TIMEOUT_S, dial_stream
+from mail_core.net.policy import (
+    NetworkSecurityError,
+    OutboundSecurityPolicy,
+    validate_http_url,
 )
-from mail_core.net.policy import OutboundSecurityPolicy
-from mail_core.net.proxy import ProxyConfig, env_would_proxy_url, resolve_outbound_proxy, validate_proxy_mode
+from mail_core.net.proxy import ProxyConfig, resolve_outbound_proxy, validate_proxy_mode
+
+_RedirectValidator = Callable[[str], Any]
 
 
 class _DialedHTTPConnection(http.client.HTTPConnection):
@@ -30,9 +31,9 @@ class _DialedHTTPConnection(http.client.HTTPConnection):
         port: int | None = None,
         timeout: float | None = DEFAULT_IO_TIMEOUT_S,
         *,
-        dial_proxy: ProxyConfig | None = None,
-        connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_S,
-        per_attempt_timeout: float = DEFAULT_PER_ATTEMPT_TIMEOUT_S,
+        proxy_options: Mapping[str, Any] | None = None,
+        connect_timeout: float | None = None,
+        per_attempt_timeout: float | None = None,
         security_policy: OutboundSecurityPolicy | None = None,
         bulkhead: EndpointBulkhead | None = ...,  # type: ignore[assignment]
         ssl_context: ssl.SSLContext | None = None,
@@ -56,22 +57,33 @@ class _DialedHTTPConnection(http.client.HTTPConnection):
             else http.client.HTTPConnection.default_port
         )
         super().__init__(host, port=port, timeout=resolved_timeout)
-        self._dial_proxy = dial_proxy
-        self._connect_timeout = float(connect_timeout)
-        self._per_attempt_timeout = float(per_attempt_timeout)
+        self._proxy_options = dict(proxy_options or {})
+        self._connect_timeout = None if connect_timeout is None else float(connect_timeout)
+        self._per_attempt_timeout = (
+            None if per_attempt_timeout is None else float(per_attempt_timeout)
+        )
         self._security_policy = security_policy
         self._bulkhead = bulkhead
         self._ssl_context = ssl_context
         self._use_tls = effective_tls
 
+    def _resolve_proxy(self, target_port: int) -> ProxyConfig | None:
+        return resolve_outbound_proxy(
+            self.host,
+            target_port,
+            protocol="https" if self._use_tls else "http",
+            **self._proxy_options,
+        )
+
     def connect(self) -> None:
         target_port = int(self.port or self.default_port)
+        proxy = self._resolve_proxy(target_port)
         self.sock = dial_stream(
             self.host,
             target_port,
             tls=self._use_tls,
             ssl_context=self._ssl_context,
-            proxy=self._dial_proxy,
+            proxy=proxy,
             security_policy=self._security_policy,
             connect_timeout=self._connect_timeout,
             per_attempt_timeout=self._per_attempt_timeout,
@@ -126,96 +138,133 @@ class _DialedHTTPSHandler(urllib.request.HTTPSHandler):
         return self.do_open(_factory, req)
 
 
-_STDLIB_URLOPEN = urllib.request.urlopen
+def _origin(parts: Any) -> tuple[str, str, int]:
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    port = parts.port or (443 if scheme == "https" else 80)
+    return scheme, host, int(port)
 
 
-def _should_use_custom_dial_opener(
-    scheme: str,
-    host: str,
-    port: int,
-    proxy: ProxyConfig | None,
-    *,
-    env: Mapping[str, str] | None,
-    urlopen_fn: Callable[..., Any] | None,
-) -> bool:
-    if urlopen_fn is not None or urllib.request.urlopen is not _STDLIB_URLOPEN:
-        return False
-    if proxy is None:
-        # Use custom direct opener when OS proxy env vars would otherwise hijack a
-        # NO_PROXY / MAIL_CORE_NO_PROXY / direct-override target.
-        return env_would_proxy_url(host, port, protocol=scheme, env=env)
-    # Route all proxied traffic (http CONNECT, https tunnel, socks5, socks5h)
-    # through dial_stream for bounded connect budgets, bulkhead isolation, and
-    # unified TLS context handling.
-    return True
+def _remove_header(req: urllib.request.Request, header: str) -> None:
+    target = header.lower()
+    for container in (req.headers, req.unredirected_hdrs):
+        for key in [name for name in container if name.lower() == target]:
+            del container[key]
+
+
+class _SecurityRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate every redirect hop and strip credentials on cross-origin moves."""
+
+    def __init__(
+        self,
+        *,
+        security_policy: OutboundSecurityPolicy,
+        max_redirects: int,
+        redirect_validator: _RedirectValidator | None = None,
+    ) -> None:
+        self.max_redirections = max(1, int(max_redirects))
+        self.max_repeats = self.max_redirections
+        self._security_policy = security_policy
+        self._redirect_validator = redirect_validator
+
+    def http_error_302(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+    ) -> Any:
+        location = headers.get("Location") or headers.get("URI")
+        if location:
+            absolute = urljoin(req.full_url, location)
+            new_parts = validate_http_url(absolute, policy=self._security_policy)
+            if urlsplit(req.full_url).scheme.lower() == "https" and new_parts.scheme.lower() == "http":
+                raise NetworkSecurityError("redirect from https to http downgrade is not allowed")
+            if self._redirect_validator is not None:
+                self._redirect_validator(absolute)
+        return super().http_error_302(req, fp, code, msg, headers)
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        absolute = urljoin(req.full_url, newurl)
+        old_parts = urlsplit(req.full_url)
+        new_parts = validate_http_url(absolute, policy=self._security_policy)
+        if old_parts.scheme.lower() == "https" and new_parts.scheme.lower() == "http":
+            raise NetworkSecurityError("redirect from https to http downgrade is not allowed")
+        if self._redirect_validator is not None:
+            self._redirect_validator(absolute)
+        redirected = super().redirect_request(req, fp, code, msg, headers, absolute)
+        if redirected is not None and _origin(old_parts) != _origin(new_parts):
+            _remove_header(redirected, "Authorization")
+        return redirected
 
 
 def urlopen_outbound(
     req: urllib.request.Request,
     *,
     timeout: float = DEFAULT_IO_TIMEOUT_S,
-    connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_S,
-    per_attempt_timeout: float = DEFAULT_PER_ATTEMPT_TIMEOUT_S,
+    connect_timeout: float | None = None,
+    per_attempt_timeout: float | None = None,
     explicit_proxy: str | None = None,
     explicit_no_proxy: str | None = None,
     proxy_mode: str | None = None,
     security_policy: OutboundSecurityPolicy | None = None,
     bulkhead: EndpointBulkhead | None = ...,  # type: ignore[assignment]
     ssl_context: ssl.SSLContext | None = None,
-    env: Mapping[str, str] | None = None,
-    _urlopen_fn: Callable[..., Any] | None = None,
+    max_redirects: int = 10,
+    redirect_validator: _RedirectValidator | None = None,
 ) -> Any:
-    """Execute ``urllib.request.Request`` honoring unified proxy & NO_PROXY policy.
+    """Open an HTTP(S) request through the mandatory outbound policy gateway.
 
-    Handles SOCKS5/SOCKS5h, authenticated HTTP/HTTPS proxies, HTTPS proxy tunnels,
-    and direct Pin-IP overrides via ``dial_stream`` while keeping standard
-    ``urllib.request.urlopen`` compatibility for plain HTTP/direct unit tests.
+    Only http/https URLs are accepted. Every redirect hop is revalidated and
+    proxied/direct dialing is re-resolved before the next connection. There is
+    no stdlib ``urlopen`` fallback.
     """
-    parts = urlsplit(req.full_url)
-    scheme = parts.scheme.lower()
-    host = parts.hostname or ""
-    port = parts.port or (443 if scheme == "https" else 80)
+    validate_proxy_mode(proxy_mode)
+    policy = security_policy or OutboundSecurityPolicy.from_config()
+    validate_http_url(req.full_url, policy=policy)
+    if redirect_validator is not None:
+        redirect_validator(req.full_url)
 
-    proxy = resolve_outbound_proxy(
-        host,
-        port,
-        explicit_proxy=explicit_proxy,
-        explicit_no_proxy=explicit_no_proxy,
-        proxy_mode=proxy_mode,
-        protocol=scheme,
-        env=env,
+    proxy_options = {
+        "explicit_proxy": explicit_proxy,
+        "explicit_no_proxy": explicit_no_proxy,
+        "proxy_mode": proxy_mode,
+    }
+    # Empty ProxyHandler disables urllib's implicit env/system proxy resolution so
+    # all proxying / NO_PROXY suppression runs purely through dial_stream.
+    opener_kwargs: dict[str, Any] = {
+        "proxy_options": proxy_options,
+        "connect_timeout": connect_timeout,
+        "per_attempt_timeout": per_attempt_timeout,
+        "security_policy": policy,
+        "bulkhead": bulkhead,
+    }
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _SecurityRedirectHandler(
+            security_policy=policy,
+            max_redirects=max_redirects,
+            redirect_validator=redirect_validator,
+        ),
+        _DialedHTTPHandler(opener_kwargs=opener_kwargs),
+        _DialedHTTPSHandler(opener_kwargs=opener_kwargs, context=ssl_context),
     )
-
-    if _should_use_custom_dial_opener(
-        scheme, host, port, proxy, env=env, urlopen_fn=_urlopen_fn
-    ):
-        # Empty ProxyHandler disables urllib's implicit env/system proxy resolution so
-        # all proxying / NO_PROXY suppression runs purely through dial_stream.
-        opener_kwargs: dict[str, Any] = {
-            "dial_proxy": proxy,
-            "connect_timeout": connect_timeout,
-            "per_attempt_timeout": per_attempt_timeout,
-            "security_policy": security_policy,
-            "bulkhead": bulkhead,
-        }
-        opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}),
-            _DialedHTTPHandler(opener_kwargs=opener_kwargs),
-            _DialedHTTPSHandler(opener_kwargs=opener_kwargs, context=ssl_context),
-        )
-        try:
-            return opener.open(req, timeout=timeout)
-        except EndpointCircuitOpenError:
-            raise
-        except OSError as exc:
-            if isinstance(exc, urllib.error.URLError):
-                raise
-            raise urllib.error.URLError(exc) from exc
-
-    if _urlopen_fn is None and urllib.request.urlopen is _STDLIB_URLOPEN and validate_proxy_mode(proxy_mode) == "direct":
-        # Prevent macOS _scproxy or OS proxy settings when caller requested direct mode.
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
         return opener.open(req, timeout=timeout)
-
-    urlopen = _urlopen_fn or urllib.request.urlopen
-    return urlopen(req, timeout=timeout)
+    except EndpointCircuitOpenError:
+        raise
+    except NetworkSecurityError:
+        raise
+    except urllib.error.URLError:
+        raise
+    except OSError as exc:
+        raise urllib.error.URLError(exc) from exc

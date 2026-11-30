@@ -91,10 +91,7 @@ def _patch_service(monkeypatch, translations):
         return _Response(body.encode())
 
     monkeypatch.setenv("KKMAIL_TEST_TRANSLATION_KEY", "api-test-secret")
-    monkeypatch.setattr(
-        "mail_core.api.mail.TranslationService",
-        lambda config=None, **kwargs: TranslationService(config, urlopen_fn=fake),
-    )
+    monkeypatch.setattr("mail_core.translation.service.urlopen_outbound", fake)
     monkeypatch.setattr(
         "mail_core.api.mail.translation_config_from_settings",
         lambda base, overrides: config,
@@ -212,3 +209,42 @@ def test_upgrade_removes_legacy_target_lang_setting():
             assert session.get(AppSetting, "translation_target_lang") is None
     finally:
         command.upgrade(cfg, "head")
+
+
+@_db_required
+def test_stored_invalid_translation_endpoint_is_rejected_at_use_without_outbound(monkeypatch):
+    message_id = _make_message()
+    Session = get_session_factory()
+    with Session() as session:
+        setting = session.get(AppSetting, "translation_endpoint")
+        if setting is None:
+            setting = AppSetting(key="translation_endpoint", value="file:///etc/passwd")
+            session.add(setting)
+        else:
+            setting.value = "file:///etc/passwd"
+        session.commit()
+
+    def fail_dial(*_args, **_kwargs):
+        raise AssertionError("invalid stored endpoint must not dial")
+
+    monkeypatch.setattr("mail_core.net.dialer.socket.getaddrinfo", fail_dial)
+    monkeypatch.setattr("mail_core.net.dialer._default_connector", fail_dial)
+
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {TEST_API_KEY}"}
+    try:
+        res = client.post(
+            f"/api/mail/messages/{message_id}/translate",
+            json={"segments": ["Hello"]},
+            headers=headers,
+        )
+        assert res.status_code == 503
+        assert "translation endpoint is invalid" in res.json()["detail"]
+        limits = client.get("/api/mail/translation/limits", headers=headers)
+        assert limits.status_code == 503
+    finally:
+        with Session() as session:
+            setting = session.get(AppSetting, "translation_endpoint")
+            if setting is not None:
+                session.delete(setting)
+                session.commit()

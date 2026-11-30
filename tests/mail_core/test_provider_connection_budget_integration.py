@@ -344,7 +344,7 @@ def test_oauth_refresh_releases_permit_before_mail_api_call(factory):
 # ---------------------------------------------------------------------------
 
 
-def test_urllib_request_releases_permit_during_retry_wait(factory):
+def test_urllib_request_releases_permit_during_retry_wait(factory, monkeypatch):
     from mail_core.providers.oauth import urllib_json_request
 
     attempts = {"n": 0}
@@ -379,6 +379,10 @@ def test_urllib_request_releases_permit_during_retry_wait(factory):
         def log_message(self, *args):  # keep test output clean
             pass
 
+    monkeypatch.setenv("MAIL_CORE_ALLOW_PRIVATE_HOSTS", "1")
+    from mail_core.config import reset_config
+
+    reset_config()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

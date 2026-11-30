@@ -66,6 +66,8 @@ def test_ssrf_imap_host_validation(monkeypatch):
 
     # Allowed when env set
     monkeypatch.setenv("MAIL_CORE_ALLOW_PRIVATE_HOSTS", "1")
+    from mail_core.config import reset_config
+    reset_config()
     validate_imap_host("127.0.0.1")  # does not raise
 
 

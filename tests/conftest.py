@@ -35,6 +35,7 @@ def _isolate_outbound_network_state(monkeypatch):
         "MAIL_CORE_CIRCUIT_FAILURE_THRESHOLD",
         "MAIL_CORE_CIRCUIT_COOLDOWN_S",
         "MAIL_CORE_PROXY_ALLOW_CIDRS",
+        "MAIL_CORE_ALLOW_PRIVATE_HOSTS",
     ):
         monkeypatch.delenv(key, raising=False)
     default_bulkhead().reset()

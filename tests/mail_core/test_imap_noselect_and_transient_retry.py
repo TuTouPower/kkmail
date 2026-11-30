@@ -15,6 +15,7 @@ from mail_core.providers.base import RemoteFolder
 from mail_core.providers.http import AmbiguousOutcomeError, ProviderHttpError
 from mail_core.providers.imap import ImapProvider
 from mail_core.providers.oauth import urllib_json_request
+from tests.mail_core.outbound_fixtures import patch_gateway
 
 
 # --- 1. IMAP \\Noselect and \\NonExistent filtering ---
@@ -230,7 +231,7 @@ def test_urllib_json_request_retries_on_503_and_succeeds(monkeypatch):
             raise FakeHTTP503Error()
         return FakeHTTPResponse({"status": "ok"})
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    patch_gateway(monkeypatch, fake_urlopen)
 
     res = urllib_json_request("GET", "https://graph.microsoft.com/v1.0/me", _sleep_fn=fake_sleep)
     assert res == {"status": "ok"}
@@ -258,7 +259,7 @@ def test_urllib_json_request_does_not_replay_post_after_503(monkeypatch):
         calls.append(req)
         raise FakeHTTP503Error()
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    patch_gateway(monkeypatch, fake_urlopen)
 
     with pytest.raises(AmbiguousOutcomeError, match="POST outcome ambiguous after HTTP 503") as exc_info:
         urllib_json_request(
@@ -283,7 +284,7 @@ def test_urllib_json_request_does_not_replay_post_after_transport_error(monkeypa
         calls.append(req)
         raise TimeoutError("connection timed out")
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    patch_gateway(monkeypatch, fake_urlopen)
 
     with pytest.raises(AmbiguousOutcomeError, match="POST outcome ambiguous after transport error"):
         urllib_json_request(
@@ -324,7 +325,7 @@ def test_urllib_json_request_retries_on_tls_eof_and_succeeds(monkeypatch):
             raise urllib.error.URLError(ssl.SSLEOFError("EOF occurred in violation of protocol"))
         return FakeHTTPResponse({"status": "connected"})
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    patch_gateway(monkeypatch, fake_urlopen)
 
     res = urllib_json_request("GET", "https://graph.microsoft.com/v1.0/me", _sleep_fn=fake_sleep)
     assert res == {"status": "connected"}
@@ -349,7 +350,7 @@ def test_urllib_json_request_raises_after_retry_exhausted(monkeypatch):
         calls.append(req)
         raise FakeHTTP503Error()
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    patch_gateway(monkeypatch, fake_urlopen)
 
     with pytest.raises(ProviderHttpError) as exc_info:
         urllib_json_request("GET", "https://graph.microsoft.com/v1.0/me", _sleep_fn=fake_sleep)

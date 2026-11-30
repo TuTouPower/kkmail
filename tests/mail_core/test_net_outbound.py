@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import socket
 import threading
+import time
+import urllib.request
 import uuid
 
 import pytest
 
 from mail_core.accounts.connection import validate_connection
 from mail_core.accounts.service import create_account, update_account
-from mail_core.config import ConfigError, load_config
+from mail_core.config import ConfigError, MailCoreConfig, load_config, reset_config, set_config
 from mail_core.mail.storage.models import Account
 from mail_core.net import (
     EndpointBulkhead,
@@ -22,8 +25,11 @@ from mail_core.net import (
     ProxyTunnelError,
     dial_stream,
     matches_no_proxy,
+    parse_numeric_ipv4_literal,
     parse_proxy_url,
     resolve_outbound_proxy,
+    validate_http_url,
+    urlopen_outbound,
 )
 from mail_core.providers.factory import build_provider
 from mail_core.providers.graph import GraphProvider
@@ -288,15 +294,16 @@ def test_remote_image_proxy_direct_http_https_and_ssrf_with_proxy_env(tmp_path: 
                 return real_getaddrinfo(host, port, *args, **kwargs)
 
             # 1. Non-allowlisted loopback resolution must still raise SSRFSecurityError.
-            monkeypatch.setattr("mail_core.security.remote_image_proxy.socket.getaddrinfo", fake_getaddrinfo)
-            with pytest.raises(SSRFSecurityError, match="SSRF blocked IP"):
+            monkeypatch.setattr("mail_core.net.dialer.socket.getaddrinfo", fake_getaddrinfo)
+            with pytest.raises(SSRFSecurityError, match="SSRF protection"):
                 fetch_safe_remote_image("https://img.example.test/pixel.png")
 
             # 2. When loopback CIDR is explicitly allowlisted, fetch_safe_remote_image
-            # runs full connect_ips_with_fallback -> wrap_tls_socket(SNI) -> HTTPConnection
-            # directly to the pinned IP and sends ZERO requests to any proxy.
+            # runs the direct-only gateway -> Pin-IP dial -> TLS(SNI) and sends ZERO
+            # requests to any proxy.
             monkeypatch.setenv("MAIL_CORE_PROXY_ALLOW_CIDRS", "127.0.0.1/32")
-            monkeypatch.setattr("mail_core.security.remote_image_proxy.ssl.create_default_context", lambda: client_ctx)
+            reset_config()
+            monkeypatch.setattr("mail_core.net.dialer.ssl.create_default_context", lambda: client_ctx)
             real_create = socket.create_connection
 
             def redirect_standard_port(address: tuple[str, int], timeout: float) -> socket.socket:
@@ -344,6 +351,7 @@ def test_oauth_urllib_honors_http_https_socks5h_no_proxy_and_errors(
 
         with LoopbackHttpConnectProxy("127.0.0.1", https_srv.port) as http_proxy:
             monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{http_proxy.port}")
+            reset_config()
             assert urllib_json_request("GET", url, timeout=5.0)["ok"] is True
             assert http_proxy.requests == [f"graph.test:{https_srv.port}"]
 
@@ -351,11 +359,13 @@ def test_oauth_urllib_honors_http_https_socks5h_no_proxy_and_errors(
             "127.0.0.1", https_srv.port, tls_cert_key=(proxy_cert, proxy_key)
         ) as https_proxy:
             monkeypatch.setenv("HTTPS_PROXY", f"https://proxy.local:{https_proxy.port}")
+            reset_config()
             assert urllib_json_request("GET", url, timeout=5.0)["ok"] is True
             assert https_proxy.requests == [f"graph.test:{https_srv.port}"]
 
         with LoopbackSocks5Proxy("127.0.0.1", https_srv.port) as socks_proxy:
             monkeypatch.setenv("HTTPS_PROXY", f"socks5h://127.0.0.1:{socks_proxy.port}")
+            reset_config()
             token_data = default_urllib_token_post("POST", url, {"grant_type": "refresh_token"}, timeout=5.0)
             assert token_data["access_token"] == "tok-123"
             assert socks_proxy.connects == [(0x03, "graph.test", https_srv.port)]
@@ -380,6 +390,7 @@ def test_oauth_urllib_honors_http_https_socks5h_no_proxy_and_errors(
             # MAIL_CORE_NO_PROXY bypasses proxy and connects direct.
             monkeypatch.setenv("MAIL_CORE_NO_PROXY", "graph.test")
             monkeypatch.setenv("MAIL_CORE_ALLOW_PRIVATE_HOSTS", "1")
+            reset_config()
             assert urllib_json_request("GET", url, timeout=5.0)["ok"] is True
             assert len(socks_proxy.connects) == 1
 
@@ -438,6 +449,7 @@ def test_urlopen_outbound_default_ports_and_host_header_through_proxies(
             ) as http_proxy:
                 monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{http_proxy.port}")
                 monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{http_proxy.port}")
+                reset_config()
 
                 https_data = urllib_json_request(
                     "GET", "https://graph.test/v1.0/me", timeout=5.0
@@ -466,6 +478,7 @@ def test_urlopen_outbound_default_ports_and_host_header_through_proxies(
 
             with LoopbackSocks5Proxy("127.0.0.1", https_srv.port) as socks_proxy:
                 monkeypatch.setenv("HTTPS_PROXY", f"socks5h://127.0.0.1:{socks_proxy.port}")
+                reset_config()
                 https_via_socks = urllib_json_request(
                     "GET", "https://graph.test/v1.0/me", timeout=5.0
                 )
@@ -666,3 +679,540 @@ def test_create_and_oauth_flows_normalize_blank_proxy_config_pg():
         assert persisted is not None
         assert "proxy_mode" not in (persisted.config or {})
         assert "outbound_proxy" not in (persisted.config or {})
+
+
+def test_gateway_rejects_non_http_schemes_and_private_direct_targets(monkeypatch):
+    dialed: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        "mail_core.net.dialer._default_connector",
+        lambda address, _timeout: dialed.append(address),
+    )
+    monkeypatch.setattr(
+        "mail_core.net.dialer.socket.getaddrinfo",
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("DNS must not run")),
+    )
+
+    for url in ("file:///etc/hosts", "ftp://example.com/secret", "gopher://example.com/"):
+        with pytest.raises(NetworkSecurityError, match="scheme"):
+            urlopen_outbound(urllib.request.Request(url))
+
+    for url in ("http://127.0.0.1:9/", "http://[::1]:9/", "http://2130706433/", "http://0x7f000001/"):
+        with pytest.raises(NetworkSecurityError):
+            urlopen_outbound(urllib.request.Request(url))
+
+    with pytest.raises(NetworkSecurityError, match="userinfo"):
+        urlopen_outbound(urllib.request.Request("https://user:pass@example.com/"))
+    assert dialed == []
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["127.1", "2130706433", "0x7f000001", "017700000001", "127.0.0.1."],
+)
+def test_non_canonical_numeric_ipv4_rejected_for_direct_and_proxy(host: str):
+    direct_resolved: list[str] = []
+    with pytest.raises(NetworkSecurityError, match="non-canonical numeric IPv4"):
+        dial_stream(
+            host,
+            443,
+            security_policy=OutboundSecurityPolicy(allow_private_hosts=True),
+            resolver=lambda *_a: direct_resolved.append("resolved") or [],
+            bulkhead=None,
+        )
+    assert direct_resolved == []
+
+    for scheme in ("http", "socks5", "socks5h"):
+        with pytest.raises(NetworkSecurityError, match="non-canonical numeric IPv4"):
+            dial_stream(
+                host,
+                443,
+                proxy=parse_proxy_url(f"{scheme}://127.0.0.1:9"),
+                security_policy=OutboundSecurityPolicy(allow_private_hosts=True),
+                connector=lambda *_a: (_ for _ in ()).throw(AssertionError("must not dial")),
+                bulkhead=None,
+            )
+
+
+def test_numeric_ipv4_literal_normalization():
+    assert str(parse_numeric_ipv4_literal("127.1")) == "127.0.0.1"
+    assert str(parse_numeric_ipv4_literal("2130706433")) == "127.0.0.1"
+    assert str(parse_numeric_ipv4_literal("0x7f000001")) == "127.0.0.1"
+    assert str(parse_numeric_ipv4_literal("017700000001")) == "127.0.0.1"
+    assert str(parse_numeric_ipv4_literal("127.0.0.1")) == "127.0.0.1"
+    assert parse_numeric_ipv4_literal("example.com") is None
+
+
+@pytest.mark.parametrize("scheme", ["http", "https", "socks5h"])
+def test_remote_resolution_proxy_fails_closed_when_local_validation_required(scheme: str):
+    with pytest.raises(NetworkSecurityError, match="requires locally validated addresses"):
+        dial_stream(
+            "imap.example.test",
+            993,
+            proxy=parse_proxy_url(f"{scheme}://127.0.0.1:9"),
+            security_policy=OutboundSecurityPolicy(require_local_address_validation=True),
+            connector=lambda *_a: (_ for _ in ()).throw(AssertionError("must not dial")),
+            bulkhead=None,
+        )
+
+
+def test_socks5_local_resolution_still_satisfies_local_validation_policy():
+    dialed: list[tuple[tuple[str, int], float]] = []
+
+    class _SocksSock:
+        def __init__(self) -> None:
+            self.buffer = b""
+            self.sent = bytearray()
+
+        def settimeout(self, _timeout):
+            return None
+
+        def sendall(self, payload: bytes):
+            self.sent.extend(payload)
+
+        def recv(self, size: int) -> bytes:
+            if not self.buffer:
+                if self.sent == b"\x05\x01\x00":
+                    self.buffer = b"\x05\x00"
+                elif len(self.sent) > 3 and self.sent.startswith(b"\x05\x01\x00"):
+                    self.buffer = b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x50"
+                else:
+                    raise AssertionError(f"unexpected socks state {self.sent!r}")
+            chunk, self.buffer = self.buffer[:size], self.buffer[size:]
+            return chunk
+
+        def close(self):
+            return None
+
+    def connector(address: tuple[str, int], timeout: float):
+        dialed.append((address, timeout))
+        if address[0] == "127.0.0.1":
+            return _SocksSock()
+        raise AssertionError(f"unexpected dial {address}")
+
+    sock = dial_stream(
+        "imap.example.test",
+        993,
+        proxy=parse_proxy_url("socks5://127.0.0.1:9"),
+        security_policy=OutboundSecurityPolicy(
+            require_local_address_validation=True,
+            allow_private_hosts=True,
+        ),
+        resolver=lambda *_a: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 993))],
+        connector=connector,
+        bulkhead=None,
+    )
+    assert isinstance(sock, _SocksSock)
+    assert dialed[0][0] == ("127.0.0.1", 9)
+
+
+def test_programmatic_outbound_config_drives_dial_budget(monkeypatch):
+    from tests.mail_core.outbound_fixtures import SilentAcceptServer
+
+    set_config(
+        MailCoreConfig(
+            outbound_connect_timeout_s=0.2,
+            outbound_per_attempt_timeout_s=0.1,
+            allow_private_hosts=True,
+        )
+    )
+    with SilentAcceptServer() as server:
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            dial_stream("127.0.0.1", server.port, tls=True, io_timeout=60.0, bulkhead=None)
+        assert time.monotonic() - started < 2.0
+
+
+def test_programmatic_per_attempt_timeout_bounds_each_ip_attempt():
+    set_config(
+        MailCoreConfig(
+            outbound_connect_timeout_s=5.0,
+            outbound_per_attempt_timeout_s=0.75,
+            allow_private_hosts=False,
+        )
+    )
+    attempted: list[tuple[str, float]] = []
+
+    def connector(address: tuple[str, int], timeout: float):
+        attempted.append((address[0], timeout))
+        raise OSError("refused")
+
+    with pytest.raises(OSError):
+        dial_stream(
+            "imap.example.test",
+            993,
+            resolver=lambda *_a: [
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 993)),
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 993)),
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("9.9.9.9", 993)),
+            ],
+            connector=connector,
+            bulkhead=None,
+        )
+    assert attempted == [("8.8.8.8", 0.75), ("1.1.1.1", 0.75), ("9.9.9.9", 0.75)]
+
+
+def test_net_modules_do_not_read_os_environ_directly():
+    import mail_core.net.dialer as dialer
+    import mail_core.net.http_client as http_client
+    import mail_core.net.imap_client as imap_client
+    import mail_core.net.policy as policy
+    import mail_core.net.proxy as proxy
+    import mail_core.net.tunnel as tunnel
+
+    for module in (policy, proxy, dialer, http_client, imap_client, tunnel):
+        source = inspect.getsource(module)
+        assert "os.environ" not in source, module.__name__
+        assert "import os\n" not in source, module.__name__
+
+
+def test_proxy_precedence_and_no_proxy_from_programmatic_config():
+    set_config(
+        load_config(
+            {
+                "MAIL_CORE_OUTBOUND_PROXY": "http://core-proxy.test:7890",
+                "HTTPS_PROXY": "http://https-proxy.test:7891",
+                "HTTP_PROXY": "http://http-proxy.test:7892",
+                "MAIL_CORE_NO_PROXY": "imap.no-proxy.test",
+            }
+        )
+    )
+    resolved = resolve_outbound_proxy("imap.example.test", 993)
+    assert resolved is not None and resolved.host == "core-proxy.test"
+    assert resolve_outbound_proxy("imap.no-proxy.test", 993) is None
+
+    explicit = resolve_outbound_proxy(
+        "imap.example.test",
+        993,
+        explicit_proxy="socks5h://account-proxy.test:1080",
+    )
+    assert explicit is not None and explicit.host == "account-proxy.test"
+    assert (
+        resolve_outbound_proxy(
+            "imap.example.test",
+            993,
+            explicit_proxy="socks5h://account-proxy.test:1080",
+            explicit_no_proxy="imap.example.test",
+        )
+        is None
+    )
+    assert (
+        resolve_outbound_proxy(
+            "imap.example.test",
+            993,
+            explicit_proxy="socks5h://account-proxy.test:1080",
+            proxy_mode="direct",
+        )
+        is None
+    )
+
+    set_config(load_config({"HTTPS_PROXY": "http://https-proxy.test:7891", "HTTP_PROXY": "http://http-proxy.test:7892"}))
+    https_resolved = resolve_outbound_proxy("imap.example.test", 993)
+    assert https_resolved is not None and https_resolved.host == "https-proxy.test"
+    http_resolved = resolve_outbound_proxy("plain.example.test", 80, protocol="http")
+    assert http_resolved is not None and http_resolved.host == "http-proxy.test"
+
+
+def test_proxy_allow_cidrs_config_feeds_policy():
+    set_config(load_config({"MAIL_CORE_PROXY_ALLOW_CIDRS": "10.0.0.0/8,127.0.0.1/32"}))
+    policy = OutboundSecurityPolicy.from_config()
+    assert policy.validate_resolved_ips(["10.1.2.3"], host="internal.test") == ["10.1.2.3"]
+    assert policy.validate_resolved_ips(["127.0.0.1"], host="internal.test") == ["127.0.0.1"]
+    with pytest.raises(NetworkSecurityError, match="SSRF protection"):
+        policy.validate_resolved_ips(["192.168.1.5"], host="internal.test")
+
+
+def test_redirect_hops_are_revalidated_and_cross_origin_authorization_is_stripped(monkeypatch):
+    real_getaddrinfo = socket.getaddrinfo
+    public_ips = {
+        "same.test": "93.184.216.40",
+        "origin.test": "93.184.216.41",
+        "target.test": "93.184.216.42",
+    }
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if str(host) in public_ips:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (public_ips[str(host)], int(port)))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("mail_core.net.dialer.socket.getaddrinfo", fake_getaddrinfo)
+
+    with LoopbackHttpsServer(None, None, redirect_map={"/same-start": "/same-final"}) as same_srv:
+        with LoopbackHttpsServer(
+            None,
+            None,
+            redirect_map={"/go": None},
+        ) as redirect_srv:
+            with LoopbackHttpsServer(None, None) as target_srv:
+                routes = {
+                    (public_ips["same.test"], same_srv.port): same_srv.port,
+                    (public_ips["origin.test"], redirect_srv.port): redirect_srv.port,
+                    (public_ips["target.test"], target_srv.port): target_srv.port,
+                }
+
+                def route_connector(address: tuple[str, int], timeout: float):
+                    actual_port = routes.get(address)
+                    if actual_port is None:
+                        raise AssertionError(f"unexpected dial {address}")
+                    return socket.create_connection(("127.0.0.1", actual_port), timeout=timeout)
+
+                monkeypatch.setattr("mail_core.net.dialer._default_connector", route_connector)
+
+                same_request = urllib.request.Request(
+                    f"http://same.test:{same_srv.port}/same-start",
+                    headers={"Authorization": "Bearer secret-token"},
+                )
+                with urlopen_outbound(same_request) as resp:
+                    assert resp.status == 200
+                assert same_srv.requests == ["/same-start", "/same-final"]
+                assert same_srv.auth_headers == ["Bearer secret-token", "Bearer secret-token"]
+
+                redirect_srv.redirect_map["/go"] = f"http://target.test:{target_srv.port}/final"
+                cross_request = urllib.request.Request(
+                    f"http://origin.test:{redirect_srv.port}/go",
+                    headers={"Authorization": "Bearer secret-token"},
+                )
+                with urlopen_outbound(cross_request) as resp:
+                    assert resp.status == 200
+                assert target_srv.requests == ["/final"]
+                assert target_srv.auth_headers == [None]
+
+
+@pytest.mark.parametrize(
+    "location, match",
+    [
+        ("file:///etc/passwd", "scheme"),
+        ("http://127.0.0.1:9/secret", "private or loopback"),
+        ("http://origin.test:99999/secret", "port"),
+    ],
+)
+def test_redirect_to_illegal_target_does_not_reach_final_connection(
+    location: str, match: str, monkeypatch: pytest.MonkeyPatch
+):
+    dialed: list[tuple[str, int]] = []
+    real_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if str(host) == "origin.test":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.50", int(port)))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("mail_core.net.dialer.socket.getaddrinfo", fake_getaddrinfo)
+
+    import http.server
+
+    class _RedirectHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(302)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            return
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RedirectHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        def connector(address: tuple[str, int], timeout: float):
+            dialed.append(address)
+            if address[0] == "93.184.216.50":
+                return socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=timeout)
+            return socket.create_connection(address, timeout=timeout)
+
+        monkeypatch.setattr("mail_core.net.dialer._default_connector", connector)
+        with pytest.raises(NetworkSecurityError, match=match):
+            urlopen_outbound(
+                urllib.request.Request(f"http://origin.test:{server.server_address[1]}/go"),
+            )
+        assert dialed == [("93.184.216.50", server.server_address[1])]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_https_to_http_redirect_downgrade_is_rejected(tmp_path, monkeypatch):
+    cert, key = write_self_signed_cert(tmp_path, ["secure.test"], prefix="downgrade")
+    ctx = client_ssl_context([cert])
+    monkeypatch.setattr("mail_core.net.dialer.ssl.create_default_context", lambda: ctx)
+    real_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if str(host) == "secure.test":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.60", int(port)))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("mail_core.net.dialer.socket.getaddrinfo", fake_getaddrinfo)
+
+    with LoopbackHttpsServer(None, None) as target_srv:
+        with LoopbackHttpsServer(
+            cert,
+            key,
+            redirect_map={"/go": f"http://secure.test:{target_srv.port}/final"},
+        ) as secure_srv:
+            dialed: list[tuple[str, int]] = []
+
+            def connector(address: tuple[str, int], timeout: float):
+                dialed.append(address)
+                if address == ("93.184.216.60", secure_srv.port):
+                    return socket.create_connection(("127.0.0.1", secure_srv.port), timeout=timeout)
+                return socket.create_connection(address, timeout=timeout)
+
+            monkeypatch.setattr("mail_core.net.dialer._default_connector", connector)
+            with pytest.raises(NetworkSecurityError, match="downgrade"):
+                urlopen_outbound(
+                    urllib.request.Request(f"https://secure.test:{secure_srv.port}/go"),
+                    ssl_context=ctx,
+                )
+            assert target_srv.requests == []
+            assert dialed == [("93.184.216.60", secure_srv.port)]
+
+
+def test_all_http_call_sites_use_the_unified_gateway():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2] / "src" / "mail_core"
+    direct_calls: list[str] = []
+    for path in root.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if "urlopen(" in text and "urlopen_outbound(" not in text:
+            direct_calls.append(str(path.relative_to(root)))
+        for line in text.splitlines():
+            if "urlopen(" in line and "urlopen_outbound(" not in line and not line.lstrip().startswith("#"):
+                direct_calls.append(f"{path.relative_to(root)}: {line.strip()}")
+    assert direct_calls == []
+
+    for relative in (
+        "providers/oauth.py",
+        "translation/service.py",
+        "security/remote_image_proxy.py",
+    ):
+        assert "urlopen_outbound" in (root / relative).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("env", "explicit_proxy", "explicit_no_proxy", "proxy_mode", "protocol", "expected"),
+    [
+        (
+            {
+                "MAIL_CORE_OUTBOUND_PROXY": "http://core.test:7890",
+                "HTTPS_PROXY": "http://https.test:7891",
+            },
+            "socks5h://account.test:1080",
+            None,
+            None,
+            "https",
+            "account.test",
+        ),
+        (
+            {
+                "MAIL_CORE_OUTBOUND_PROXY": "http://core.test:7890",
+                "HTTPS_PROXY": "http://https.test:7891",
+            },
+            None,
+            None,
+            None,
+            "https",
+            "core.test",
+        ),
+        (
+            {
+                "HTTPS_PROXY": "http://https.test:7891",
+                "HTTP_PROXY": "http://http.test:7892",
+            },
+            None,
+            None,
+            None,
+            "https",
+            "https.test",
+        ),
+        (
+            {
+                "HTTPS_PROXY": "http://https.test:7891",
+                "HTTP_PROXY": "http://http.test:7892",
+            },
+            None,
+            None,
+            None,
+            "http",
+            "http.test",
+        ),
+        (
+            {"MAIL_CORE_NO_PROXY": "imap.example.test", "HTTPS_PROXY": "http://https.test:7891"},
+            None,
+            None,
+            None,
+            "https",
+            None,
+        ),
+        (
+            {"HTTPS_PROXY": "http://https.test:7891"},
+            "socks5h://account.test:1080",
+            "imap.example.test",
+            None,
+            "https",
+            None,
+        ),
+        (
+            {"HTTPS_PROXY": "http://https.test:7891"},
+            "socks5h://account.test:1080",
+            None,
+            "direct",
+            "https",
+            None,
+        ),
+    ],
+)
+def test_proxy_precedence_matrix(
+    env, explicit_proxy, explicit_no_proxy, proxy_mode, protocol, expected
+):
+    set_config(load_config(env))
+    resolved = resolve_outbound_proxy(
+        "imap.example.test",
+        993,
+        explicit_proxy=explicit_proxy,
+        explicit_no_proxy=explicit_no_proxy,
+        proxy_mode=proxy_mode,
+        protocol=protocol,
+    )
+    assert (resolved.host if resolved is not None else None) == expected
+
+
+def test_redirect_re_resolves_proxy_and_no_proxy_per_hop(monkeypatch):
+    real_getaddrinfo = socket.getaddrinfo
+    public_ips = {
+        "origin.test": "93.184.216.70",
+        "target.test": "93.184.216.71",
+    }
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if str(host) in public_ips:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (public_ips[str(host)], int(port)))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("mail_core.net.dialer.socket.getaddrinfo", fake_getaddrinfo)
+
+    with LoopbackHttpsServer(None, None) as target_srv:
+        with LoopbackHttpsServer(
+            None,
+            None,
+            redirect_map={"/go": f"http://target.test:{target_srv.port}/final"},
+        ) as origin_srv:
+            with LoopbackHttpConnectProxy("127.0.0.1", origin_srv.port) as proxy:
+                def connector(address: tuple[str, int], timeout: float):
+                    if address == ("93.184.216.71", target_srv.port):
+                        return socket.create_connection(
+                            ("127.0.0.1", target_srv.port), timeout=timeout
+                        )
+                    return socket.create_connection(address, timeout=timeout)
+
+                monkeypatch.setattr("mail_core.net.dialer._default_connector", connector)
+                with urlopen_outbound(
+                    urllib.request.Request(f"http://origin.test:{origin_srv.port}/go"),
+                    explicit_proxy=f"http://127.0.0.1:{proxy.port}",
+                    explicit_no_proxy="target.test",
+                ) as resp:
+                    assert resp.status == 200
+                assert proxy.requests == [f"origin.test:{origin_srv.port}"]
+                assert target_srv.requests == ["/final"]

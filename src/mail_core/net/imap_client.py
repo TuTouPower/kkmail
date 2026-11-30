@@ -94,7 +94,8 @@ class DialedIMAP4_SSL(imaplib.IMAP4_SSL):
             "connector": connector,
             "clock": clock,
         }
-        super().__init__(host, port, ssl_context=ssl_context, timeout=timeout)
+        effective_context = ssl_context if ssl_context is not None else ssl.create_default_context()
+        super().__init__(host, port, ssl_context=effective_context, timeout=timeout)
 
     def _create_socket(self, timeout: float | None) -> Any:
         if timeout is not None and not timeout:

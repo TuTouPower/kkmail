@@ -80,6 +80,7 @@ Windows/Linux 原生窗口行为应在对应系统实际运行验证；无法使
 |**敏感文档防泄漏门禁**|个人邮箱/宿主路径/凭据泄漏扫描|`python3 scripts/check_doc_sensitive.py docs --check`|
 |**后端单元/集成测试**|FastAPI + PG + Worker|`scripts/run-mail-core-tests.sh run`|
 |**出站代理、Pin-IP 与端点熔断**|CONNECT/SOCKS5 代理 TLS+SNI、双栈超时保留、全局槽位隔离|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/pytest --no-cov tests/mail_core/test_net_outbound.py tests/mail_core/test_net_resilience.py`|
+|**单一出站安全边界（t106）**|强制网关、scheme/端口/数字 IPv4、代理解析 fail-closed、每跳重定向与 Authorization 剥离、配置优先级、默认安全 TLS、隧道泵清理、SVG 415|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/pytest --no-cov tests/mail_core/test_net_outbound.py tests/mail_core/test_net_resilience.py tests/mail_core/test_remote_image_proxy.py tests/mail_core/test_translation_service.py tests/mail_core/test_settings_store.py tests/mail_core/test_config.py`|
 |**WorkerJob 执行血缘与 0006 迁移**|强类型 `execution_origin` 契约、后台巡检/IDLE/续跑继承与 `20261125_0006` 迁移回填|`scripts/run-mail-core-tests.sh run -k "test_t090 or test_sync_background_lineage or test_sync_backend_handler_isolation or test_migration_validation"`|
 |**结构化故障与诊断白名单投影**|`StructuredFailure` 全链路阶段/errno 留存与严格自由文本 `redact()` 隔离|`scripts/run-mail-core-tests.sh run -k "test_t091 or test_logging_trace_and_redact or test_safe_error_converge_a325 or test_redact_and_poll"`|
 |**正交目录状态与系统目录重绑定**|`folders` 三正交状态、`\Important`/前缀角色识别、1-to-1 重绑定与 `20261126_0007` 迁移去重|`scripts/run-mail-core-tests.sh run -k "test_t092 or test_gmail_label_views or test_a320_folder_pause_revival or test_migration_validation"` 与 `(cd src/frontend && npm test)`|
