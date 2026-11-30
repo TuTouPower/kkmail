@@ -82,7 +82,9 @@ from mail_core.translation import (
     TranslationNotConfigured,
     TranslationService,
     TranslationServiceUnavailable,
+    translation_config_from_settings,
 )
+from mail_core.accounts.settings_store import get_translation_settings
 from mail_core.security.inline_preview import (
     build_inline_image_preview_url,
     is_supported_inline_image_mime,
@@ -644,9 +646,11 @@ def api_translate_message(message_id: UUID, body: TranslateBody) -> TranslateOut
     with Session() as session:
         if session.get(Message, message_id) is None:
             raise HTTPException(404, "message not found")
+        overrides = get_translation_settings(session)
 
+    service = TranslationService(config=translation_config_from_settings(get_config(), overrides))
     try:
-        result = TranslationService().translate(body.segments)
+        result = service.translate(body.segments)
     except TranslationNotConfigured as exc:
         raise HTTPException(503, str(exc)) from None
     except TranslationInputError as exc:

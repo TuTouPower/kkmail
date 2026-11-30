@@ -1,0 +1,15 @@
+{
+  "tid": "t105",
+  "attempt": 1,
+  "execution_id": "9a193de13f44447098868ee56c71a02e",
+  "status": "done",
+  "branch": "t105_translation_provider_and_settings",
+  "base_sha": "50ece14af584ef42d6e361d80149cdb223d8545b",
+  "spec_source_sha": "730382c9a3c9d8e27b59c546aee727697e84a307",
+  "tests": "`npm test`（vitest，含 browserTranslation/translationProvider/MessageReader/SettingsModal 97 项）全绿；`npx tsc -b`、`npm run build`、`npm run lint`（--deny-warnings）通过；模板 contract 389 passed/1 skipped；desktop `npm test` 通过；敏感文档扫描 0 违规；后端 `tests/mail_core` unit 模式 1583 passed / 630 skipped。",
+  "blackbox": "`npm run test:e2e` 29 passed，含翻译回退路径 E2E（`[data-ui=MR14]` 工具栏按钮）与 360px 几何门禁。",
+  "review": "Round 1 FAIL（test f001 AC-003 可操作指引缺断言、code f001 目标语言半接线），两条已修；Round 2 双轴 PASS，0 新 finding，reviewed_scope=9302283195b68be6，AC 全 TICK-VALID（AC-009 trust_prior）。",
+  "review_scope": "9302283195b68be6",
+  "pending": [],
+  "findings": []
+}

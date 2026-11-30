@@ -18,6 +18,7 @@ from mail_core.translation.service import (
     TranslationNotConfigured,
     TranslationService,
     TranslationServiceUnavailable,
+    translation_config_from_settings,
 )
 
 
@@ -229,3 +230,24 @@ def test_translate_against_local_protocol_server(monkeypatch):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_translation_config_from_settings_overrides_env():
+    base = MailCoreConfig(translation_enabled=False)
+    overrides = {
+        "translation_enabled": "1",
+        "translation_endpoint": "https://runtime.example/v1/chat/completions",
+        "translation_model": "runtime-model",
+        "translation_credential_ref": "env:RUNTIME_KEY",
+        "translation_target_lang": "zh-CN",
+        "translation_max_chars": "9000",
+        "translation_timeout_s": "12.5",
+    }
+    effective = translation_config_from_settings(base, overrides)
+    assert effective.translation_enabled is True
+    assert effective.translation_endpoint == "https://runtime.example/v1/chat/completions"
+    assert effective.translation_model == "runtime-model"
+    assert effective.translation_api_key_ref == "env:RUNTIME_KEY"
+    assert effective.translation_max_chars == 9000
+    assert effective.translation_timeout_s == 12.5
+    assert translation_config_from_settings(base, {}) is base

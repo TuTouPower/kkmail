@@ -16,7 +16,7 @@ function json(body: unknown, status = 200) {
 function stubBrowserTranslator(translations: string[]) {
   const translate = vi.fn(async () => translations.shift() ?? '译文')
   vi.stubGlobal('Translator', {
-    availability: vi.fn(async () => 'available'),
+    availability: vi.fn(async () => 'downloadable'),
     create: vi.fn(async () => ({ translate, destroy: vi.fn() })),
   })
   vi.stubGlobal('LanguageDetector', {
@@ -660,14 +660,16 @@ describe('<MessageReader />', () => {
     await waitFor(() => expect(container.querySelector('[aria-label=取消标记]')).not.toBeNull())
   })
 
-  it('shows a compact image notice with split button and a sender menu that closes on Escape (t103 AC-001, AC-002, AC-003)', async () => {
+  it('shows a compact image notice with split button and a sender menu that toggles and closes on Escape (t104 AC-001, AC-003, AC-004)', async () => {
     useMailStore.setState({ selectedKey: 'm-2' })
     const { container } = await render(<MessageReader />)
 
     await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
-    expect(container.textContent).not.toContain('防追踪说明可通过状态提示查阅')
-    expect(container.querySelector('[data-ui=MR12]')).not.toBeNull()
-    expect(container.querySelector('[aria-label="查看远程图片拦截说明"]')?.getAttribute('title')).toContain('防追踪')
+    const notice = container.querySelector('[data-ui=MR12]') as HTMLElement
+    expect(notice).not.toBeNull()
+    expect(notice.getAttribute('title')).toContain('防追踪')
+    expect(notice.getAttribute('aria-label')).toContain('防追踪')
+    expect(container.querySelector('.remote-image-info')).toBeNull()
     expect(container.querySelector('[aria-label=更多图片选项]')).not.toBeNull()
     expect(container.textContent).not.toContain('始终加载此发件人的图片')
 
@@ -677,12 +679,27 @@ describe('<MessageReader />', () => {
     expect(arrow.getAttribute('aria-expanded')).toBe('true')
     expect(container.textContent).toContain('始终加载此发件人的图片')
 
+    await click(arrow)
+    await waitFor(() => expect(container.querySelector('[role=menu]')).toBeNull())
+    expect(arrow.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(arrow)
+
+    await click(arrow)
+    await waitFor(() => expect(container.querySelector('[role=menu]')).not.toBeNull())
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     await waitFor(() => expect(container.querySelector('[role=menu]')).toBeNull())
     expect(arrow.getAttribute('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(arrow)
+
+    await click(arrow)
+    await waitFor(() => expect(container.querySelector('[role=menu]')).not.toBeNull())
+    await act(async () => {
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    })
+    await waitFor(() => expect(container.querySelector('[role=menu]')).toBeNull())
+    expect(arrow.getAttribute('aria-expanded')).toBe('false')
 
     const main = container.querySelector('.remote-image-main') as HTMLButtonElement
     await click(main)
@@ -1236,7 +1253,7 @@ describe('<MessageReader />', () => {
 
     await waitFor(() => expect(container.textContent).toContain('plain body text'))
     expect(translateCalls).toHaveLength(0)
-    const translateBtn = container.querySelector('[data-ui=MR14] button') as HTMLButtonElement
+    const translateBtn = container.querySelector('[data-ui=MR14]') as HTMLButtonElement
     expect(translateBtn).not.toBeNull()
     await click(translateBtn)
 
@@ -1247,10 +1264,10 @@ describe('<MessageReader />', () => {
     expect(container.querySelector('[data-ui=MR15]')?.textContent).toContain('简体中文')
     expect(container.textContent).not.toContain('plain body text')
 
-    await click(container.querySelector('[data-ui=MR14] button')!)
+    await click(container.querySelector('[data-ui=MR14]')!)
     await waitFor(() => expect(container.textContent).toContain('plain body text'))
     expect(translateCalls).toHaveLength(1)
-    await click(container.querySelector('[data-ui=MR14] button')!)
+    await click(container.querySelector('[data-ui=MR14]')!)
     await waitFor(() => expect(container.textContent).not.toContain('plain body text'))
     expect(translateCalls).toHaveLength(1)
   })
@@ -1260,14 +1277,14 @@ describe('<MessageReader />', () => {
     useMailStore.setState({ selectedKey: 'm-1' })
     const { container } = await render(<MessageReader />)
     await waitFor(() => expect(container.textContent).toContain('plain body text'))
-    await click(container.querySelector('[data-ui=MR14] button')!)
-    await waitFor(() => expect(container.querySelector('[data-ui=MR14] button')?.textContent).toContain('翻译中'))
+    await click(container.querySelector('[data-ui=MR14]')!)
+    await waitFor(() => expect(container.querySelector('[data-ui=MR14]')?.getAttribute('title')).toContain('翻译中'))
 
     await act(async () => { useMailStore.setState({ selectedKey: 'm-3' }) })
     await act(async () => { useMailStore.setState({ selectedKey: 'm-1' }) })
     await waitFor(() => expect(container.textContent).toContain('plain body text'))
-    expect(container.querySelector('[data-ui=MR14] button')?.textContent).toBe('翻译')
-    expect((container.querySelector('[data-ui=MR14] button') as HTMLButtonElement).disabled).toBe(false)
+    expect(container.querySelector('[data-ui=MR14]')?.getAttribute('title')).toBe('翻译')
+    expect((container.querySelector('[data-ui=MR14]') as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('translates on-device without any request to the server when browser API is available (t103 AC-004, AC-008)', async () => {
@@ -1276,7 +1293,7 @@ describe('<MessageReader />', () => {
     const { container } = await render(<MessageReader />)
 
     await waitFor(() => expect(container.textContent).toContain('plain body text'))
-    await click(container.querySelector('[data-ui=MR14] button')!)
+    await click(container.querySelector('[data-ui=MR14]')!)
 
     await waitFor(() => expect(translate).toHaveBeenCalledWith('plain body text'))
     await waitFor(() => expect(container.textContent).toContain('本机译文'))
@@ -1302,7 +1319,7 @@ describe('<MessageReader />', () => {
     const { container } = await render(<MessageReader />)
 
     await waitFor(() => expect(container.textContent).toContain('plain body text'))
-    await click(container.querySelector('[data-ui=MR14] button')!)
+    await click(container.querySelector('[data-ui=MR14]')!)
 
     await waitFor(() => expect(translateCalls).toHaveLength(1))
     await waitFor(() => expect(container.textContent).toContain('译文'))
@@ -1314,7 +1331,7 @@ describe('<MessageReader />', () => {
     const { container } = await render(<MessageReader />)
 
     await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
-    await click(container.querySelector('[data-ui=MR14] button')!)
+    await click(container.querySelector('[data-ui=MR14]')!)
     await waitFor(() => expect(translateCalls).toHaveLength(1))
     expect(translateCalls[0].body.segments).toEqual(['Remote image mail'])
     expect(JSON.stringify(translateCalls[0].body)).not.toContain('https://tracker.test')
@@ -1335,9 +1352,9 @@ describe('<MessageReader />', () => {
     const { container } = await render(<MessageReader />)
 
     await waitFor(() => expect(container.textContent).toContain('plain body text'))
-    const btn = container.querySelector('[data-ui=MR14] button') as HTMLButtonElement
+    const btn = container.querySelector('[data-ui=MR14]') as HTMLButtonElement
     await click(btn)
-    await waitFor(() => expect(btn.textContent).toContain('翻译中'))
+    await waitFor(() => expect(btn.getAttribute('title')).toContain('翻译中'))
     expect(container.textContent).toContain('plain body text')
     await click(btn)
     expect(translateCalls).toHaveLength(1)
@@ -1355,14 +1372,16 @@ describe('<MessageReader />', () => {
     await waitFor(() => expect(container.textContent).toContain('plain body text'))
 
     translateResponder = () => json({ detail: 'translation failed' }, 502)
-    await click(container.querySelector('[data-ui=MR14] button')!)
+    await click(container.querySelector('[data-ui=MR14]')!)
     await waitFor(() => expect(container.textContent).toContain('翻译失败，请重试。'))
     expect(container.textContent).toContain('plain body text')
-    expect(container.querySelector('[data-ui=MR14] button')?.textContent).toContain('重试')
+    expect(container.querySelector('[data-ui=MR14]')?.getAttribute('title')).toBe('重试翻译')
 
     translateResponder = () => json({ detail: 'translation service is not configured' }, 503)
-    await click(container.querySelector('[data-ui=MR14] button')!)
-    await waitFor(() => expect(container.textContent).toContain('当前浏览器不支持端侧翻译，且部署未配置翻译服务。'))
+    await click(container.querySelector('[data-ui=MR14]')!)
+    await waitFor(() => expect(container.textContent).toContain('端侧翻译不可用，且未配置翻译服务。'))
+    expect(container.textContent).toContain('设置 → 通用 → 翻译服务')
+    expect(container.textContent).toContain('支持端侧翻译的浏览器')
     expect(translateCalls).toHaveLength(2)
   })
 
@@ -1376,12 +1395,12 @@ describe('<MessageReader />', () => {
       expect(iframe.srcdoc).toContain('/api/mail/messages/m-2/remote-images')
     })
 
-    await click(container.querySelector('[data-ui=MR14] button')!)
+    await click(container.querySelector('[data-ui=MR14]')!)
     await waitFor(() => {
       const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
       expect(iframe.srcdoc).toContain('/api/mail/messages/m-2/remote-images')
     })
-    await click(container.querySelector('[data-ui=MR14] button')!)
+    await click(container.querySelector('[data-ui=MR14]')!)
     await waitFor(() => {
       const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
       expect(iframe.srcdoc).toContain('/api/mail/messages/m-2/remote-images')
@@ -1395,7 +1414,7 @@ describe('<MessageReader />', () => {
     useMailStore.setState({ selectedKey: 'm-1' })
     const { container } = await render(<MessageReader />)
     await waitFor(() => expect(container.textContent).toContain('plain body text'))
-    await click(container.querySelector('[data-ui=MR14] button')!)
+    await click(container.querySelector('[data-ui=MR14]')!)
 
     await act(async () => {
       useMailStore.setState({ selectedKey: 'm-3' })

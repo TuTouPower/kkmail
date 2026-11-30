@@ -14,7 +14,7 @@ import socket
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mail_core.config import MailCoreConfig, get_config
 from mail_core.net.http_client import urlopen_outbound
@@ -85,6 +85,33 @@ def _restore_literals(text: str, literals: Sequence[tuple[str, str]]) -> str:
         else:
             restored = f"{restored} {literal}"
     return restored.strip()
+
+
+def translation_config_from_settings(
+    base: MailCoreConfig, overrides: Mapping[str, str]
+) -> MailCoreConfig:
+    """Overlay user-configured non-secret translation settings onto env config.
+
+    Only keys already validated by settings_store are applied; the credential
+    ref is a pointer name, never the secret value itself.
+    """
+    changes: dict[str, object] = {}
+    if "translation_enabled" in overrides:
+        changes["translation_enabled"] = overrides["translation_enabled"] == "1"
+    for key in (
+        "translation_endpoint",
+        "translation_model",
+        "translation_target_lang",
+    ):
+        if key in overrides:
+            changes[key] = overrides[key]
+    if "translation_credential_ref" in overrides:
+        changes["translation_api_key_ref"] = overrides["translation_credential_ref"]
+    if "translation_max_chars" in overrides:
+        changes["translation_max_chars"] = int(overrides["translation_max_chars"])
+    if "translation_timeout_s" in overrides:
+        changes["translation_timeout_s"] = float(overrides["translation_timeout_s"])
+    return replace(base, **changes) if changes else base
 
 
 class TranslationService:

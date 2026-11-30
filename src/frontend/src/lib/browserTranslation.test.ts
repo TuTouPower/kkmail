@@ -23,7 +23,14 @@ function installBuiltInAi(
   }
   vi.stubGlobal('Translator', {
     availability: vi.fn(availability),
-    create: vi.fn(async () => translator),
+    create: vi.fn(async (options?: { monitor?: (m: { addEventListener: (type: string, cb: (e: { loaded: number; total?: number }) => void) => void }) => void }) => {
+      options?.monitor?.({
+        addEventListener: (type, cb) => {
+          if (type === 'downloadprogress') cb({ loaded: 0.4, total: 1 })
+        },
+      })
+      return translator
+    }),
   })
   vi.stubGlobal('LanguageDetector', {
     create: vi.fn(async () => detector),
@@ -64,12 +71,28 @@ describe('browserTranslation (t103 AC-004, AC-008)', () => {
     expect(TranslatorCtor.availability).toHaveBeenCalledWith({ sourceLanguage: 'fr', targetLanguage: 'zh' })
   })
 
-  it('returns null when the on-device model is not ready or download is pending', async () => {
-    for (const state of ['unavailable', 'downloadable', 'downloading']) {
-      installBuiltInAi(async () => state, async (text) => text)
-      expect(await translateInBrowser(['Hello'])).toBeNull()
+  it('returns null for unavailable state, but triggers create() for downloadable/downloading', async () => {
+    installBuiltInAi(async () => 'unavailable', async (text) => text)
+    expect(await translateInBrowser(['Hello'])).toBeNull()
+    vi.unstubAllGlobals()
+
+    for (const state of ['downloadable', 'downloading'] as const) {
+      const { translator } = installBuiltInAi(async () => state, async (text) => `译:${text}`)
+      const result = await translateInBrowser(['Hello'])
+      expect(result).toEqual(['译:Hello'])
+      const TranslatorCtor = (globalThis as unknown as { Translator: { create: ReturnType<typeof vi.fn> } }).Translator
+      expect(TranslatorCtor.create).toHaveBeenCalledTimes(1)
+      expect(translator.translate).toHaveBeenCalledTimes(1)
       vi.unstubAllGlobals()
     }
+  })
+
+  it('reports download progress and triggers create() only when available or downloading', async () => {
+    installBuiltInAi(async () => 'downloadable', async (text) => text)
+    const progress: Array<{ loaded: number; total: number | null }> = []
+    await translateInBrowser(['Hello'], (p) => progress.push(p))
+    expect(progress.length).toBeGreaterThan(0)
+    expect(progress[0].loaded).toBe(0.4)
   })
 
   it('returns null when the browser has no built-in AI APIs', async () => {

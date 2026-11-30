@@ -206,8 +206,16 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
     const moreBtn = page.getByRole('button', { name: '更多图片选项' })
     await moreBtn.click()
     await expect(page.getByRole('menuitem', { name: '始终加载此发件人的图片' })).toBeVisible()
+    await expect(moreBtn).toHaveAttribute('aria-expanded', 'true')
+    // t104: a second trigger click toggles the menu closed (no reopen flicker)
+    await moreBtn.click()
+    await expect(page.getByRole('menuitem', { name: '始终加载此发件人的图片' })).not.toBeVisible()
+    await expect(moreBtn).toHaveAttribute('aria-expanded', 'false')
+    await moreBtn.click()
+    await expect(page.getByRole('menuitem', { name: '始终加载此发件人的图片' })).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.getByRole('menuitem', { name: '始终加载此发件人的图片' })).not.toBeVisible()
+    await expect(moreBtn).toHaveAttribute('aria-expanded', 'false')
 
     // 3. Click allow message -> notice disappears, external images rewritten to proxy endpoints, CSP locked to self
     await allowMessageBtn.click()
@@ -259,7 +267,8 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
       }
     })
 
-    await page.getByRole('button', { name: '翻译' }).click()
+    const translateBtn = page.locator('[data-ui=MR14]')
+    await translateBtn.click()
     await expect.poll(() => translateRequests).toHaveLength(1)
     const firstPayload = translateRequests[0] as { segments: string[] }
     expect(firstPayload.segments.length).toBeGreaterThan(0)
@@ -271,7 +280,7 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
     expect(translatedSrcdoc).toContain('已翻译：')
     expect(translatedSrcdoc).toContain("default-src 'none'")
 
-    await page.getByRole('button', { name: '看原文' }).click()
+    await translateBtn.click()
     await expect(page.getByText(/译文 · 简体中文/)).not.toBeVisible()
     await expect.poll(() => translateRequests).toHaveLength(1)
     const originalSrcdoc = await iframe.getAttribute('srcdoc')

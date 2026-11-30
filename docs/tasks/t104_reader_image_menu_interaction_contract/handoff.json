@@ -1,0 +1,15 @@
+{
+  "tid": "t104",
+  "attempt": 1,
+  "execution_id": "0506e386cea74e499b1503f6061baea5",
+  "status": "done",
+  "branch": "t104_reader_image_menu_interaction_contract",
+  "base_sha": "730382c9a3c9d8e27b59c546aee727697e84a307",
+  "spec_source_sha": "730382c9a3c9d8e27b59c546aee727697e84a307",
+  "tests": "`npm test`（vitest，含 useMenu 3 用例与 MessageReader toggle/外部点击/Escape 断言）全绿；`npx tsc -b`、`npm run build` 通过；模板 contract 389 passed/1 skipped；desktop `npm test` 通过；`check_doc_sensitive.py --check` 0 违规。",
+  "blackbox": "`npm run test:e2e` 27 passed，含 smoke 新增「二次点击箭头收起 + aria-expanded=false」断言与 360px 工具栏几何门禁。",
+  "review": "Round 1 FAIL（f001 lint 门禁、f002 AC-005 窄屏证据），两条 important 已修；Round 2 PASS，0 新 finding，reviewed_scope=e2c9b80f657e16ce，AC 全部 TICK-VALID。",
+  "review_scope": "e2c9b80f657e16ce",
+  "pending": [],
+  "findings": []
+}
