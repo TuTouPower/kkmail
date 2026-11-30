@@ -1,7 +1,7 @@
 ---
 tid: "t113"
 slug: "sync_scope_and_deferred_settlement"
-title: "修复手动同步可见文件夹作用域与延后后继请求结算"
+title: "重构同步控制面：统一意图/计划/目标与数据驱动结算"
 status: "backlog"
 branch: ""
 worktree: ""
@@ -11,8 +11,8 @@ verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
-conflicts_with: ""
-note: "来源 p116、p117：手动同步忽略当前可见文件夹/分类，非收件箱文件夹只能等后台发现与巡检；且同步请求在任务容量/限流/分页延后到后继时被提前结算完成。"
+conflicts_with: "t107,t108"
+note: "来源 p116、p117；按开发铁律将症状级修复重写为同步控制面重构：统一视图/API SyncIntent、SyncPlan/SyncTarget 调度与数据驱动完成判定，删除父子后台请求与 needs_successor 结算权威。"
 ---
 
 # Task 进展
@@ -25,7 +25,10 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+### 规格重写（2026-12-01）
+
+- 按开发铁律将 task 从 p116/p117 的症状级修复重写为同步控制面重构：统一 `SyncIntent` / `SyncPlan` / `SyncTarget` / `SyncExecution`，删除父子后台请求、`needs_successor` 与 job-link 结算权威；p116/p117 保留为证据与 fix_ref 来源。
+- 与 t107、t108 冲突登记，串行执行。
 
 ## Review 处置
 

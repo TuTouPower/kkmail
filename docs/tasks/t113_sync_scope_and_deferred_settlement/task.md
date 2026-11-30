@@ -2,23 +2,39 @@
 
 ## 背景
 
-用户在 Gmail 网页发送邮件后，在 kkmail 点击「立即同步」，收件箱正常但「已发邮件」约 7.5 分钟后才出现。排查确认两条独立缺陷：手动同步按钮没有把当前可见文件夹/分类映射为同步作用域，非收件箱文件夹只能依赖 A21 后台目录发现或 20 分钟巡检；同时，同步任务因容量、限流、租约冲突或分页未耗尽而派发后继时，绑定在原始任务上的同步请求目标被提前结算 complete，后台请求在前台显示已完成但实际数据仍未落库。两项共同导致「同步完成但目标文件夹仍空」的用户可见症状。来源 p116、p117。
+用户在 Gmail 网页发送邮件后，在 kkmail 点击「立即同步」，收件箱正常但「已发邮件」约 7.5 分钟后才出现。p116、p117 已确认两条直接缺陷：手动同步按钮没有把当前可见视图映射为同步作用域；同步任务延后到后继时，绑定在原始任务上的请求目标被提前结算 complete。但按开发铁律继续向上追溯，两者同源于同一个架构断层：**同步控制面没有一等公民的意图、计划与目标模型**。
+
+当前实现把用户意图、调度拓扑、执行血缘和完成判定混在一起：
+
+1. 前端 `ViewState`、列表查询 scope、同步按钮 scope 各自推导，没有单一真相；
+2. A21 把「账号级刷新」在 `create_sync_request` 内部改写成「收件箱 + 子后台请求」，用户意图被调度方案替换；
+3. t082 已为 delta 引入数据水位，但 discovery/metadata 仍由 `SyncRequestTargetJob` + `needs_successor` 的 job 链接决定完成，形成双结算权威；
+4. `create_sync_request` 直接展开并 enqueue 全部 job，队列、账号租约与容量重试充当事实调度器，sync-all 产生账号×文件夹级 job 风暴；
+5. 前端的 `background_request_id` / `pollBackgroundSync` / 120 秒上限把可观测性绑死在父子请求拓扑上。
+
+本 task 不再做症状级修补，而是重建同步控制面：`SyncIntent → SyncPlan → SyncTarget → SyncExecution`。用户可见的同步单位是 plan；target 是计划中的数据目标；execution 是可重试、可延后、可被替代的执行尝试。target 完成只由数据目标是否满足决定，execution 结束不再直接结算 target。
 
 ## 契约区
 
 ### 范围
 
-- 前端「立即同步」按当前视图映射同步作用域：文件夹视图同步该 `folder_id`；已发送/草稿/废纸篓/垃圾邮件等角色分类视图同步对应 `folder_role`；分组分类视图同步该分组内账号的对应角色；账号视图、所有收件箱视图保持现有 A21 语义。
-- HTTP 手动同步 API 暴露 `folder_id` / `folder_role` 作用域；folder-scoped delta 使用前台优先级，不再落入后台目录发现链。
-- 同步请求结算语义：任务因容量、限流、租约冲突、分页未耗尽等原因派发后继时，绑定该任务的 open 同步目标迁移到后继并随后继终态结算；仅为 CLAIMED 期间新到 target 创建的 `needs_successor` 后继保持现有语义。
-- 补齐前端、API 契约、后端 PG 集成与必要的黑盒测试，覆盖 p116、p117 列出的全部已确认位点。
+- 引入统一的同步意图模型（`SyncIntent` 或等价命名）：scope 至少覆盖 `account` / `group` / `folder` / `folder_role` / `all`，携带 mode、trigger、priority class 与 client request id。
+- 前端所有「立即同步」入口从同一个视图作用域解析器生成 `SyncIntent`；列表查询与同步共用同一 scope 真相，不再有第二套推导。
+- HTTP API 暴露统一同步意图入口；删除 account/all 两套隐式 scope 语义。OpenAPI 与前端 generated schema 同步重生成。
+- 引入 `SyncPlan` / `SyncTarget` / `SyncExecution`（或等价命名）一等公民模型。background 是 target/execution 的调度属性，不再是独立子请求；不再有 `parent_request_id` / `background_request_id` / `background_state`。
+- 引入 planner / admission control：按账号分 lane、按 foreground/background 分类、按波次展开 group/all 范围，并在全局连接预算内准入；账号内单飞由 plan/lane 保证，不再依赖 `exclude_busy_lease_accounts` 隐式串行。
+- target 完成改为数据驱动：delta 由 checkpoint 水位覆盖目标、metadata 由 baseline + reconcile 完成、discovery 由 generation 完成；`SyncExecution` 显式记录 `satisfied` / `deferred` / `continued` / `superseded` / `failed`，只有 satisfied 才允许 target satisfied。
+- 前端订阅 plan/target 级进度，删除父子后台请求轮询与 120 秒上限；后台 target 未完成不得显示 complete。
+- 破坏性数据库迁移：旧 `sync_requests` / `sync_request_targets` / `sync_request_target_jobs` 数据迁移到新模型或给出明确终态；不保留双写、兼容读取或旧字段回退。
+- 更新 spec、architecture、domain 文档与测试矩阵。
 
 ### 非范围
 
-- 不调整 A21 账号级「收件箱前台 + 其余文件夹后台」的基本拓扑；账号视图与所有收件箱视图仍按该契约工作。
-- 不调整全夹巡检周期、IDLE 机制、provider 连接预算/熔断策略或 sync-all 的账号级限流；本次实例的 1254 次 `ProviderCapacityUnavailable` 属负载放大因素，另案处理。
-- 不新增发信、联系人、系统通知或浏览器扩展能力。
-- 不改设置页同步按钮的账号级语义（保持在 A21 账号级作用域内），除非实现中发现与 AC-003 冲突。
+- 不改 IMAP/Graph 协议适配、连接预算算法、fencing、租约、限流退避与分页实现的内部逻辑；planner 只消费既有容量/租约原语。
+- 不改全夹巡检周期、IDLE 会话生命周期、正文归档、远端写回与搜索。
+- 不新增发信、联系人、系统通知或浏览器扩展。
+- 不保留任何旧 API、旧字段、旧表或旧前端轮询的兼容层；旧数据只做一次性迁移，不做双写。
+- 不在本 task 内处理生产部署、push 或运行中容器；迁移验证使用隔离数据库。
 
 ### 验收标准
 
@@ -28,12 +44,15 @@
 
 <!-- /规范 -->
 
-- [ ] AC-001：在任一可同步文件夹视图（含自定义文件夹与系统文件夹）点击「立即同步」，前台同步请求的目标包含当前文件夹；该文件夹的 delta 任务优先级严格高于后台目录发现，发送后的新邮件不依赖 20 分钟巡检即可进入该文件夹列表。
-- [ ] AC-002：在「已发送」「草稿」「废纸篓」「垃圾邮件」等角色聚合视图（全局收藏分类或分组分类）点击「立即同步」，请求目标为该作用域内所有启用账号的对应角色文件夹，而不是各账号收件箱。
-- [ ] AC-003：账号视图、所有收件箱视图与设置页单账号/全局同步保持现有 A21 落地：收件箱前台优先结算，其余文件夹进入后台请求；不产生重复目标，也不遗漏账号作用域内的既有目标。
-- [ ] AC-004：当 discovery、metadata 或 delta 任务因容量、限流、租约冲突或分页未耗尽而创建后继时，绑定该任务的同步请求目标不得在原始任务完成时结算；请求保持 queued/running，链接迁移到后继，并随后继完成或终态失败结算。
-- [ ] AC-005：当后继仅因 CLAIMED 任务执行期间到达的新 target 而创建时，原本已满足的 target 仍在原任务完成时结算，只有新 target 等待后继（保留现有 `needs_successor` 语义）。
-- [ ] AC-006：后台同步请求在延后后继未完成前，`background_state` 不得为 complete；前端在收件箱主请求完成后继续显示后台同步进度，直到后继完成或终态失败。
+- [ ] AC-001：任一视图点击「立即同步」生成的同步意图 scope 与该视图列表查询 scope 完全一致：folder → folder_id，favorite/group 分类 → folder_role，account → account_id，所有收件箱 → all；不存在第二套同步作用域推导，也不存在视图有 scope 而意图丢失 folder/role 的分支。
+- [ ] AC-002：folder 或 folder_role 的 target 标记为 foreground，其调度严格优先于同计划内 background target；在 sent 文件夹发送后同步，新邮件在前台 target satisfied 后可见，不依赖 20 分钟巡检或后台发现完成。
+- [ ] AC-003：账号视图与所有收件箱视图只产生一个用户可见的同步 plan：收件箱 target 为 foreground，其余文件夹 target 为 background；不存在 parent/child 同步请求、`background_request_id`、`background_state` 或第二个用户可见请求。
+- [ ] AC-004：每个 target 的 satisfied 只由其 completion criterion 决定：delta 由 checkpoint 水位覆盖目标、metadata 由 baseline + reconcile 完成、discovery 由 generation 完成；任何 execution 结束（包括 deferred / continued / superseded）不得单独使 target satisfied。
+- [ ] AC-005：execution 因容量、限流、租约冲突或分页未耗尽而 deferred/continued 时，target 保持 pending/running，planner 继续排下一次 execution；execution 终态 failed 时 target failed；不存在请求 complete 但目标数据未落库的状态。
+- [ ] AC-006：planner 保证同账号 target 串行单飞、不同账号可并行；foreground target 先于 background target；group/all 范围展开为受全局连接预算约束的波次，不产生超过预算的并发连接或无界 job 风暴。
+- [ ] AC-007：前端同步进度来自 plan/target 状态；后台 target 未 satisfied 前不得显示 complete；不存在 120 秒等待上限、`background_request_id` / `background_state` / `pollBackgroundSync` 或父子请求拼接的进度文案。
+- [ ] AC-008：旧结构与旧语义被删除：父子同步请求、background scope 键、`needs_successor`、`migrate_waiting_links`、job-link completion authority、account/all 专用同步端点均不再存在；旧数据迁移到新模型后报告、列表与未终态请求行为一致，迁移可重复执行且失败可回退。
+- [ ] AC-009：测试覆盖全视图 scope 映射、planner lane/wave/priority/admission、三类 target 的数据驱动完成、五类 execution outcome、前端 plan 进度与 sent 文件夹 E2E；`test_cmd` 与 `blackbox_verify` 全量通过，无弱化断言或临时补丁残留。
 
 ### 可测试性声明
 
@@ -43,24 +62,26 @@
 
 <!-- /规范 -->
 
-- 全部 AC 可自动测试。
+- 全部 AC 可自动测试。AC-001/002/003/007 由前端组件测试、API 契约测试与 stubApi E2E 验证；AC-004/005/006/008 由 PostgreSQL 集成测试驱动真实 plan/target/execution 与迁移验证；AC-009 由门禁命令实际执行结果验证。
 
 ## 上下文区
 
 - 关联 spec：docs/specs/mail_sync_and_storage.md
-- 来源：p116、p117（2026-11-30 核实；生产证据：request `13a29749-8a52-4600-ad79-e0e83b1ef955`、后台 request `871aba51-6df8-40d2-9ad3-ae06d29dc4d3`、discovery `bb798744-8e42-41bd-8ee9-5343f5fc7dcd` 与后继 `e34e2727-8e9d-4c58-9f81-7a40665c622d`、sent delta `07ddd50b-a9d0-408f-9b28-7659643db14c`；延迟 12:57:02Z 发送 → 13:04:29Z 入库；`.scratch/repro_sent_manual_sync_scope.py` 稳定复现两项机制）
+- 来源：p116、p117（2026-11-30 核实；生产证据：request `13a29749-8a52-4600-ad79-e0e83b1ef955`、后台 request `871aba51-6df8-40d2-9ad3-ae06d29dc4d3`、discovery `bb798744-8e42-41bd-8ee9-5343f5fc7dcd` 与后继 `e34e2727-8e9d-4c58-9f81-7a40665c622d`、sent delta `07ddd50b-a9d0-408f-9b28-7659643db14c`；12:57:02Z 发送 → 13:04:29Z 入库；`.scratch/repro_sent_manual_sync_scope.py` 稳定复现 scope 与提前结算两项机制）
 
 ### 有意不测
 
-- 真实 Gmail 服务端发送后同步：外部服务依赖，AC-001 用 stub provider + PG 集成测试验证 folder-scoped 目标与优先级；真实环境行为由既有手工/部署验证覆盖。
-- 40 账号容量风暴下的端到端时延：负载与环境相关，不在本 task 的确定性验收范围；只断言可见文件夹请求优先级高于后台发现。
+- 真实 Gmail/Graph 服务商差异：协议适配不在本 task 范围；以内存 provider + 真实 PostgreSQL 驱动 plan/target/execution 与迁移。
+- 40 账号生产容量风暴的端到端时延：外部负载相关；本 task 只断言 planner 的账号 lane、优先级与预算准入，不承诺特定时延。
+- 现有生产实例在线升级：迁移使用隔离数据库和备份恢复演练；生产部署另行操作。
 
 ### 测试策略
 
-- 后端 PG 集成：种 inbox + sent + 自定义文件夹，分别发起账号级、folder_id、folder_role 请求，断言 request targets、job priority 与不产生额外后台请求；覆盖全局收藏与分组作用域。
-- 结算：对 discovery capacity/rate-limited、metadata lease-busy/capacity/rate-limited/unexhausted、delta lease-busy/capacity/rate-limited/fencing/unexhausted 每条延后路径，创建请求后 claim job、触发延后，断言 request 不终态、link 迁移到后继；再运行后继断言 complete；保留 `test_claimed_job_request_completes_after_successor_pass` 语义。
-- 前端：`MessageList.test.tsx` 按 folder/favorite/group/account/allInbox 断言同步请求作用域参数；`sync.test.ts`/API client 断言新参数序列化；stubApi E2E 在 sent 视图点同步并断言请求目标与列表刷新。
-- 回归：`test_sync_inbox_first.py`、`test_sync_background_lineage.py`、`test_sync_execution_tracking.py`、`test_accounts_api_pg.py` 保持通过或按新语义补测。
+- 后端 PostgreSQL：种多账号、多文件夹（inbox/sent/drafts/trash/junk/自定义）与不同 baseline 状态，驱动真实 `SyncIntent` 创建、planner 展开、execution 认领/延后/续跑/替代/失败，断言 plan/target 状态与数据水位一致；覆盖 discovery、metadata、delta 三类 completion criterion。
+- 迁移：从旧 `sync_requests` / targets / links 的真实形状升级到新模型，覆盖终态、未终态、空目标、重复目标、已删除文件夹与历史后台请求；断言迁移后 plan/target 可继续执行或明确失败，且降级可回退。
+- 前端：`MessageList.test.tsx` 覆盖 folder/favorite/group/account/allInbox 的同步意图 scope；plan 进度组件测试覆盖 foreground/background target 并存、后台未完成不显示 complete；stubApi E2E 在 sent 视图点同步并断言请求 scope 与列表刷新。
+- 回归：`test_sync_inbox_first.py`、`test_sync_background_lineage.py`、`test_sync_execution_tracking.py`、`test_sync_successor_binding_backfill.py`、`test_accounts_api_pg.py` 按新模型重写或删除旧语义测试，不允许把旧预期就地改成当前输出。
+- 门禁：`test_cmd`、`blackbox_verify` 与后端 PG 套件全量通过。
 
 ### 未知契约清单
 
@@ -70,21 +91,24 @@
 
 <!-- /规范 -->
 
-- 无。application 层 `resolve_sync_targets` 已支持 `folder_id`/`folder_role`，本 task 仅补齐 HTTP 与前端映射；A21 账号级语义已在 `docs/specs/mail_sync_and_storage.md` 第十五节定义。
+- 无。现有 `resolve_sync_targets`、`SyncCheckpoint` 水位、`SyncRun` generation、`connection_slots` 容量原语与 A21 语义均已核实；本 task 是内部模型重构，不依赖未核实外部契约。
 
 ### 风险与回退
 
-- 风险：请求结算语义改动可能让请求在后继终态失败时悬挂；实现须把后继终态失败映射为该请求 failed，并补测试。
-- 风险：前端作用域映射可能回归账号/所有收件箱行为；用 AC-003 与现有测试保护。
-- 回退：回退本 task 单个实现 commit 即可；无数据库迁移，无数据格式变更。
+- 风险：控制面重构同时改动请求模型、调度、结算、API、前端与迁移，单次变更面大；以数据驱动结算和 planner 单测/集成测试分层收敛，实施中按 AC 分批验证但只交付一个实现 commit。
+- 风险：旧未终态请求迁移后可能因目标不可重建而悬挂；迁移必须为每个旧 target 给出 satisfied / failed / 可继续执行三种明确结果，并保留诊断。
+- 风险：破坏性迁移影响生产数据；迁移前验证备份可恢复，迁移脚本可重复执行且提供降级路径，生产数据未经批准不直接删除。
+- 回退：回退实现 commit 与迁移降级；不保留旧字段双写，回退以数据库备份/降级为唯一路径。
 
 ### 依赖与约束
 
-- 依赖 p116、p117 的已确认根因与复现；不依赖其他 task。
-- 前端与后端契约同步修改，需同步 OpenAPI 生成物（`schemas/openapi.json`、`src/frontend/src/api/generated/schema.ts`）。
-- 不破坏既有 `needs_successor` 语义与 t082 的“目标只关联真实存在的 WorkerJob”契约。
+- 依赖：t082 的 delta 数据水位、t090 的 execution_origin 血缘、t094 的 watermark/索引契约与 A21 后台隔离原则；不新增 task 依赖。
+- 冲突：t107（失败域与后台恢复生命周期）与 t108（同步写路径原子性、锁序与 full-scan 状态机）修改同一同步写入/失败域；本 task 与二者串行，避免同一批文件并发修改。
+- 约束：full review；破坏性 API/DB 变更；迁移、备份与降级按项目数据安全约定执行；不引入兼容层。
 
 ### Finalization 时更新的 blueprint
 
-- `docs/specs/mail_sync_and_storage.md`：A21 第十五节补充可见文件夹/角色作用域手动同步；同步请求完成判定补充延后后继迁移。
-- `docs/blueprint/architecture.md`：t082「同步请求完成判定」补充延后/续跑后继的链接迁移语义。
+- `docs/specs/mail_sync_and_storage.md`：以 SyncIntent/Plan/Target/Execution 重写 A21 与同步请求完成判定章节，删除父子后台请求与 `needs_successor` 语义。
+- `docs/blueprint/architecture.md`：更新 t082「同步请求完成判定」为数据驱动的 plan/target 结算；补充 planner/admission 与账号 lane。
+- `docs/blueprint/domain.md`：以新 plan/target/execution 实体替换 `sync_requests` / `sync_request_targets` / `sync_request_target_jobs` 说明。
+- `docs/blueprint/testing.md`：更新同步控制面测试矩阵与迁移/降级验证命令。
