@@ -85,6 +85,7 @@ from mail_core.translation import (
     translation_config_from_settings,
 )
 from mail_core.accounts.settings_store import get_translation_settings
+from mail_core.config import get_config
 from mail_core.security.inline_preview import (
     build_inline_image_preview_url,
     is_supported_inline_image_mime,
