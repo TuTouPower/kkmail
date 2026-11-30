@@ -677,30 +677,31 @@ describe('<MessageReader />', () => {
 
     const arrow = container.querySelector('[aria-label=更多图片选项]') as HTMLButtonElement
     await click(arrow)
-    await waitFor(() => expect(container.querySelector('[role=menu]')).not.toBeNull())
+    await waitFor(() => expect(document.querySelector('[role=menu]')).not.toBeNull())
     expect(arrow.getAttribute('aria-expanded')).toBe('true')
-    expect(container.textContent).toContain('始终加载此发件人的图片')
+    expect(document.querySelector('[role=menu]')?.textContent).toContain('始终加载此发件人的图片')
+    await waitFor(() => expect(document.activeElement?.textContent).toContain('始终加载此发件人的图片'))
 
     await click(arrow)
-    await waitFor(() => expect(container.querySelector('[role=menu]')).toBeNull())
+    await waitFor(() => expect(document.querySelector('[role=menu]')).toBeNull())
     expect(arrow.getAttribute('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(arrow)
 
     await click(arrow)
-    await waitFor(() => expect(container.querySelector('[role=menu]')).not.toBeNull())
+    await waitFor(() => expect(document.querySelector('[role=menu]')).not.toBeNull())
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
-    await waitFor(() => expect(container.querySelector('[role=menu]')).toBeNull())
+    await waitFor(() => expect(document.querySelector('[role=menu]')).toBeNull())
     expect(arrow.getAttribute('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(arrow)
 
     await click(arrow)
-    await waitFor(() => expect(container.querySelector('[role=menu]')).not.toBeNull())
+    await waitFor(() => expect(document.querySelector('[role=menu]')).not.toBeNull())
     await act(async () => {
       document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
     })
-    await waitFor(() => expect(container.querySelector('[role=menu]')).toBeNull())
+    await waitFor(() => expect(document.querySelector('[role=menu]')).toBeNull())
     expect(arrow.getAttribute('aria-expanded')).toBe('false')
 
     const main = container.querySelector('.remote-image-main') as HTMLButtonElement
@@ -1137,7 +1138,7 @@ describe('<MessageReader />', () => {
 
     await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
     await click(container.querySelector('[aria-label=更多图片选项]')!)
-    const senderAllowBtn = Array.from(container.querySelectorAll('[role=menuitem]')).find((b) =>
+    const senderAllowBtn = Array.from(document.querySelectorAll('[role=menuitem]')).find((b) =>
       b.textContent?.includes('始终加载此发件人的图片'),
     )
     expect(senderAllowBtn).toBeDefined()
@@ -1146,7 +1147,7 @@ describe('<MessageReader />', () => {
     await waitFor(() => {
       expect(posts.some((p) => p.url === '/api/mail/senders/allow-remote-images')).toBe(true)
     })
-    expect(container.querySelector('[role=menu]')).toBeNull()
+    expect(document.querySelector('[role=menu]')).toBeNull()
   })
 
   it('preserves per-message dark mode view override across message switching and unmounts in mailStore (t066 AC-017)', async () => {

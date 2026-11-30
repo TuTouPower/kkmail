@@ -28,8 +28,11 @@ it('opens an in-app popover, selects an option and restores focus to the trigger
   expect(trigger.getAttribute('aria-expanded')).toBe('false')
   await click(trigger)
   expect(trigger.getAttribute('aria-expanded')).toBe('true')
-  const popover = container.querySelector('[data-select-open="true"]') as HTMLElement
+  const popover = document.querySelector('[data-select-open="true"]') as HTMLElement
   expect(popover.getAttribute('role')).toBe('listbox')
+  expect(popover.style.position).toBe('fixed')
+  expect(popover.parentElement).toBe(document.body)
+  expect(trigger.getAttribute('aria-activedescendant')).toBe(document.querySelector('.ds-select-option.is-active')?.id ?? '')
   expect([...popover.querySelectorAll('[role="option"]')].map(option => option.textContent)).toEqual(['Google', 'Microsoft'])
   await click(popover.querySelector('[data-option-value="microsoft"]'))
   expect(container.querySelector('[data-testid="value"]')?.textContent).toBe('microsoft')
@@ -44,6 +47,9 @@ it('supports arrow keys, Enter and Escape with an accessible name and disabled s
   await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
   expect(trigger.getAttribute('aria-expanded')).toBe('true')
   await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  const activeId = trigger.getAttribute('aria-activedescendant')
+  expect(activeId).not.toBeNull()
+  expect(document.getElementById(activeId as string)?.getAttribute('data-option-value')).toBe('microsoft')
   await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
   expect(container.querySelector('[data-testid="value"]')?.textContent).toBe('microsoft')
   await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
@@ -54,7 +60,7 @@ it('supports arrow keys, Enter and Escape with an accessible name and disabled s
   const { container: disabledContainer } = await render(<Select value="google" onChange={vi.fn()} options={options} disabled ariaLabel="禁用" />)
   const disabledTrigger = disabledContainer.querySelector('[role="combobox"]') as HTMLButtonElement
   await click(disabledTrigger)
-  expect(disabledContainer.querySelector('[data-select-open="true"]')).toBeNull()
+  expect(document.querySelector('[data-select-open="true"]')).toBeNull()
 })
 
 it('combobox keeps free text input and offers themed suggestions', async () => {
@@ -62,12 +68,50 @@ it('combobox keeps free text input and offers themed suggestions', async () => {
   const input = container.querySelector('#tenant') as HTMLInputElement
   await typeInto(input, 'goo')
   expect(container.querySelector('[data-testid="typed"]')?.textContent).toBe('goo')
-  const popover = container.querySelector('[data-select-open="true"]') as HTMLElement
+  const popover = document.querySelector('[data-select-open="true"]') as HTMLElement
   expect([...popover.querySelectorAll('[data-option-value]')].map(option => option.getAttribute('data-option-value'))).toEqual(['google'])
   await click(popover.querySelector('[data-option-value="google"]'))
   expect(container.querySelector('[data-testid="typed"]')?.textContent).toBe('google')
   expect(document.activeElement).toBe(input)
-  expect(container.querySelector('[data-select-open="true"]')).toBeNull()
+  expect(document.querySelector('[data-select-open="true"]')).toBeNull()
   await click(input)
-  expect(container.querySelector('[data-select-open="true"]')).not.toBeNull()
+  expect(document.querySelector('[data-select-open="true"]')).not.toBeNull()
+})
+
+it('combobox selects suggestions with the keyboard and exposes aria-activedescendant', async () => {
+  const { container } = await render(<Harness />)
+  const input = container.querySelector('#tenant') as HTMLInputElement
+  await click(input)
+  const popover = document.querySelector('[data-select-open="true"]') as HTMLElement
+  expect(popover.getAttribute('role')).toBe('listbox')
+  expect(input.getAttribute('aria-expanded')).toBe('true')
+  expect(input.getAttribute('aria-activedescendant')).toBe(popover.querySelector('.ds-select-option.is-active')?.id ?? '')
+
+  await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  const activeId = input.getAttribute('aria-activedescendant')
+  expect(activeId).not.toBeNull()
+  expect(document.getElementById(activeId as string)?.getAttribute('data-option-value')).toBe('microsoft')
+
+  await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  expect(container.querySelector('[data-testid="typed"]')?.textContent).toBe('microsoft')
+  expect(document.querySelector('[data-select-open="true"]')).toBeNull()
+  expect(document.activeElement).toBe(input)
+
+  await click(input)
+  expect(document.querySelector('[data-select-open="true"]')).not.toBeNull()
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  })
+  expect(document.querySelector('[data-select-open="true"]')).toBeNull()
+  expect(document.activeElement).toBe(input)
+})
+
+it('combobox does not render an empty listbox when nothing matches', async () => {
+  const { container } = await render(<Harness />)
+  const input = container.querySelector('#tenant') as HTMLInputElement
+  await typeInto(input, 'zzz')
+  expect(input.getAttribute('aria-expanded')).toBe('false')
+  expect(document.querySelector('[data-select-open="true"]')).toBeNull()
+  await typeInto(input, 'goo')
+  expect(document.querySelector('[data-select-open="true"]')).not.toBeNull()
 })

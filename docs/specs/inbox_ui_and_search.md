@@ -1,7 +1,7 @@
 ---
 slug: inbox_ui_and_search
 status: active
-tasks: [t002, t003, t024, t027, t032, t051, t052, t065, t068, t080, t081, t085, t103, t104, t105, t110]
+tasks: [t002, t003, t024, t027, t032, t051, t052, t065, t068, t080, t081, t085, t103, t104, t105, t110, t111]
 ---
 # 收件箱交互、侧栏组织与检索技术规范 (Inbox UI, Sidebar & Search Specification)
 
@@ -18,7 +18,8 @@ ______________________________________________________________________
 - **宽屏桌面模式**：侧栏折叠时完全从 DOM 与网格轨移除，释放水平空间；列表标题行常驻侧栏恢复入口，展开时支持鼠标连续拖拽调整分割条宽度并持久化偏好。
 - **移动端断点 (≤760px)**：侧栏自动转为覆盖式抽屉（Drawer）；遮罩点击、Escape 按键及导航项选中均可自动关闭抽屉并安全恢复焦点。抽屉状态与桌面折叠偏好相互独立。
 - **工具栏布局契约**：阅读页与列表/设置工具栏统一使用 `.app-toolbar` 原语；主信息槽可收缩省略，操作槽为常规 flex 项且禁止绝对定位覆盖，窄屏下保留点击目标与完整主信息。断点数值唯一来源为 `src/frontend/src/design-system/breakpoints.ts`，由 `check_layout_contracts.mjs` 守护。
-- **下拉控件原语契约**：设置页与列表筛选的单选下拉和建议输入统一使用 `src/frontend/src/design-system/Select.tsx` 的 `Select` / `Combobox` 原语；弹出层由应用内 DOM 渲染，表面/边框/圆角/选中态/焦点环全部引用 `--dropdown-*` 语义 token，双主题一致；支持方向键、Enter、Escape、焦点恢复、无障碍名称与 disabled。禁止在应用源码使用原生 `<select>` / `<datalist>`，由 `check_native_select.mjs` 静态守护（t085）。
+- **下拉控件原语契约**：设置页与列表筛选的单选下拉和建议输入统一使用 `src/frontend/src/design-system/Select.tsx` 的 `Select` / `Combobox` 原语；两者与阅读页图片菜单共用 `usePopover` 单一弹层状态机（open、外部指针、Escape、焦点恢复、定位/翻转），表面由 `PopoverSurface` portal 到打开 dialog 或 body 并以 fixed 定位规避滚动容器裁剪；表面/边框/圆角/选中态/焦点环全部引用 `--dropdown-*` 语义 token，双主题一致；支持方向键、Enter、Escape、焦点恢复、无障碍名称与 disabled，弹层打开时第一次 Escape 只关闭弹层。禁止在应用源码使用原生 `<select>` / `<datalist>`，`check_native_select.mjs` 同时拦截原生控件源码与 design-system CSS 原生元素选择器；`check_layout_contracts.mjs` 扫描全部 design-system CSS 的 `@media`/`@container` 宽度并绑定 `breakpoints.ts` 单一来源（t085/t111）。
+- **设置草稿与翻译自测契约**：通用设置（时区/拉信超时）与翻译服务各自维护独立未保存草稿；保存一处只提交并清空本 section 字段，另一 section 草稿在刷新查询后仍保留且不得提前持久化，保存失败保留当前草稿。翻译服务「测试浏览器翻译」首次点击立即显示进度占位并实时接收语言包 `downloadprogress`；完成/失败进入终态后迟到 progress 不得覆盖终态。
 - **邮件文档渲染契约**：`buildMailSrcdoc()` 是 HTML 正文唯一构造点，srcdoc 自带 viewport meta 并对固定宽度表格/容器做宽度收敛；安全沙箱与 CSP 不变量不因适配放宽，决策见 `docs/blueprint/decisions/20261120_mail_document_rendering_contract.md`。
 - **正文翻译路径契约**：翻译入口优先用浏览器端侧 `Translator` API（Chrome 138+/Edge 148+ 桌面端，目标固定 `zh`；API `target_lang` 恒为 `zh-CN`），正文不出设备。源语言仅在 `LanguageDetector.availability()` 为 `available` 时由真实检测给出且绝不触发 detector 下载；不可用时非拉丁脚本按字符区间兜底，拉丁文字不再猜测 `en`，直接回退服务端。浏览器不支持、语言对不可用或端侧失败时回退到部署显式配置的服务端点。两条路径只替换可见正文文字节点，经同一 `prepareMailHtml` / `buildMailSrcdoc` 与安全沙箱渲染，不新增脚本权限。前端只提交可见纯文本片段（允许 `<`/`>` 与引用前缀，空白片段本地恒等回填、不外发），按服务端生效的段数与 Unicode 码点字符上限分块；单段超限先以占位符保护 URL/验证码，再按句子/空白切分并原位回填。服务端单批时限与客户端等待余量分开结算，整次翻译总等待预算 10 分钟、最多 200 批，超预算或超限给出类别明确的错误。
 
