@@ -81,7 +81,7 @@ def test_translation_config_defaults_and_override():
     assert cfg.translation_endpoint == ""
     assert cfg.translation_model == ""
     assert cfg.translation_api_key_ref == "env:MAIL_CORE_TRANSLATION_API_KEY"
-    assert cfg.translation_target_lang == "zh-CN"
+    assert not hasattr(cfg, "translation_target_lang")
     assert cfg.translation_max_chars == 20000
     assert cfg.translation_timeout_s == 30.0
 
@@ -92,6 +92,7 @@ def test_translation_config_defaults_and_override():
         "MAIL_CORE_TRANSLATION_API_KEY_REF": "env:KKMAIL_TEST_TRANSLATION_KEY",
         "MAIL_CORE_TRANSLATION_MAX_CHARS": "4096",
         "MAIL_CORE_TRANSLATION_TIMEOUT_S": "9.5",
+        "MAIL_CORE_TRANSLATION_TARGET_LANG": "fr",
     }
     cfg = load_config(env)
     assert cfg.translation_enabled is True
@@ -100,6 +101,22 @@ def test_translation_config_defaults_and_override():
     assert cfg.translation_api_key_ref == "env:KKMAIL_TEST_TRANSLATION_KEY"
     assert cfg.translation_max_chars == 4096
     assert cfg.translation_timeout_s == 9.5
+    assert not hasattr(cfg, "translation_target_lang")
+
+
+def test_translation_timeout_bounds_match_public_settings():
+    assert load_config({"MAIL_CORE_TRANSLATION_TIMEOUT_S": "600"}).translation_timeout_s == 600.0
+    assert load_config({"MAIL_CORE_TRANSLATION_TIMEOUT_S": "1"}).translation_timeout_s == 1.0
+    with pytest.raises(ConfigError, match="translation_timeout_s"):
+        load_config({"MAIL_CORE_TRANSLATION_TIMEOUT_S": "600.1"})
+    with pytest.raises(ConfigError, match="translation_timeout_s"):
+        load_config({"MAIL_CORE_TRANSLATION_TIMEOUT_S": "0.5"})
+
+
+def test_translation_max_chars_bounds_match_public_settings():
+    assert load_config({"MAIL_CORE_TRANSLATION_MAX_CHARS": "2000000"}).translation_max_chars == 2_000_000
+    with pytest.raises(ConfigError, match="translation_max_chars"):
+        load_config({"MAIL_CORE_TRANSLATION_MAX_CHARS": "2000001"})
 
 
 def test_translation_config_requires_endpoint_and_model_when_enabled():

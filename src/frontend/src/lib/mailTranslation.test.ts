@@ -3,13 +3,21 @@ import { describe, expect, it } from 'vitest'
 import {
   applyTranslationsToHtml,
   extractVisibleTextSegments,
+  joinLongSegment,
   joinPlainText,
   protectLiterals,
   restoreLiterals,
+  splitLongSegment,
   splitPlainText,
+  unicodeLength,
 } from './mailTranslation'
 
 describe('mailTranslation', () => {
+  it('skips whitespace-only text nodes and only sends visible text (t110 AC-001)', () => {
+    const html = '<p>Hello</p><p>   </p><p>\n</p><p><span>World</span></p>'
+    expect(extractVisibleTextSegments(html)).toEqual(['Hello', 'World'])
+  })
+
   it('extracts only visible text nodes in document order (t103 AC-008)', () => {
     const html = [
       '<div><p>Hello <b>world</b>!</p>',
@@ -67,5 +75,57 @@ describe('mailTranslation', () => {
     const restored = restoreLiterals(['请见 {{KK0}} 验证码 {{KK1}}', '另一 {{KK2}} 地址 {{KK3}}'], literals)
     expect(restored[0]).toBe('请见 https://example.test/a 验证码 123456')
     expect(restored[1]).toBe('另一 987654 地址 www.test.org/x')
+  })
+})
+
+describe('unicode accounting and long-segment splitting (t110 AC-002)', () => {
+  it('counts non-BMP characters as single code points like the server', () => {
+    expect(unicodeLength('😀😀')).toBe(2)
+    expect(unicodeLength('a😀')).toBe(2)
+    expect('😀😀'.length).toBe(4)
+  })
+
+  it('splits at sentence boundaries and restores every original gap', () => {
+    const text = '第一句话。第二句话更长一些。\n\n  第三段。'
+    const { cores, gaps } = splitLongSegment(text, 8)
+    expect(cores.every((core) => unicodeLength(core) <= 8)).toBe(true)
+    expect(cores.length).toBeGreaterThan(1)
+    expect(joinLongSegment(cores, gaps)).toBe(text)
+  })
+
+  it('splits unspaced text on code-point boundaries without breaking surrogate pairs', () => {
+    const text = '😀'.repeat(10)
+    const { cores, gaps } = splitLongSegment(text, 3)
+    expect(cores).toEqual(['😀😀😀', '😀😀😀', '😀😀😀', '😀'])
+    expect(joinLongSegment(cores, gaps)).toBe(text)
+  })
+
+  it('treats ordinary braces as ordinary text instead of protected tokens', () => {
+    const text = 'start {{ not a token ' + 'a'.repeat(30) + ' }} end'
+    const { cores, gaps } = splitLongSegment(text, 20)
+    expect(cores.every((core) => unicodeLength(core) <= 20)).toBe(true)
+    expect(joinLongSegment(cores, gaps)).toBe(text)
+  })
+
+  it('scans long unclosed braces in linear time without hanging', () => {
+    const text = '{'.repeat(200_000)
+    const { cores, gaps } = splitLongSegment(text, 1000)
+    expect(cores).toHaveLength(200)
+    expect(joinLongSegment(cores, gaps)).toBe(text)
+  })
+
+  it('never splits protected placeholder tokens', () => {
+    const text = 'see {{KK0}} now'
+    const { cores, gaps } = splitLongSegment(text, 8)
+    expect(cores).toContain('{{KK0}}')
+    expect(joinLongSegment(cores, gaps)).toBe(text)
+  })
+
+  it('keeps leading and trailing whitespace out of translated cores', () => {
+    const text = '  hello world  '
+    const { cores, gaps } = splitLongSegment(text, 5)
+    expect(cores).toEqual(['hello', 'world'])
+    expect(gaps).toEqual(['  ', ' ', '  '])
+    expect(joinLongSegment(['你好', '世界'], gaps)).toBe('  你好 世界  ')
   })
 })

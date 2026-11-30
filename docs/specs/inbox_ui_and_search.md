@@ -1,7 +1,7 @@
 ---
 slug: inbox_ui_and_search
 status: active
-tasks: [t002, t003, t024, t027, t032, t051, t052, t065, t068, t080, t081, t085, t103, t104, t105]
+tasks: [t002, t003, t024, t027, t032, t051, t052, t065, t068, t080, t081, t085, t103, t104, t105, t110]
 ---
 # 收件箱交互、侧栏组织与检索技术规范 (Inbox UI, Sidebar & Search Specification)
 
@@ -20,7 +20,7 @@ ______________________________________________________________________
 - **工具栏布局契约**：阅读页与列表/设置工具栏统一使用 `.app-toolbar` 原语；主信息槽可收缩省略，操作槽为常规 flex 项且禁止绝对定位覆盖，窄屏下保留点击目标与完整主信息。断点数值唯一来源为 `src/frontend/src/design-system/breakpoints.ts`，由 `check_layout_contracts.mjs` 守护。
 - **下拉控件原语契约**：设置页与列表筛选的单选下拉和建议输入统一使用 `src/frontend/src/design-system/Select.tsx` 的 `Select` / `Combobox` 原语；弹出层由应用内 DOM 渲染，表面/边框/圆角/选中态/焦点环全部引用 `--dropdown-*` 语义 token，双主题一致；支持方向键、Enter、Escape、焦点恢复、无障碍名称与 disabled。禁止在应用源码使用原生 `<select>` / `<datalist>`，由 `check_native_select.mjs` 静态守护（t085）。
 - **邮件文档渲染契约**：`buildMailSrcdoc()` 是 HTML 正文唯一构造点，srcdoc 自带 viewport meta 并对固定宽度表格/容器做宽度收敛；安全沙箱与 CSP 不变量不因适配放宽，决策见 `docs/blueprint/decisions/20261120_mail_document_rendering_contract.md`。
-- **正文翻译路径契约**：翻译入口优先用浏览器端侧 `Translator` API（Chrome 138+/Edge 148+ 桌面端，源语言由 `LanguageDetector` 识别，目标 `zh`），正文不出设备；浏览器不支持、模型不可用或端侧失败时回退到部署显式配置的服务端点。两条路径只替换可见正文文字节点，经同一 `prepareMailHtml` / `buildMailSrcdoc` 与安全沙箱渲染，不新增脚本权限。
+- **正文翻译路径契约**：翻译入口优先用浏览器端侧 `Translator` API（Chrome 138+/Edge 148+ 桌面端，目标固定 `zh`；API `target_lang` 恒为 `zh-CN`），正文不出设备。源语言仅在 `LanguageDetector.availability()` 为 `available` 时由真实检测给出且绝不触发 detector 下载；不可用时非拉丁脚本按字符区间兜底，拉丁文字不再猜测 `en`，直接回退服务端。浏览器不支持、语言对不可用或端侧失败时回退到部署显式配置的服务端点。两条路径只替换可见正文文字节点，经同一 `prepareMailHtml` / `buildMailSrcdoc` 与安全沙箱渲染，不新增脚本权限。前端只提交可见纯文本片段（允许 `<`/`>` 与引用前缀，空白片段本地恒等回填、不外发），按服务端生效的段数与 Unicode 码点字符上限分块；单段超限先以占位符保护 URL/验证码，再按句子/空白切分并原位回填。服务端单批时限与客户端等待余量分开结算，整次翻译总等待预算 10 分钟、最多 200 批，超预算或超限给出类别明确的错误。
 
 ### 2. 桌面 Electron 与原生标题栏集成
 

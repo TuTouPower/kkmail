@@ -177,6 +177,7 @@ beforeEach(() => {
     const u = String(url)
     if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
     if (u.startsWith('/api/accounts')) return json({ accounts: [], total: 0, limit: 200, offset: 0, has_more: false })
+    if (u === '/api/mail/translation/limits') return json({ max_segments: 500, max_chars: 20000, timeout_s: 30 })
     if (u.endsWith('/translate')) {
       const body = init.body ? JSON.parse(String(init.body)) : { segments: [] }
       translateCalls.push({ url: u, body })
@@ -1375,7 +1376,7 @@ describe('<MessageReader />', () => {
 
     translateResponder = () => json({ detail: 'translation failed' }, 502)
     await click(container.querySelector('[data-ui=MR14]')!)
-    await waitFor(() => expect(container.textContent).toContain('翻译失败，请重试。'))
+    await waitFor(() => expect(container.textContent).toContain('翻译服务暂时不可用或超时，请稍后重试。'))
     expect(container.textContent).toContain('plain body text')
     expect(container.querySelector('[data-ui=MR14]')?.getAttribute('title')).toBe('重试翻译')
 

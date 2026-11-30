@@ -2759,6 +2759,29 @@
         "title": "TranslateOut",
         "type": "object"
       },
+      "TranslationLimitsOut": {
+        "properties": {
+          "max_chars": {
+            "title": "Max Chars",
+            "type": "integer"
+          },
+          "max_segments": {
+            "title": "Max Segments",
+            "type": "integer"
+          },
+          "timeout_s": {
+            "title": "Timeout S",
+            "type": "number"
+          }
+        },
+        "required": [
+          "max_segments",
+          "max_chars",
+          "timeout_s"
+        ],
+        "title": "TranslationLimitsOut",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -4799,7 +4822,7 @@
     },
     "/api/mail/messages/{message_id}/translate": {
       "post": {
-        "description": "Translate visible body segments of one message into the UI language.\n\nOnly explicit user action reaches this endpoint, and only caller-provided\nplain-text segments are forwarded. Fixed error strings keep message bodies\nand translation credentials out of logs and user-visible errors.",
+        "description": "Translate visible body segments of one message into Simplified Chinese (zh-CN).\n\nOnly explicit user action reaches this endpoint, and only caller-provided\nplain-text segments are forwarded. Fixed error strings keep message bodies\nand translation credentials out of logs and user-visible errors.",
         "operationId": "api_translate_message_api_mail_messages__message_id__translate_post",
         "parameters": [
           {
@@ -5454,6 +5477,36 @@
           }
         ],
         "summary": "Api Get Sync Request",
+        "tags": [
+          "mail"
+        ]
+      }
+    },
+    "/api/mail/translation/limits": {
+      "get": {
+        "description": "Effective server-side segment, character and timeout budget for the SPA.",
+        "operationId": "api_translation_limits_api_mail_translation_limits_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranslationLimitsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Api Translation Limits",
         "tags": [
           "mail"
         ]

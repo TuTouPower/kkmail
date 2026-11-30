@@ -2,14 +2,14 @@
 tid: "t110"
 slug: "translation_pipeline_contract"
 title: "翻译管道单一输入契约与配置真相"
-status: "backlog"
-branch: ""
+status: "done"
+branch: "t110_translation_pipeline_contract"
 worktree: ""
 review_level: "full"
 review_limit: "5"
 verify_limit: "5"
-diff_anchor: ""
-spec_source_sha: ""
+diff_anchor: "ae32fae082a3912ae1a34d32e22e6c57feee1dcd"
+spec_source_sha: "ae32fae082a3912ae1a34d32e22e6c57feee1dcd"
 depends_on: ""
 conflicts_with: "t106,t111"
 note: "来源：2026-11-30 十天累计改动审阅；前后端片段契约分叉、目标语言配置不生效、拉丁语误判、超时未透传、t103 API 测试失效"
@@ -37,33 +37,72 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 - 110-05：采纳。删除边界限定运行时字段、公开设置、部署示例与 active spec；保留 API `target_lang`，历史文档不扫描，存量 DB 键清理并拒绝再次写入。
 - 未采纳项：无。
 
+### 实施记录（2026-11-30）
+
+- 后端新增 `mail_core/translation_contract.py` 作为限额与目标语言单一真相：段数 500、码点字符 1–2000000、超时 1–600 秒；env 与 DB 设置共用校验。
+- `TranslationService` 允许 `<`/`>` 与引用前缀；空白片段按索引恒等回填且不外发；仅拒绝除 `\t`/`\n`/`\r` 外的 C0/C1 控制字符；目标语言固定 `zh-CN`。
+- 新增 `GET /api/mail/translation/limits` 暴露生效段数/字符/超时；迁移 `20261130_0010` 清理存量 `translation_target_lang`，设置写入继续拒绝该键。
+- 前端 `splitLongSegment` 按句子/空白切分并以 gap 索引原位回填；`TranslationProvider` 按服务端限额分块、跳过空白、客户端等待服务端超时 + 5 秒、每批前检查取消信号。
+- `LanguageDetector` 仅在 `availability() === 'available'` 时创建；拉丁脚本在 detector 不可用时不再猜 `en`，直接回退服务端；设置自测只覆盖 en→zh 并明确阅读页独立反馈。
+- 同步 `docs/specs/inbox_ui_and_search.md`、`docs/blueprint/conventions.md`、`config/.env.example`、`src/mail_core/README.md` 与 OpenAPI/前端生成契约。
+
 ## Review 处置
 
 每个结构化 finding 一行。`已修` 表示本 task 已修复；`遗留` 必须指向 `pNNN` 或 follow-up tid；`撤回` 必须写清理由。critical/important 未解决时不得 PASS。
 
-### Round N (YYYY-MM-DDThh:mm:ss+08:00)
+### Round 1 (2026-11-30T19:00:33+08:00)
+
+独立 code review 结论 FAIL（2 important + 1 minor），test review 结论 PASS（2 minor）。
 
 |finding_id|severity|status|rationale|fix_ref|
 |---|---|---|---|---|
-|t000_code_f001|critical/important/minor|已修/遗留/撤回|一句话|文件:行 / pNNN / tid|
+|t110_code_f001|important|已修|新增整次翻译总预算（10 分钟，单批上限取较大者）与 200 批上限；预算耗尽取消剩余批次并返回 timeout，同步契约与测试|src/frontend/src/lib/translationProvider.ts:46,192；docs/blueprint/conventions.md:284|
+|t110_code_f002|important|已修|服务端路径在切分前统一保护 URL/验证码，splitLongSegment 将 `{{KKn}}` token 视为原子不可切|src/frontend/src/lib/translationProvider.ts:184；src/frontend/src/lib/mailTranslation.ts:84|
+|t110_code_f003|minor|已修|修正 conventions 中被真实控制字符破坏的 `\t`/`\n`/`\r` 文本并补 CR|docs/blueprint/conventions.md:284|
+|t110_test_f001|minor|已修|新增客户端超时接线用例：31 秒不中止、35 秒后归类 timeout|src/frontend/src/lib/translationProvider.test.ts:206|
+|t110_test_f002|minor|已修|新增第 2 批 502 时整体 reject、不返回已完成后批次的用例|src/frontend/src/lib/translationProvider.test.ts:228|
 
-无 finding 时写“Round N 零 finding”。
+### Round 2 (2026-11-30T20:28:14+08:00)
+
+Round 2 code review FAIL（1 important + 2 minor），test review FAIL（1 important）。
+
+|finding_id|severity|status|rationale|fix_ref|
+|---|---|---|---|---|
+|t110_code_f004|important|已修|token 扫描仅匹配真实 `{{KKn}}`，未闭合花括号改为单指针线性扫描；普通花括号正常切分，并补普通/20 万未闭合花括号测试|src/frontend/src/lib/mailTranslation.ts:78；src/frontend/src/lib/mailTranslation.test.ts:103|
+|t110_code_f005|minor|已修|拆出 `collectTokenSpans` / `chooseCut` / `avoidTokenSplit`，主循环只负责 gap 回填|src/frontend/src/lib/mailTranslation.ts:78,110,125|
+|t110_code_f006|minor|已修|翻译端点 docstring 改为固定 Simplified Chinese (zh-CN)，并重生成 OpenAPI|src/mail_core/api/mail.py:660|
+|t110_test_f003|important|已修|31 秒断言 promise 尚未 settle，新增 31 秒慢响应成功用例；30 秒默认超时会直接失败|src/frontend/src/lib/translationProvider.test.ts:221,230|
+
+### Round 3 (2026-11-30T20:38:00+08:00)
+
+Round 3 code review PASS（1 minor），test review PASS（0 finding）。
+
+|finding_id|severity|status|rationale|fix_ref|
+|---|---|---|---|---|
+|t110_code_f007|minor|已修|`splitLongSegment` docstring 改为“边界空白进 gap、内部空白随 core”，与实现一致|src/frontend/src/lib/mailTranslation.ts:142|
+
+### Round 4 (2026-11-30T20:45:00+08:00)
+
+Round 4 最终复审：code review PASS（0 finding），test review PASS（0 finding），`review-status` overall=PASS、review_scope=ok、ac_review=ok。
+
+Round 4 零 finding。
 
 ## 收尾报告
 
 ### 验收与验证
 
 - task：[`task.md`](task.md)
-- 结果：全部满足 / 未满足
-- 测试：待执行时填写
-- 黑盒：待执行时填写
-- review：待执行时填写
+- 结果：全部满足
+- 测试：后端 full PG `scripts/run-mail-core-tests.sh run` → 2497 passed, 2 skipped（3561.27s）；定向翻译 38 passed；前端 `npm test` 661 passed、`npx tsc -b`、`npm run build`、`npm run lint`；模板 contract 389 passed, 1 skipped；桌面端 `npm test` 通过；敏感文档扫描 0 违规；OpenAPI `--check` 与 `openapi:check` 通过。
+- 黑盒：`npm --prefix src/frontend run test:e2e` → 29 passed。
+- review：Round 1 FAIL（2 important + 3 minor，均已修）；Round 2 FAIL（1 important + 2 minor，均已修）；Round 3 PASS（1 minor 已修）；Round 4 PASS（0 finding）
 - AC 判定：见 `task.md` 行内打勾
 
 ### 结果摘要
 
-- 待执行时填写；遗留只写引用，不复制正文
+- 翻译请求契约收敛为可见纯文本片段 + 服务端生效限额 + 固定 `zh-CN`；移除 `translation_target_lang` 并迁移清理存量键；Latin 文本在无可用 LanguageDetector 时回退服务端；前端按码点限额分块、单段切分与超时余量已实现。
+- 遗留：无；未登记新 pending/finding。Round 1 的 URL/验证码保护顺序、整次翻译总预算与超时接线已修复并重验。
 
 ### 长期文档闭环
 
-在 active spec 的 front matter `tasks` 清单中登记当前 tid（`task.py specs list --json`）；无长期 spec 变更时写 `- specs_index: not_applicable: 具体原因`。正式 spike 须有 report、现存 finding、采纳结论、后续 tid 或无需后续理由；finish 会检查这些引用。
+已在 `docs/specs/inbox_ui_and_search.md` front matter `tasks` 登记 `t110`，并更新翻译路径契约。无正式 spike；本 task 未产生需要 follow-up 的 finding。

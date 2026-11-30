@@ -423,6 +423,12 @@ class TranslateOut(BaseModel):
     target_lang: str
 
 
+class TranslationLimitsOut(BaseModel):
+    max_segments: int
+    max_chars: int
+    timeout_s: float
+
+
 def _rows(items: list[MessageListItem], emails: dict) -> list[MessageOut]:
     return [
         MessageOut(
@@ -635,9 +641,23 @@ def api_sync_message_body(message_id: UUID, response: Response) -> SyncBodyAccep
     )
 
 
+@router.get("/translation/limits", response_model=TranslationLimitsOut)
+def api_translation_limits() -> TranslationLimitsOut:
+    """Effective server-side segment, character and timeout budget for the SPA."""
+    Session = get_session_factory()
+    with Session() as session:
+        overrides = get_translation_settings(session)
+    service = TranslationService(config=translation_config_from_settings(get_config(), overrides))
+    return TranslationLimitsOut(
+        max_segments=service.max_segments,
+        max_chars=service.max_chars,
+        timeout_s=service.timeout_s,
+    )
+
+
 @router.post("/messages/{message_id}/translate", response_model=TranslateOut)
 def api_translate_message(message_id: UUID, body: TranslateBody) -> TranslateOut:
-    """Translate visible body segments of one message into the UI language.
+    """Translate visible body segments of one message into Simplified Chinese (zh-CN).
 
     Only explicit user action reaches this endpoint, and only caller-provided
     plain-text segments are forwarded. Fixed error strings keep message bodies

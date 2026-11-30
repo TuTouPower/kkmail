@@ -8,6 +8,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mail_core.mail.storage.models import AppSetting
+from mail_core.translation_contract import (
+    MAX_TRANSLATION_MAX_CHARS,
+    MAX_TRANSLATION_TIMEOUT_S,
+    MIN_TRANSLATION_MAX_CHARS,
+    MIN_TRANSLATION_TIMEOUT_S,
+    parse_translation_max_chars,
+    parse_translation_timeout_s,
+)
 
 # Keys the SPA may read/write. Unknown or secret keys are rejected on write (raise ValueError);
 # omitted on read.
@@ -19,15 +27,11 @@ PUBLIC_SETTING_KEYS = frozenset(
         "translation_endpoint",
         "translation_model",
         "translation_credential_ref",
-        "translation_target_lang",
         "translation_max_chars",
         "translation_timeout_s",
     }
 )
 MAX_FETCH_TIMEOUT_SECONDS = 600.0
-MAX_TRANSLATION_TIMEOUT_SECONDS = 600.0
-MIN_TRANSLATION_MAX_CHARS = 1
-MAX_TRANSLATION_MAX_CHARS = 2_000_000
 
 # Never return these even if somehow present in the table.
 SECRET_SETTING_PREFIXES = (
@@ -87,7 +91,6 @@ TRANSLATION_SETTING_KEYS = frozenset(
         "translation_endpoint",
         "translation_model",
         "translation_credential_ref",
-        "translation_target_lang",
         "translation_max_chars",
         "translation_timeout_s",
     }
@@ -123,24 +126,20 @@ def update_public_settings(session: Session, patch: dict[str, str]) -> dict[str,
         raise ValueError("translation_enabled must be '0' or '1'")
 
     if "translation_max_chars" in patch:
-        try:
-            chars = int(patch["translation_max_chars"])
-        except (TypeError, ValueError):
-            raise ValueError("translation_max_chars must be a positive integer")
-        if chars < MIN_TRANSLATION_MAX_CHARS or chars > MAX_TRANSLATION_MAX_CHARS:
-            raise ValueError("translation_max_chars must be a positive integer")
+        chars = parse_translation_max_chars(patch["translation_max_chars"])
+        if chars is None:
+            raise ValueError(
+                f"translation_max_chars must be an integer between {MIN_TRANSLATION_MAX_CHARS} "
+                f"and {MAX_TRANSLATION_MAX_CHARS}"
+            )
 
     if "translation_timeout_s" in patch:
-        try:
-            seconds = float(patch["translation_timeout_s"])
-        except (TypeError, ValueError):
-            raise ValueError("translation_timeout_s must be a positive number")
-        if (
-            not math.isfinite(seconds)
-            or seconds <= 0
-            or seconds > MAX_TRANSLATION_TIMEOUT_SECONDS
-        ):
-            raise ValueError("translation_timeout_s must be a positive number")
+        seconds = parse_translation_timeout_s(patch["translation_timeout_s"])
+        if seconds is None:
+            raise ValueError(
+                "translation_timeout_s must be finite and between "
+                f"{MIN_TRANSLATION_TIMEOUT_S:g} and {MAX_TRANSLATION_TIMEOUT_S:g} seconds"
+            )
 
     for key, value in patch.items():
         row = session.get(AppSetting, key)

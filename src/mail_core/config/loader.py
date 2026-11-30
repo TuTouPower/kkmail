@@ -166,7 +166,6 @@ def load_config(env: Mapping[str, str] | None = None) -> MailCoreConfig:
         translation_endpoint=(source.get("MAIL_CORE_TRANSLATION_ENDPOINT") or "").strip(),
         translation_model=(source.get("MAIL_CORE_TRANSLATION_MODEL") or "").strip(),
         translation_api_key_ref=(source.get("MAIL_CORE_TRANSLATION_API_KEY_REF") or "env:MAIL_CORE_TRANSLATION_API_KEY").strip(),
-        translation_target_lang=(source.get("MAIL_CORE_TRANSLATION_TARGET_LANG") or "zh-CN").strip(),
         translation_max_chars=_parse_int(
             source.get("MAIL_CORE_TRANSLATION_MAX_CHARS"), 20000, "translation_max_chars"
         ),

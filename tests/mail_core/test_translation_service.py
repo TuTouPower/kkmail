@@ -104,12 +104,78 @@ def test_translate_enforces_length_limit_without_outbound(monkeypatch):
     assert calls == []
 
 
-def test_translate_rejects_markup_without_outbound(monkeypatch):
+def test_translate_accepts_quote_prefixes_and_angle_brackets(monkeypatch):
+    calls, fake = _capture(monkeypatch, translations=["引用", "小于", "大于"])
+    service = TranslationService(_config(), urlopen_fn=fake)
+
+    result = service.translate(["> quoted", "a < b", "a > b"])
+
+    assert result.translations == ("引用", "小于", "大于")
+    payload = json.loads(calls[0]["req"].data.decode())
+    assert json.loads(payload["messages"][1]["content"]) == ["> quoted", "a < b", "a > b"]
+
+
+def test_translate_blank_segments_are_identity_and_not_sent(monkeypatch):
+    calls, fake = _capture(monkeypatch, translations=["你好", "引用"])
+    service = TranslationService(_config(), urlopen_fn=fake)
+
+    result = service.translate(["Hello", "   ", "> quoted", "\n\t"])
+
+    assert result.translations == ("你好", "   ", "引用", "\n\t")
+    payload = json.loads(calls[0]["req"].data.decode())
+    assert json.loads(payload["messages"][1]["content"]) == ["Hello", "> quoted"]
+
+
+def test_translate_blank_only_request_is_identity_without_upstream(monkeypatch):
+    calls, fake = _capture(monkeypatch, translations=[])
+    service = TranslationService(_config(translation_enabled=False), urlopen_fn=fake)
+
+    result = service.translate([" ", "\n\t"])
+
+    assert result.translations == (" ", "\n\t")
+    assert service.target_lang == "zh-CN"
+    assert calls == []
+
+
+@pytest.mark.parametrize("bad", ["\x00", "\x07", "\x1b", "\x7f", "\x80", "\x9f"])
+def test_translate_rejects_forbidden_controls_without_outbound(monkeypatch, bad):
     calls, fake = _capture(monkeypatch, translations=["x"])
     service = TranslationService(_config(), urlopen_fn=fake)
     with pytest.raises(TranslationInputError):
-        service.translate(["<script>alert(1)</script>"])
+        service.translate([f"before{bad}after"])
     assert calls == []
+
+
+def test_translate_allows_tab_newline_and_carriage_return(monkeypatch):
+    _, fake = _capture(monkeypatch, translations=["ok"])
+    service = TranslationService(_config(), urlopen_fn=fake)
+    assert service.translate(["a\tb\nc\rd"]).translations == ("ok",)
+
+
+def test_translate_counts_unicode_code_points(monkeypatch):
+    _, fake = _capture(monkeypatch, translations=["四"])
+    service = TranslationService(_config(translation_max_chars=4), urlopen_fn=fake)
+    assert service.translate(["😀😀😀😀"]).translations == ("四",)
+    with pytest.raises(TranslationInputError):
+        service.translate(["😀😀😀😀😀"])
+
+
+def test_translate_accepts_exact_char_boundary_and_rejects_one_over(monkeypatch):
+    _, fake = _capture(monkeypatch, translations=["四", "五"])
+    service = TranslationService(_config(translation_max_chars=4), urlopen_fn=fake)
+    assert service.translate(["ab", "cd"]).translations == ("四", "五")
+    with pytest.raises(TranslationInputError):
+        service.translate(["ab", "cde"])
+
+
+def test_translate_accepts_max_segment_count_and_rejects_more(monkeypatch):
+    translations = [f"t{i}" for i in range(500)]
+    _, fake = _capture(monkeypatch, translations=translations)
+    service = TranslationService(_config(translation_max_chars=2000), urlopen_fn=fake)
+    result = service.translate([f"s{i}" for i in range(500)])
+    assert len(result.translations) == 500
+    with pytest.raises(TranslationInputError):
+        service.translate([f"s{i}" for i in range(501)])
 
 
 def test_translate_protects_urls_and_codes(monkeypatch):
@@ -239,7 +305,7 @@ def test_translation_config_from_settings_overrides_env():
         "translation_endpoint": "https://runtime.example/v1/chat/completions",
         "translation_model": "runtime-model",
         "translation_credential_ref": "env:RUNTIME_KEY",
-        "translation_target_lang": "zh-CN",
+        "translation_target_lang": "fr",
         "translation_max_chars": "9000",
         "translation_timeout_s": "12.5",
     }
@@ -250,4 +316,5 @@ def test_translation_config_from_settings_overrides_env():
     assert effective.translation_api_key_ref == "env:RUNTIME_KEY"
     assert effective.translation_max_chars == 9000
     assert effective.translation_timeout_s == 12.5
+    assert not hasattr(effective, "translation_target_lang")
     assert translation_config_from_settings(base, {}) is base

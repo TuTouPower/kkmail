@@ -28,6 +28,7 @@ def test_public_allowlist():
     assert "translation_enabled" in PUBLIC_SETTING_KEYS
     assert "translation_endpoint" in PUBLIC_SETTING_KEYS
     assert "translation_credential_ref" in PUBLIC_SETTING_KEYS
+    assert "translation_target_lang" not in PUBLIC_SETTING_KEYS
     assert not _is_secret_key("translation_credential_ref")
 
 
@@ -48,6 +49,9 @@ def test_update_public_settings_rejects_unknown_or_secret():
     session = MagicMock()
     with pytest.raises(ValueError, match="unsupported setting keys"):
         update_public_settings(session, {"unknown_key": "val"})
+
+    with pytest.raises(ValueError, match="unsupported setting keys"):
+        update_public_settings(session, {"translation_target_lang": "fr"})
 
     with pytest.raises(ValueError, match="unsupported setting keys"):
         update_public_settings(session, {"password_reset": "secret"})

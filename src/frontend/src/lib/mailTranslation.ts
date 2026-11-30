@@ -62,6 +62,132 @@ export function applyTranslationsToHtml(sanitizedHtml: string, translations: str
   return nodes[0]?.ownerDocument?.body?.innerHTML ?? ''
 }
 
+/** Count Unicode code points the same way the server measures segment length. */
+export function unicodeLength(text: string): number {
+  return Array.from(text).length
+}
+
+export interface LongSegmentSplit {
+  /** Visible pieces to translate, in order. */
+  cores: string[]
+  /** Original whitespace gaps: gaps.length === cores.length + 1. */
+  gaps: string[]
+}
+
+/** Collect only real `{{KKn}}` placeholders; ordinary braces stay ordinary text. */
+function collectTokenSpans(chars: string[]): Array<[number, number]> {
+  const spans: Array<[number, number]> = []
+  let cursor = 0
+  while (cursor < chars.length - 1) {
+    if (chars[cursor] !== '{' || chars[cursor + 1] !== '{') {
+      cursor += 1
+      continue
+    }
+    let end = cursor + 2
+    if (chars[end] !== 'K' || chars[end + 1] !== 'K') {
+      cursor += 1
+      continue
+    }
+    end += 2
+    const digitsStart = end
+    while (end < chars.length && /[0-9]/.test(chars[end])) end += 1
+    if (
+      end > digitsStart
+      && end + 1 < chars.length
+      && chars[end] === '}'
+      && chars[end + 1] === '}'
+    ) {
+      spans.push([cursor, end + 2])
+      cursor = end + 2
+      continue
+    }
+    cursor += 1
+  }
+  return spans
+}
+
+/** Prefer sentence punctuation, then whitespace, then a hard code-point cut. */
+function chooseCut(chars: string[], index: number, maxChars: number): number {
+  const limit = index + Math.max(1, maxChars)
+  let cut = Math.min(limit, chars.length)
+  if (cut < chars.length) {
+    const floor = index + Math.max(1, Math.floor(maxChars / 2))
+    for (let i = cut; i > floor; i -= 1) {
+      if (/[。！？!?.;；:：]/u.test(chars[i - 1])) return i
+    }
+    for (let i = cut; i > floor; i -= 1) {
+      if (/\s/u.test(chars[i - 1])) return i
+    }
+  }
+  return cut
+}
+
+function avoidTokenSplit(
+  spans: Array<[number, number]>,
+  cursor: number,
+  start: number,
+  cut: number,
+): { cut: number; cursor: number } {
+  while (cursor < spans.length && spans[cursor][1] <= cut) cursor += 1
+  const span = spans[cursor]
+  if (span && cut > span[0] && cut < span[1]) {
+    if (span[0] > start) return { cut: span[0], cursor }
+    return { cut: span[1], cursor: cursor + 1 }
+  }
+  return { cut, cursor }
+}
+
+/**
+ * Split a single over-limit segment at sentence or whitespace boundaries so
+ * every piece fits the server character budget. Boundary whitespace is pulled
+ * into gaps and restored by stable gap index, preserving layout; internal
+ * whitespace stays in the core text. `{{KKn}}` placeholders are atomic.
+ */
+export function splitLongSegment(text: string, maxChars: number): LongSegmentSplit {
+  const chars = Array.from(text)
+  const tokenSpans = chars.length > maxChars ? collectTokenSpans(chars) : []
+  let tokenCursor = 0
+  const cores: string[] = []
+  const gaps: string[] = ['']
+  let index = 0
+  const pushGap = (gap: string) => {
+    gaps[gaps.length - 1] += gap
+  }
+  while (index < chars.length) {
+    let whitespaceEnd = index
+    while (whitespaceEnd < chars.length && /\s/u.test(chars[whitespaceEnd])) whitespaceEnd += 1
+    if (whitespaceEnd > index) {
+      pushGap(chars.slice(index, whitespaceEnd).join(''))
+      index = whitespaceEnd
+      continue
+    }
+    const safe = avoidTokenSplit(tokenSpans, tokenCursor, index, chooseCut(chars, index, maxChars))
+    tokenCursor = safe.cursor
+    const raw = chars.slice(index, safe.cut).join('')
+    const trailingMatch = raw.match(/(\s*)$/u)
+    const trailing = trailingMatch?.[1] ?? ''
+    const core = raw.slice(0, raw.length - trailing.length)
+    if (core) {
+      cores.push(core)
+      gaps.push(trailing)
+    } else {
+      pushGap(raw)
+    }
+    index = safe.cut
+  }
+  return { cores, gaps }
+}
+
+/** Reassemble a split segment from translated cores and the original gaps. */
+export function joinLongSegment(cores: string[], gaps: string[]): string {
+  let out = gaps[0] ?? ''
+  for (let i = 0; i < cores.length; i += 1) {
+    out += cores[i]
+    out += gaps[i + 1] ?? ''
+  }
+  return out
+}
+
 const LITERAL_PATTERN = /(https?:\/\/[^\s<>]+|www\.[^\s<>]+|\b\d{4,12}\b)/g
 
 export type ProtectedLiterals = Array<Array<[string, string]>>
@@ -94,7 +220,7 @@ export function restoreLiterals(translations: string[], literals: ProtectedLiter
     for (const [token, value] of literals[index] ?? []) {
       restored = restored.includes(token) ? restored.replaceAll(token, value) : `${restored} ${value}`
     }
-    return restored.trim()
+    return restored
   })
 }
 
