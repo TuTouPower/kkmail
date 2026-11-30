@@ -25,7 +25,16 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+### 规格审阅处置（2026-11-30，基线 f6010a33）
+
+- X01：采纳。t112 依赖 t110；翻译用例门禁矩阵与本任务协同，t110 修复测试、t112 负责矩阵与 JUnit 取证。
+- X02：采纳。t112 已登记依赖 t110，无需新增冲突。
+- X03：采纳。测试策略写明 full PG、test_cmd、blackbox_verify 的命令与取证口径。
+- 112-01：采纳。选择每 worktree 独立 compose project + 独立 PG/IMAP 容器 + OS 动态宿主端口；project 名由 canonical root 派生，端口从容器 inspect 读取并向测试/E2E 传播；保留真实双进程验收。
+- 112-02：采纳。以真实 pytest 子进程身份 + heartbeat 判活，定义心跳周期、允许延迟、PID 复用、父退子存与核验失败的保留/回收规则；用假时钟与真实子进程验证。
+- 112-03：采纳。覆盖分配、注册、显式 cleanup、stale、降级状态；A 分配时 B 关闭不得拆除 A；未知归属拒绝回收。
+- 112-04：采纳。捕获真实 skopeo argv，覆盖 host/daemon 不同架构组合；用 JUnit 证明翻译用例实际运行并通过。
+- 未采纳项：无。
 
 ## Review 处置
 
