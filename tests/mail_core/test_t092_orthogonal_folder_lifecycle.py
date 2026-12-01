@@ -431,14 +431,38 @@ def test_ac003_rebind_patrol_delta_view_disappearance_and_revive(monkeypatch):
         )
         session.add_all([stale_sent, sent_op])
 
-        # req_custom via create_sync_request (committed!), verify view folder_id returns empty targets, and seed req_all_view target
-        req_custom, _ = create_sync_request(session, client_request_id=f"req-c-{uuid.uuid4().hex}", mode="delta", trigger="manual", scope={"account_id": str(account_id), "folder_id": str(custom_id)}, account_id=account_id, folder_id=custom_id)
-        req_all_empty, _ = create_sync_request(session, client_request_id=f"req-ve-{uuid.uuid4().hex}", mode="delta", trigger="manual", scope={"account_id": str(account_id), "folder_id": str(all_id)}, account_id=account_id, folder_id=all_id)
+        # req_custom via create_sync_request (committed!), verify view folder_id
+        # returns empty targets, and seed req_all_view target.
+        req_custom, _ = create_sync_request(
+            session,
+            client_request_id=f"req-c-{uuid.uuid4().hex}",
+            trigger="manual",
+            scope={"account_id": str(account_id), "folder_id": str(custom_id)},
+            account_id=account_id,
+            folder_id=custom_id,
+        )
+        req_all_empty, _ = create_sync_request(
+            session,
+            client_request_id=f"req-ve-{uuid.uuid4().hex}",
+            trigger="manual",
+            scope={"account_id": str(account_id), "folder_id": str(all_id)},
+            account_id=account_id,
+            folder_id=all_id,
+        )
         assert req_all_empty.state == "complete"
         req_all_view = SyncRequest(client_request_id=f"req-v-{uuid.uuid4().hex}", mode="delta", trigger="manual", state="queued", scope={"account_id": str(account_id), "folder_id": str(all_id)}, created_at=now)
         session.add(req_all_view)
         session.flush()
-        session.add(SyncRequestTarget(request_id=req_all_view.id, account_id=account_id, folder_id=all_id, target_key=f"account:{account_id}:folder:{all_id}:role:all", requested_generation=uuid.uuid4(), state="queued", created_at=now))
+        session.add(
+            SyncRequestTarget(
+                request_id=req_all_view.id,
+                account_id=account_id,
+                folder_id=all_id,
+                target_key=f"account:{account_id}:folder:{all_id}:role:all",
+                state="queued",
+                created_at=now,
+            )
+        )
         session.execute(delete(WorkerJob).where(WorkerJob.account_id == account_id))
         session.commit()
         sent_msg_id, sent_op_id, req_custom_id, req_all_view_id = sent_msg.id, sent_op.id, req_custom.id, req_all_view.id

@@ -315,9 +315,6 @@ class SyncCheckpoint(Base):
     history_id: Mapped[Optional[str]] = mapped_column(String(128))
     delta_link: Mapped[Optional[str]] = mapped_column(Text)
     full_scan_complete: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
-    # Root generation of the full scan that owns the current cursor state;
-    # NULL until the first tracked full scan initializes this checkpoint.
-    scan_generation: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True))
     # Last fencing token that successfully committed this checkpoint.
     fencing_token: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
@@ -608,7 +605,6 @@ class SyncRequestTarget(Base):
     account_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="SET NULL"))
     folder_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("folders.id", ondelete="SET NULL"))
     target_key: Mapped[str] = mapped_column(String(255), nullable=False)
-    requested_generation: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     state: Mapped[str] = mapped_column(String(32), nullable=False, server_default=text("'queued'"))
     error_code: Mapped[Optional[str]] = mapped_column(String(64))
     safe_error: Mapped[Optional[str]] = mapped_column(String(500))

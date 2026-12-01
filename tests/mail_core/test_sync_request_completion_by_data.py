@@ -57,7 +57,6 @@ def _request(account_id, folder_id, tag):
         req, _ = create_sync_request(
             s,
             client_request_id=f"t082-{tag}-{uuid.uuid4().hex}",
-            mode="delta",
             trigger="manual",
             scope={"account_id": str(account_id), "folder_id": str(folder_id)},
             account_id=account_id,

@@ -1,7 +1,7 @@
 """A85: apply-stage exits must release the account lease (quietly, only
 while fencing still belongs to this worker) instead of leaking it until
 the TTL expires:
-- engine.sync_folder_metadata: ScanGenerationMismatch from apply_metadata_page
+- engine.sync_folder_metadata: uncaught exceptions from apply_metadata_page
 - delta.sync_folder_delta: uncaught exceptions from apply_delta_page
 """
 
@@ -16,7 +16,6 @@ from mail_core.mail.domain.enums import FolderRemoteState
 from mail_core.mail.storage.models import Account, Folder, SyncCheckpoint
 from mail_core.sync import delta as delta_mod
 from mail_core.sync import engine
-from mail_core.sync.checkpoints import ScanGenerationMismatch
 
 
 def _make_session(harness):
@@ -74,34 +73,6 @@ class _Harness:
 
     def session(self):
         return _make_session(self)
-
-
-def test_engine_scan_generation_mismatch_releases_lease(monkeypatch):
-    harness = _Harness(checkpoint=None)
-    monkeypatch.setattr(engine, "_session_factory", lambda: harness.session)
-    monkeypatch.setattr(
-        engine, "acquire_lease", lambda *_a, **_k: SimpleNamespace(fencing_token=7)
-    )
-    monkeypatch.setattr(engine, "heartbeat_lease", lambda *_a, **_k: None)
-
-    def _release(_session, **_kwargs):
-        harness.released += 1
-
-    monkeypatch.setattr(engine, "release_lease", _release)
-    provider = SimpleNamespace(fetch_metadata_page=lambda _r, _c: object())
-    monkeypatch.setattr(engine, "build_provider", lambda *_a, **_k: provider)
-
-    def _apply(*_a, **_k):
-        raise ScanGenerationMismatch("newer generation owns the checkpoint")
-
-    monkeypatch.setattr(engine, "apply_metadata_page", _apply)
-
-    result = engine.sync_folder_metadata(
-        harness.account_id, harness.folder_id, worker_id="w-a85", store=object(),
-        execution_origin="foreground",
-    )
-    assert result["status"] == "scan_generation_mismatch"
-    assert harness.released == 1
 
 
 def test_delta_apply_unexpected_error_releases_lease_and_reraises(monkeypatch):

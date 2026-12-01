@@ -1761,9 +1761,9 @@ export interface components {
             inbox_ready: boolean;
             /**
              * Mode
-             * @enum {string}
+             * @constant
              */
-            mode: "delta" | "full";
+            mode: "delta";
             /** Queued Count */
             queued_count: number;
             /** Running Count */

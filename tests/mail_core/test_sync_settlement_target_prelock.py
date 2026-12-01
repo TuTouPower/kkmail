@@ -134,7 +134,6 @@ def test_settle_prelocks_all_targets_of_affected_requests():
                     id=target_id,
                     request_id=request_id,
                     target_key=f"folder:{target_id}",
-                    requested_generation=generation,
                     state="running",
                     created_at=_NOW,
                 )

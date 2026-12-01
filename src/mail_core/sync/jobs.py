@@ -163,7 +163,7 @@ def backoff_seconds(attempts: int) -> int:
     return min(3600, 2**exp)
 
 
-_LINEAGE_PAYLOAD_KEYS = frozenset({"request_id", "parent_request_id", "full", "scan_generation"})
+_LINEAGE_PAYLOAD_KEYS = frozenset({"request_id", "parent_request_id"})
 
 
 def _merge_coalesced_payload(

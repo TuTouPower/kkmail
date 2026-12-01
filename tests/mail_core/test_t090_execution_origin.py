@@ -173,7 +173,6 @@ def test_t090_enqueue_requires_explicit_origin_and_entrypoints_declare_accuratel
         req_bg, created = create_sync_request(
             session,
             client_request_id=f"bg-explicit-{uuid.uuid4().hex}",
-            mode="delta",
             trigger="manual",
             scope={"account_id": str(aid), "background": True},
             account_id=aid,
@@ -399,7 +398,7 @@ def test_t090_background_continuations_rebuilds_and_push_fallback_inherit(monkey
     )
     res_move = remote_push_mod.push_remote_operations(aid, worker_id="w-move", execution_origin=ExecutionOrigin.BACKGROUND)
     assert res_move == {"status": "ok", "pushed": 1, "failed": 0}
-    _assert_job_origin(Session, f"sync-folders:{aid}", ExecutionOrigin.BACKGROUND.value)
+    _assert_job_origin(Session, f"sync:{aid}", ExecutionOrigin.BACKGROUND.value)
     with Session() as session:
         assert session.get(RemoteOperation, op_move_id).status == "done"
         assert session.get(Message, msg_move_id).remote_id == "move-2"
@@ -453,13 +452,19 @@ def test_t090_metadata_and_discovery_background_reschedules_inherit(monkeypatch)
         assert engine_mod.sync_folder_metadata(aid, sent_id, worker_id="w-m", execution_origin="background", max_pages=1)["status"] == want_status
         _clear(meta_dk)
 
-    # 4. sync_folder_metadata full=True and request_id is not None -> reconcile inherits BACKGROUND and binds target
+    # 4. exhausted sync_folder_metadata with request_id -> reconcile inherits BACKGROUND
     with Session() as session:
         session.execute(delete(WorkerJob).where(WorkerJob.account_id == aid))
-        req, _ = create_sync_request(session, client_request_id=f"p097-full-{uuid.uuid4().hex}", mode="full", trigger="manual", scope={"account_id": str(aid), "folder_id": str(sent_id), "background": True}, account_id=aid, folder_id=sent_id)
-        session.commit()
-        scan_gen = uuid.UUID(session.scalar(select(WorkerJob).where(WorkerJob.account_id == aid)).payload["scan_generation"])
+        req, _ = create_sync_request(
+            session,
+            client_request_id=f"p097-meta-{uuid.uuid4().hex}",
+            trigger="manual",
+            scope={"account_id": str(aid), "folder_id": str(sent_id), "background": True},
+            account_id=aid,
+            folder_id=sent_id,
+        )
         req_id = req.id
+        session.commit()
         session.execute(delete(SyncRequestTargetJob))
         session.execute(delete(WorkerJob).where(WorkerJob.account_id == aid))
         session.commit()
@@ -469,12 +474,9 @@ def test_t090_metadata_and_discovery_background_reschedules_inherit(monkeypatch)
         "build_provider",
         lambda *_a, **_k: type("_DoneMP", (), {"fetch_metadata_page": staticmethod(lambda _r, _c: MetadataPage(items=[], next_cursor={"modseq": 9}, exhausted=True))})(),
     )
-    assert engine_mod.sync_folder_metadata(aid, sent_id, worker_id="w-full", execution_origin="background", full=True, scan_generation=scan_gen, request_id=req_id)["exhausted"] is True
+    assert engine_mod.sync_folder_metadata(aid, sent_id, worker_id="w-full", execution_origin="background", request_id=req_id)["exhausted"] is True
     for dk in (f"reconcile:{aid}:{sent_id}", f"delta:{aid}:{sent_id}", f"archive_mime_batch:{aid}"):
         _assert_job_origin(Session, dk, ExecutionOrigin.BACKGROUND.value)
-    with Session() as session:
-        target = session.scalar(select(SyncRequestTarget).where(SyncRequestTarget.request_id == req_id))
-        assert target is not None and session.scalar(select(SyncRequestTargetJob).where(SyncRequestTargetJob.target_id == target.id, SyncRequestTargetJob.phase == "reconcile")) is not None
 
 
 def test_t090_push_remote_operations_retries_and_followup_inherit(monkeypatch):

@@ -68,7 +68,6 @@ def _seed_request(Session, *, link_status: str):
                 id=target_id,
                 request_id=request_id,
                 target_key=f"folder:{uuid.uuid4().hex}",
-                requested_generation=uuid.uuid4(),
                 state="queued",
                 created_at=_NOW,
             )

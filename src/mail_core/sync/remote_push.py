@@ -11,7 +11,11 @@ from typing import Any
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from mail_core.mail.application.remote_ops import mark_remote_operation, reclaim_stale_in_progress
+from mail_core.mail.application.remote_ops import (
+    mark_outcome_unknown,
+    mark_remote_operation,
+    reclaim_stale_in_progress,
+)
 from mail_core.mail.domain.enums import (
     ExecutionOrigin,
     JobStatus,
@@ -28,6 +32,7 @@ from mail_core.providers.connection_slots import (
     is_capacity_error,
 )
 from mail_core.providers.factory import build_provider
+from mail_core.providers.remote_writeback import normalize_op_type
 from mail_core.security.credentials import CredentialStore, get_credential_store
 from mail_core.sync.jobs import enqueue_job
 from mail_core.sync.leases import (
@@ -44,6 +49,10 @@ from mail_core.sync.remote_push_errors import (
     is_rate_limited_error,
     is_transient_error,
     resolve_push_op_failure as _resolve_push_op_failure,
+)
+from mail_core.sync.remote_op_reconcile import (
+    UNKNOWN_RECONCILE_AFTER,
+    reconcile_unknown_remote_operations,
 )
 from mail_core.sync.remote_push_move import (
     RemoteIdentityConflict,
@@ -125,6 +134,9 @@ def _acquire_and_fetch_pending_ops(
             lease = acquire_lease(session, account_id=account_id, owner_id=worker_id, ttl=lease_ttl)
         except LeaseBusy:
             return {"status": "lease_busy"}
+        reconciled = reconcile_unknown_remote_operations(session, account_id=account_id)
+        if reconciled:
+            log.info("reconciled %s unknown remote operation outcome(s)", reconciled)
         reclaimed = reclaim_stale_in_progress(session, older_than=timedelta(minutes=15), limit=limit)
         if reclaimed:
             log.info("reclaimed %s stale in_progress remote op(s)", reclaimed)
@@ -158,14 +170,7 @@ def _acquire_and_fetch_pending_ops(
 
 def _finish_empty_push_work(ctx: _PushContext) -> dict[str, Any]:
     with ctx.session_factory() as session:
-        next_due = session.scalar(
-            select(func.min(RemoteOperation.next_attempt_at))
-            .where(RemoteOperation.account_id == ctx.account_id)
-            .where(RemoteOperation.status == RemoteOperationStatus.PENDING.value)
-            .where(RemoteOperation.next_attempt_at.is_not(None))
-        )
-        if next_due is not None:
-            _enqueue_followup_push(session, account_id=ctx.account_id, origin=ctx.origin, run_after=next_due)
+        _enqueue_push_followup(session, account_id=ctx.account_id, origin=ctx.origin)
         try:
             release_lease(session, account_id=ctx.account_id, owner_id=ctx.worker_id, fencing_token=ctx.fencing)
             session.commit()
@@ -177,9 +182,10 @@ def _finish_empty_push_work(ctx: _PushContext) -> dict[str, Any]:
 def _claim_ops_in_progress(
     ctx: _PushContext,
     work: list[tuple[uuid.UUID, str, dict]],
-) -> tuple[dict[uuid.UUID, dict], dict[uuid.UUID, Any]] | None:
+) -> tuple[dict[uuid.UUID, dict], dict[uuid.UUID, Any], dict[uuid.UUID, int]] | None:
     claimed_desired: dict[uuid.UUID, dict] = {}
     claimed_updated_at: dict[uuid.UUID, Any] = {}
+    claimed_attempts: dict[uuid.UUID, int] = {}
     with ctx.session_factory() as session:
         try:
             assert_fencing(session, account_id=ctx.account_id, fencing_token=ctx.fencing)
@@ -192,6 +198,7 @@ def _claim_ops_in_progress(
                 mark_remote_operation(session, op, status=RemoteOperationStatus.IN_PROGRESS)
                 claimed_desired[op_id] = dict(op.desired_state or {})
                 claimed_updated_at[op_id] = op.updated_at
+                claimed_attempts[op_id] = int(op.attempts or 0)
 
         try:
             heartbeat_lease(
@@ -205,7 +212,7 @@ def _claim_ops_in_progress(
             session.rollback()
             return None
         session.commit()
-    return claimed_desired, claimed_updated_at
+    return claimed_desired, claimed_updated_at, claimed_attempts
 
 
 def _resolve_batch_trash_folder(
@@ -253,41 +260,28 @@ def _build_provider_items(
     return items, valid_items, pre_failed_results
 
 
-def _defer_ops_for_capacity(
-    ctx: _PushContext,
-    claimed_desired: dict[uuid.UUID, dict],
-    exc: BaseException,
-) -> dict[str, Any]:
-    delay = float(getattr(exc, "retry_after_seconds", None) or get_capacity_retry_seconds())
-    next_attempt = datetime.now(timezone.utc) + timedelta(seconds=delay)
-    with ctx.session_factory() as session:
-        try:
-            assert_fencing(session, account_id=ctx.account_id, fencing_token=ctx.fencing)
-        except FencingMismatch:
-            return {"status": "fencing_mismatch", "pushed": 0, "failed": 0}
-        for op_id in claimed_desired:
-            op = session.get(RemoteOperation, op_id, with_for_update=True)
-            if op is not None and op.status == RemoteOperationStatus.IN_PROGRESS.value:
-                mark_remote_operation(
-                    session, op, status=RemoteOperationStatus.PENDING, error=None, next_attempt_at=next_attempt
-                )
-                op.attempts = max(0, int(op.attempts) - 1)
-        followup = _enqueue_followup_push(session, account_id=ctx.account_id, origin=ctx.origin, run_after=next_attempt)
-        # The executing job carries the same dedupe key, so the followup
-        # usually coalesces into its _queue_next. Settlement must know,
-        # otherwise it strips the coalesced followup when marking the job
-        # DONE and leaves the op PENDING with no executable job.
-        followup_coalesced = followup.status == JobStatus.CLAIMED.value
-        _release_lease_quietly(session, account_id=ctx.account_id, worker_id=ctx.worker_id, fencing=ctx.fencing)
-        session.commit()
-    return {
-        "status": "capacity_unavailable",
-        "retry_after": delay,
-        "followup_scheduled": True,
-        "followup_coalesced": followup_coalesced,
-        "pushed": 0,
-        "failed": 0,
-    }
+@dataclass
+class _ChunkOutcome:
+    """Per-item result classification for one bounded push run.
+
+    ``results`` holds definitive provider outcomes, ``unknown_ids`` items whose
+    chunk raised after dispatch (the side effect may have landed), and
+    ``unexecuted_ids`` items from later chunks that were never handed to the
+    provider.
+    """
+
+    results: dict[Any, Any]
+    unknown_ids: set[Any]
+    retry_ids: set[Any]
+    unexecuted_ids: set[Any]
+    batch_exc: Exception | None = None
+    fencing_lost: bool = False
+    capacity: bool = False
+
+
+def _is_idempotent_retry(item: Any) -> bool:
+    """Whether replaying this op after an unknown outcome is harmless."""
+    return normalize_op_type(item.op_type) in ("mark_read", "set_flag")
 
 
 def _heartbeat_between_chunks(ctx: _PushContext) -> bool:
@@ -311,11 +305,47 @@ def _heartbeat_between_chunks(ctx: _PushContext) -> bool:
 
 def _apply_provider_chunk(provider: Any, chunk: list[Any], results_map: dict[Any, Any]) -> None:
     if hasattr(provider, "apply_remote_operations"):
-        results_seq = provider.apply_remote_operations(chunk)
-        results_map.update({res[0]: res[1] for res in results_seq})
+        # Consume incrementally: a provider may yield some definitive results
+        # before raising on a later item. Those results must survive (t108).
+        for op_id, result in provider.apply_remote_operations(chunk):
+            results_map[op_id] = result
     else:
         for item in chunk:
             results_map[item.op_id] = provider.apply_remote_operation(item.op_type, item.desired_state)
+
+
+def _chunk_failure_outcome(
+    results_map: dict[Any, Any],
+    *,
+    chunk: list[Any],
+    remaining: list[Any],
+    exc: Exception,
+) -> _ChunkOutcome:
+    failure = StructuredFailure.from_exception(exc)
+    log.error("remote push batch failed: %s", failure)
+    if is_capacity_error(exc):
+        # Capacity is a pre-dispatch control failure: nothing in this batch
+        # was sent. Defer it together with the untouched tail.
+        return _ChunkOutcome(
+            results=results_map,
+            unknown_ids=set(),
+            retry_ids=set(),
+            unexecuted_ids={
+                item.op_id for item in chunk + remaining if item.op_id not in results_map
+            },
+            batch_exc=exc,
+            capacity=True,
+        )
+    pending = [item for item in chunk if item.op_id not in results_map]
+    # A move/trash may already have landed; keep it IN_PROGRESS for
+    # reconciliation. Idempotent flag writes are safe to replay.
+    return _ChunkOutcome(
+        results=results_map,
+        unknown_ids={item.op_id for item in pending if not _is_idempotent_retry(item)},
+        retry_ids={item.op_id for item in pending if _is_idempotent_retry(item)},
+        unexecuted_ids={item.op_id for item in remaining},
+        batch_exc=exc,
+    )
 
 
 def _execute_provider_chunks(
@@ -324,26 +354,31 @@ def _execute_provider_chunks(
     provider: Any,
     valid_items: list[Any],
     initial_results: dict[Any, Any],
-) -> tuple[dict[Any, Any], Exception | None]:
+) -> _ChunkOutcome:
     results_map: dict[Any, Any] = dict(initial_results)
-    if not valid_items:
-        return results_map, None
-
     chunk_size = 100
-    caught_batch_exc: Exception | None = None
     for i in range(0, len(valid_items), chunk_size):
         chunk = valid_items[i : i + chunk_size]
+        remaining = valid_items[i + chunk_size :]
         try:
             _apply_provider_chunk(provider, chunk, results_map)
         except Exception as exc:  # noqa: BLE001
-            caught_batch_exc = exc
-            failure = StructuredFailure.from_exception(exc)
-            log.error("remote push batch failed: %s", failure)
-            break
+            return _chunk_failure_outcome(
+                results_map, chunk=chunk, remaining=remaining, exc=exc
+            )
 
-        if i + chunk_size < len(valid_items) and not _heartbeat_between_chunks(ctx):
-            break
-    return results_map, caught_batch_exc
+        if remaining and not _heartbeat_between_chunks(ctx):
+            # Fencing is gone: stop dispatching immediately. The expired
+            # executor must not write back; every item stays IN_PROGRESS and
+            # the unexecuted tail is known not to have been sent.
+            return _ChunkOutcome(
+                results=results_map,
+                unknown_ids=set(),
+                retry_ids=set(),
+                unexecuted_ids={item.op_id for item in remaining},
+                fencing_lost=True,
+            )
+    return _ChunkOutcome(results=results_map, unknown_ids=set(), retry_ids=set(), unexecuted_ids=set())
 
 
 def _compute_retry_schedule(
@@ -389,21 +424,16 @@ def _resolve_settlement_outcome(
     *,
     ctx: _PushContext,
     item: Any,
-    caught_batch_exc: Exception | None,
     results_map: dict[Any, Any],
 ) -> tuple[bool, StructuredFailure | str | None, dict]:
     from mail_core.providers.base import RemoteOperationResult
 
-    if caught_batch_exc is not None:
-        failure = StructuredFailure.from_exception(caught_batch_exc)
-        result = RemoteOperationResult(success=False, error=failure.format(), failure=failure)
-    else:
-        result = results_map.get(item.op_id) or RemoteOperationResult(
-            success=False, error="operation unhandled in provider batch"
-        )
+    result = results_map.get(item.op_id) or RemoteOperationResult(
+        success=False, error="operation unhandled in provider batch"
+    )
 
     ok = bool(result.success)
-    err = _resolve_push_op_failure(caught_batch_exc, result)
+    err = _resolve_push_op_failure(None, result)
     remote_state = getattr(result, "remote_state", {}) or {}
     if ok:
         try:
@@ -421,6 +451,39 @@ def _resolve_settlement_outcome(
     return ok, err, remote_state
 
 
+def _claim_still_current(
+    op: RemoteOperation,
+    *,
+    claimed_desired: dict[uuid.UUID, dict],
+    claimed_updated_at: dict[uuid.UUID, Any],
+    claimed_attempts: dict[uuid.UUID, int],
+    op_id: uuid.UUID,
+) -> bool:
+    return (
+        op.status == RemoteOperationStatus.IN_PROGRESS.value
+        and dict(op.desired_state or {}) == claimed_desired[op_id]
+        and op.updated_at == claimed_updated_at[op_id]
+        and int(op.attempts or 0) == claimed_attempts[op_id]
+    )
+
+
+def _release_stale_claim(
+    op: RemoteOperation,
+    *,
+    claimed_attempts: dict[uuid.UUID, int],
+    op_id: uuid.UUID,
+) -> None:
+    """Requeue our own claim after a desired-state change.
+
+    A newer *claim* increments ``attempts`` and owns the row; it is left
+    untouched. Only the row this execution claimed returns to PENDING so the
+    coalesced desired state is pushed again.
+    """
+    if op.status == RemoteOperationStatus.IN_PROGRESS.value and int(op.attempts or 0) == claimed_attempts.get(op_id):
+        op.status = RemoteOperationStatus.PENDING.value
+        op.next_attempt_at = None
+
+
 def _settle_single_push_op(
     session: Session,
     *,
@@ -428,27 +491,29 @@ def _settle_single_push_op(
     item: Any,
     claimed_desired: dict[uuid.UUID, dict],
     claimed_updated_at: dict[uuid.UUID, Any],
+    claimed_attempts: dict[uuid.UUID, int],
     results_map: dict[Any, Any],
-    caught_batch_exc: Exception | None,
 ) -> tuple[int, int]:
     op_id = item.op_id
     op = session.get(RemoteOperation, op_id, with_for_update=True)
     if op is None:
         return 0, 0
 
-    # CAS check: must still be IN_PROGRESS and desired_state / revision must match what was claimed
-    cas_mismatch = (
-        op.status != RemoteOperationStatus.IN_PROGRESS.value
-        or dict(op.desired_state or {}) != claimed_desired[op_id]
-        or op.updated_at != claimed_updated_at[op_id]
-    )
-    if cas_mismatch:
-        log.info("remote op %s modified during push; preserving PENDING and reenqueuing push", op_id)
-        op.status = RemoteOperationStatus.PENDING.value
+    # A newer claimant/revision owns this row now: never clear its state with
+    # an old execution's result.
+    if not _claim_still_current(
+        op,
+        claimed_desired=claimed_desired,
+        claimed_updated_at=claimed_updated_at,
+        claimed_attempts=claimed_attempts,
+        op_id=op_id,
+    ):
+        log.info("remote op %s changed during push; preserving the newer claim", op_id)
+        _release_stale_claim(op, claimed_attempts=claimed_attempts, op_id=op_id)
         return 0, 0
 
     ok, err, remote_state = _resolve_settlement_outcome(
-        session, ctx=ctx, item=item, caught_batch_exc=caught_batch_exc, results_map=results_map
+        session, ctx=ctx, item=item, results_map=results_map
     )
     if ok:
         applied = mark_remote_operation(
@@ -460,16 +525,55 @@ def _settle_single_push_op(
         )
         if applied:
             return 1, 0
-        op.status = RemoteOperationStatus.PENDING.value
+        if op.status == RemoteOperationStatus.IN_PROGRESS.value:
+            op.status = RemoteOperationStatus.PENDING.value
         return 0, 0
 
     _schedule_retry_or_fail(
-        session, op=op, err=err, remote_state=remote_state, caught_batch_exc=caught_batch_exc
+        session, op=op, err=err, remote_state=remote_state, caught_batch_exc=None
     )
     return 0, 1
 
 
-def _enqueue_push_followup(session: Session, *, account_id: uuid.UUID, origin: ExecutionOrigin) -> None:
+def _defer_unexecuted(
+    session: Session,
+    *,
+    op: RemoteOperation,
+    exc: Exception,
+    capacity: bool,
+) -> None:
+    """Return a never-sent item to PENDING with the failure's retry hint."""
+    if capacity:
+        delay = float(getattr(exc, "retry_after_seconds", None) or get_capacity_retry_seconds())
+        error: StructuredFailure | str | None = None
+    else:
+        hint = getattr(exc, "retry_after_seconds", None)
+        failure = StructuredFailure.from_exception(exc)
+        if hint is None:
+            hint = failure.retry_after_s
+        if hint is not None:
+            delay = max(1.0, min(float(hint), 86400.0))
+        elif is_rate_limited_error(exc):
+            delay = get_retry_after_seconds(exc, fallback=60.0)
+        else:
+            delay = float(min(3600, 2 ** max(0, int(op.attempts) - 1)))
+        error = failure
+    next_attempt = datetime.now(timezone.utc) + timedelta(seconds=delay)
+    mark_remote_operation(
+        session,
+        op,
+        status=RemoteOperationStatus.PENDING,
+        error=error,
+        next_attempt_at=next_attempt,
+    )
+    # The claim incremented attempts even though this item never ran; a failed
+    # earlier chunk must not consume the item's retry budget.
+    op.attempts = max(0, int(op.attempts) - 1)
+
+
+def _enqueue_push_followup(
+    session: Session, *, account_id: uuid.UUID, origin: ExecutionOrigin
+) -> Any | None:
     now_check = datetime.now(timezone.utc)
     immediate_pending = session.scalar(
         select(func.count(RemoteOperation.id))
@@ -483,8 +587,7 @@ def _enqueue_push_followup(session: Session, *, account_id: uuid.UUID, origin: E
         )
     )
     if immediate_pending and immediate_pending > 0:
-        _enqueue_followup_push(session, account_id=account_id, origin=origin)
-        return
+        return _enqueue_followup_push(session, account_id=account_id, origin=origin)
 
     next_due = session.scalar(
         select(func.min(RemoteOperation.next_attempt_at))
@@ -492,8 +595,78 @@ def _enqueue_push_followup(session: Session, *, account_id: uuid.UUID, origin: E
         .where(RemoteOperation.status == RemoteOperationStatus.PENDING.value)
         .where(RemoteOperation.next_attempt_at.is_not(None))
     )
+    next_unknown = session.scalar(
+        select(func.min(RemoteOperation.updated_at))
+        .where(RemoteOperation.account_id == account_id)
+        .where(RemoteOperation.status == RemoteOperationStatus.IN_PROGRESS.value)
+        .where(RemoteOperation.op_type.in_(("move", "trash")))
+    )
+    if next_unknown is not None:
+        unknown_due = next_unknown + UNKNOWN_RECONCILE_AFTER
+        next_due = unknown_due if next_due is None else min(next_due, unknown_due)
     if next_due is not None:
-        _enqueue_followup_push(session, account_id=account_id, origin=origin, run_after=next_due)
+        return _enqueue_followup_push(session, account_id=account_id, origin=origin, run_after=next_due)
+    return None
+
+
+def _settle_claimed_item(
+    session: Session,
+    *,
+    ctx: _PushContext,
+    item: Any,
+    claimed_desired: dict[uuid.UUID, dict],
+    claimed_updated_at: dict[uuid.UUID, Any],
+    claimed_attempts: dict[uuid.UUID, int],
+    outcome: _ChunkOutcome,
+) -> tuple[int, int]:
+    op_id = item.op_id
+    op = session.get(RemoteOperation, op_id, with_for_update=True)
+    if op is None:
+        return 0, 0
+    current = _claim_still_current(
+        op,
+        claimed_desired=claimed_desired,
+        claimed_updated_at=claimed_updated_at,
+        claimed_attempts=claimed_attempts,
+        op_id=op_id,
+    )
+    if not current:
+        _release_stale_claim(op, claimed_attempts=claimed_attempts, op_id=op_id)
+    if op_id in outcome.unknown_ids:
+        if current:
+            failure = (
+                StructuredFailure.from_exception(outcome.batch_exc)
+                if outcome.batch_exc is not None
+                else None
+            )
+            mark_outcome_unknown(session, op, failure)
+        return 0, 0
+    if op_id in outcome.retry_ids:
+        if current:
+            exc = outcome.batch_exc or RuntimeError("remote push dispatch stopped")
+            _schedule_retry_or_fail(
+                session,
+                op=op,
+                err=StructuredFailure.from_exception(exc),
+                remote_state={},
+                caught_batch_exc=exc,
+            )
+            return 0, 1
+        return 0, 0
+    if op_id in outcome.unexecuted_ids:
+        if current:
+            exc = outcome.batch_exc or RuntimeError("remote push dispatch stopped")
+            _defer_unexecuted(session, op=op, exc=exc, capacity=outcome.capacity)
+        return 0, 0
+    return _settle_single_push_op(
+        session,
+        ctx=ctx,
+        item=item,
+        claimed_desired=claimed_desired,
+        claimed_updated_at=claimed_updated_at,
+        claimed_attempts=claimed_attempts,
+        results_map=outcome.results,
+    )
 
 
 def _settle_push_results(
@@ -502,36 +675,59 @@ def _settle_push_results(
     items: list[Any],
     claimed_desired: dict[uuid.UUID, dict],
     claimed_updated_at: dict[uuid.UUID, Any],
-    results_map: dict[Any, Any],
-    caught_batch_exc: Exception | None,
+    claimed_attempts: dict[uuid.UUID, int],
+    outcome: _ChunkOutcome,
 ) -> dict[str, Any]:
+    if outcome.fencing_lost:
+        # The remote outcome of everything dispatched is unknown and the lease
+        # no longer belongs to this executor; leave every row IN_PROGRESS for
+        # reconciliation and do not write back.
+        return {"status": "fencing_mismatch", "pushed": 0, "failed": 0}
+
     pushed = 0
     failed = 0
     with ctx.session_factory() as session:
         try:
             assert_fencing(session, account_id=ctx.account_id, fencing_token=ctx.fencing)
         except FencingMismatch:
-            # AC-009: Side effect may have landed remotely; leave IN_PROGRESS for reconcile.
             return {"status": "fencing_mismatch", "pushed": 0, "failed": 0}
 
         for item in items:
-            pushed_delta, failed_delta = _settle_single_push_op(
+            pushed_delta, failed_delta = _settle_claimed_item(
                 session,
                 ctx=ctx,
                 item=item,
                 claimed_desired=claimed_desired,
                 claimed_updated_at=claimed_updated_at,
-                results_map=results_map,
-                caught_batch_exc=caught_batch_exc,
+                claimed_attempts=claimed_attempts,
+                outcome=outcome,
             )
             pushed += pushed_delta
             failed += failed_delta
 
-        _enqueue_push_followup(session, account_id=ctx.account_id, origin=ctx.origin)
+        followup = _enqueue_push_followup(session, account_id=ctx.account_id, origin=ctx.origin)
+        followup_scheduled = followup is not None
+        followup_coalesced = bool(
+            followup_scheduled and followup.status == JobStatus.CLAIMED.value
+        )
         _release_lease_quietly(session, account_id=ctx.account_id, worker_id=ctx.worker_id, fencing=ctx.fencing)
         session.commit()
 
-    return {"status": "ok", "pushed": pushed, "failed": failed}
+    result: dict[str, Any] = {"status": "ok", "pushed": pushed, "failed": failed}
+    if outcome.capacity:
+        exc = outcome.batch_exc
+        result = {
+            "status": "capacity_unavailable",
+            "retry_after": float(getattr(exc, "retry_after_seconds", None) or get_capacity_retry_seconds()),
+            "followup_scheduled": followup_scheduled,
+            "followup_coalesced": followup_coalesced,
+            "pushed": pushed,
+            "failed": failed,
+        }
+    elif outcome.batch_exc is not None:
+        result["followup_scheduled"] = followup_scheduled
+        result["followup_coalesced"] = followup_coalesced
+    return result
 
 
 def push_remote_operations(
@@ -546,13 +742,16 @@ def push_remote_operations(
 ) -> dict:
     """Push pending remote ops in batches with per-op isolation and fencing *before* side effects.
 
-    Batch execution (t064):
-    1. assert fencing in a short TX and mark all batch operations ``in_progress``
-    2. call provider.apply_remote_operations with all items
-    3. assert fencing again before recording done/failed per operation with revision CAS
+    Execution settles each item on its own evidence (t108):
 
-    If fencing is lost after the network call, operations stay ``in_progress`` for
-    reconcile; no operation is marked DONE.
+    1. assert fencing in a short TX and mark all batch operations ``in_progress``;
+    2. dispatch bounded chunks (100) and keep every definitive per-item result;
+    3. classify the rest as *sent but outcome unknown* (the raising chunk,
+       left IN_PROGRESS for reconciliation) or *definitely unexecuted* (later
+       chunks, returned to PENDING with a retry delay);
+    4. fencing loss stops dispatch immediately and forbids write-back.
+
+    A capacity error never requeues items that already succeeded.
     """
     origin = normalize_execution_origin(execution_origin)
     session_factory = _get_session_factory()
@@ -578,7 +777,7 @@ def push_remote_operations(
     claimed = _claim_ops_in_progress(ctx, work)
     if claimed is None:
         return {"status": "fencing_mismatch", "pushed": 0, "failed": 0}
-    claimed_desired, claimed_updated_at = claimed
+    claimed_desired, claimed_updated_at, claimed_attempts = claimed
 
     real_trash = _resolve_batch_trash_folder(ctx, work)
     items, valid_items, pre_failed_results = _build_provider_items(work, claimed_desired, real_trash)
@@ -586,26 +785,52 @@ def push_remote_operations(
     try:
         provider = build_provider(account_snapshot, store or get_credential_store(), traffic_class=traffic_class)
     except CAPACITY_ERRORS as exc:
-        return _defer_ops_for_capacity(ctx, claimed_desired, exc)
-    except Exception:
-        with session_factory() as session:
-            _release_lease_quietly(session, account_id=account_id, worker_id=worker_id, fencing=fencing)
-            session.commit()
+        # Nothing was dispatched: every claimed item is definitely unexecuted.
+        return _settle_push_results(
+            ctx,
+            items=items,
+            claimed_desired=claimed_desired,
+            claimed_updated_at=claimed_updated_at,
+            claimed_attempts=claimed_attempts,
+            outcome=_ChunkOutcome(
+                results=pre_failed_results,
+                unknown_ids=set(),
+                retry_ids=set(),
+                unexecuted_ids={item.op_id for item in valid_items},
+                batch_exc=exc,
+                capacity=True,
+            ),
+        )
+    except Exception as exc:
+        # Provider construction failed before any item was dispatched: every
+        # claimed item is definitely unexecuted. Settle them back to PENDING
+        # (with retry delay) before letting the job failure propagate.
+        _settle_push_results(
+            ctx,
+            items=items,
+            claimed_desired=claimed_desired,
+            claimed_updated_at=claimed_updated_at,
+            claimed_attempts=claimed_attempts,
+            outcome=_ChunkOutcome(
+                results=pre_failed_results,
+                unknown_ids=set(),
+                retry_ids=set(),
+                unexecuted_ids={item.op_id for item in valid_items},
+                batch_exc=exc,
+            ),
+        )
         raise
 
-    results_map, caught_batch_exc = _execute_provider_chunks(
+    outcome = _execute_provider_chunks(
         ctx, provider=provider, valid_items=valid_items, initial_results=pre_failed_results
     )
-    if caught_batch_exc is not None and is_capacity_error(caught_batch_exc):
-        return _defer_ops_for_capacity(ctx, claimed_desired, caught_batch_exc)
-
     return _settle_push_results(
         ctx,
         items=items,
         claimed_desired=claimed_desired,
         claimed_updated_at=claimed_updated_at,
-        results_map=results_map,
-        caught_batch_exc=caught_batch_exc,
+        claimed_attempts=claimed_attempts,
+        outcome=outcome,
     )
 
 

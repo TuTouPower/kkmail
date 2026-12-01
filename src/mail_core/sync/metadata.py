@@ -282,7 +282,6 @@ def apply_metadata_page(
     folder_id: uuid.UUID,
     fencing_token: int,
     page: MetadataPage,
-    scan_generation: uuid.UUID | None = None,
     label_view_folders: dict[str, uuid.UUID] | None = None,
 ) -> MetadataApplyResult:
     """Network I/O must happen *before* this call. Writes + cursor share one TX."""
@@ -386,7 +385,6 @@ def apply_metadata_page(
         history_id=cursor.get("historyId") or cursor.get("history_id"),
         delta_link=cursor.get("delta_link"),
         full_scan_complete=page.exhausted,
-        scan_generation=scan_generation,
     )
     session.flush()
     return MetadataApplyResult(upserted=len(items), exhausted=page.exhausted, cursor=cursor)

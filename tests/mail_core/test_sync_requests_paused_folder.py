@@ -118,7 +118,6 @@ def test_sync_request_for_paused_virtual_folder_completes_with_zero_targets():
         req, created = create_sync_request(
             session,
             client_request_id="p060-paused-virtual",
-            mode="full",
             trigger="navigation",
             scope={"account_id": str(account_id), "folder_id": str(important_id)},
             account_id=account_id,

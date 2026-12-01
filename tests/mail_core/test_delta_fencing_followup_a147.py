@@ -44,7 +44,6 @@ class _Harness:
             history_id=None,
             delta_link=None,
             uidvalidity=None,
-            scan_generation=None,
         )
         self.enqueued = []
 

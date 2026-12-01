@@ -1,7 +1,7 @@
 ---
 slug: mail_sync_and_storage
 status: active
-tasks: [t001, t026, t035, t036, t037, t041, t042, t043, t051, t052, t056, t074, t075, t077, t082, t086, t087, t088, t089, t090, t091, t092, t094, t095, t096, t097, t098, t099, t100, t102, t107, t109]
+tasks: [t001, t026, t035, t036, t037, t041, t042, t043, t051, t052, t056, t074, t075, t077, t082, t086, t087, t088, t089, t090, t091, t092, t094, t095, t096, t097, t098, t099, t100, t102, t107, t108, t109]
 ---
 # 邮件增量同步、MIME解析与分块加密存储技术规范 (Mail Sync, Parsing & Storage Specification)
 
@@ -50,10 +50,11 @@ ______________________________________________________________________
     - 不可达端点由进程级 `EndpointBulkhead`（按 `(proxy_safe_key, host, port)` 索引，仅统计建连阶段传输超时/不可达失败）提供有界负缓存冷却与单探针半开恢复；冷却窗口内并发请求在获取全局连接槽位前即快速失败并立即释放预算，避免同一受阻服务商的多账号重试耗尽槽位饿死其余健康账号；
     - 容量不足时任务通过 `reschedule_job` 延后执行，不计入失败重试次数。
 3. **执行跟踪与孤儿清理**：
-    - 同步作业持有唯一的执行代际 UUID，请求通过关联表绑定具体代次；
-    - 孤儿任务由后台 Reaper 定期收敛，全量扫描通过 `scan_generation` 防止半扫描引发误删。
+    - 同步请求目标只绑定真实存在的 WorkerJob 行；重试/回收复用同一行，认领期间到达的新请求在完成时为后继迁移链接；
+    - 无基线或 `full_scan_complete=false` 的目录由元数据发现链建立基线，只有完整扫描耗尽后才允许 reconcile 删除收敛；游标失效经保护机制清空检查点后重建，不存在独立的 full-scan 请求或代际状态机（t108）。
 4. **增量同步水位权威与瞬态队列生命周期**（t094）：`sync_checkpoints.last_delta_settled_at` 是周期收件箱增量轮询的唯一调度水位，表示最近一次 delta 执行链结算时间（成功、跳过、重试耗尽均推进；续页、限流、容量延期、游标失效转重建、失锁等中间态不推进），以单调推进保证过期执行晚提交也不能回退水位；三状态首次排期契约为「无完整基线或重建中不排 delta（由元数据发现链建立基线）、基线就绪且水位为空时立即到期、水位已置按轮询间隔判定」；周期调度不再读取 `worker_jobs` 终态历史（消除全表扫描），仅以活跃态任务做去重。终态 `worker_jobs` 与已发布 `outbox` 为瞬态传输缓冲，默认保留 24h（代码常量，无产品级开关），回收仅删除已发布连续前缀并原子推进 `pruned_through_seq`，SSE/分发游标落后窗口触发 `resync`；终态任务若其 link 仍关联未结算的同步请求目标则暂不回收，避免重聚合丢失失败结果；大批量回收后按需 `ANALYZE`，并洗净 `from_text` 上重复的 GIN 三元组索引，仅保留 ORM 声明的唯一索引。
-5. **单机运行时资源收敛、巡检探针边界与启动迁移锁释放**（t095, t096）：单机自托管默认以单进程嵌入式编排（`docker-compose.embedded.yml`，API + 内嵌 Worker，进程先迁移后启动），分布式双进程为可选 profile，两种形态互斥、共享数据卷；连接池、IDLE 配额、执行槽位（`total_slots`、`background_start_slot`）均由 `mail_core/runtime_budget.py` 单一来源派生（单机默认 4/4 池、8 IDLE 配额、8 执行槽位、2 前台保留起点），并为 API/后台/维护/LISTEN 直连预留。启动迁移 `run_migrations()` 在执行任何写转换或 Alembic 升级前先结束只读检查事务并销毁 `check_engine`，避免只读检查事务持有 `AccessShareLock` 与后续 DDL `AccessExclusiveLock` 自死锁。全夹巡检以账号级门禁统一：首个账号级传输/认证失败写账号级 patrol 冷却并短路本轮剩余目录（同轮被短路目录仅跳过，既不写入 `folder_patrol_status` 也不累加失败计数；冷却过期后恢复探测成功即清除冷却）。巡检运行状态自 t097 起由独立 `account_patrol_state` 表持有（不再写 `Account.config`）：Provider 构建按账号结算，同轮同账号至多构建一次，构建失败只产生一次账号级结算且零目录写入、零 STATUS；实际目录探测独立记账，只有被探测的目录更新其 `folder_patrol_status`；冷却与半开租约同表存放，半开认领以唯一租约标识做 CAS 抢占、允许到期重领，结算按租约标识 fencing，过期持有者的晚到结果不得清除或覆盖新租约，当前持有者在本轮所选目录处理完成后才清除已恢复账号的冷却；存量 `account.config` 中的旧冷却键由迁移 `20261129_0009` 一次性搬入新表并移除；巡检自有事务只覆盖短时 DB 操作，只读事务与半开认领事务均在 Provider 构建与 STATUS 网络调用前结束，巡检期间的账号配置编辑可正常保存。后台传输失败继续隔离（t090）不污染 `connectivity_state`，巡检 AUTH 在租约接受冷却结算后，于同一事务失效凭据并停用同步，失去结算权的晚到 AUTH 仅记对应目录失败（t102）；单目录错误只影响该目录，共享端点其他账号不受牵连。探针与业务读解耦：`/ready` 全走 Core Connection（`AUTOCOMMIT`，无 ORM Session/ROLLBACK）且只缓存 worker 信号（短 TTL，DB/schema/LISTEN 每次读新值、断开立即失效），Worker 主循环刷新存活戳（未显式配置 `MAIL_CORE_LIVENESS_STAMP` 且已设 `MAIL_CORE_DATA_DIR` 时默认置于数据目录 `worker-liveness.json` 供容器与侧车隔离探测），`/ready` 仅在显式配置戳路径或嵌入式 Worker 启用（`MAIL_CORE_EMBEDDED_WORKER != "0"`）时校验本地戳，分布式 API 不受宿主 `/tmp` 残留影响；三类 healthcheck interval 统一 30s；仅独立心跳等可丢弃状态允许异步提交，邮件/checkpoint/Outbox/同步请求结算及带远端副作用的业务事务保持同步提交。
+5. **同步写路径原子性、锁序与后台目录发现键收口**（t108）：远程推送按逐项 provider 结果结算，已成功分片保持 DONE 并持久化 move/trash 本地状态；批量异常区分“已发出但结果未知”（move/trash 保持 IN_PROGRESS，带未知标记并由推送租约内的本地状态对账器在宽限期后结算（已反映→DONE，未变化→PENDING），不盲目重放）与“明确未执行”（回到 PENDING 并按 retry_after/指数退避重试）；容量异常只 defer 未执行项，不重排已成功项；fencing 丢失立即停止发送且过期执行者不回写。请求目标先锁后链的统一原语（Target→Link）覆盖 `complete_job`、`fail_open_targets`、`converge_stalled_targets`、`reset_links_for_job` 等入口，等待后继的 waiting-only target 也先锁 target 再更新 link。账户级文件夹发现统一使用 `sync:{account_id}` 去重键（用户同步、账号初始化、恢复 sweep、远程 move 兜底），`lease_busy` 带 followup 且不消耗失败预算；`sync_account_folders` / `sync_folder_metadata` 收尾写库异常时在独立事务释放 lease 后原样抛出，释放失败不掩盖原异常，旧 lease 所有者不释放新 lease。
+6. **单机运行时资源收敛、巡检探针边界与启动迁移锁释放**（t095, t096）：单机自托管默认以单进程嵌入式编排（`docker-compose.embedded.yml`，API + 内嵌 Worker，进程先迁移后启动），分布式双进程为可选 profile，两种形态互斥、共享数据卷；连接池、IDLE 配额、执行槽位（`total_slots`、`background_start_slot`）均由 `mail_core/runtime_budget.py` 单一来源派生（单机默认 4/4 池、8 IDLE 配额、8 执行槽位、2 前台保留起点），并为 API/后台/维护/LISTEN 直连预留。启动迁移 `run_migrations()` 在执行任何写转换或 Alembic 升级前先结束只读检查事务并销毁 `check_engine`，避免只读检查事务持有 `AccessShareLock` 与后续 DDL `AccessExclusiveLock` 自死锁。全夹巡检以账号级门禁统一：首个账号级传输/认证失败写账号级 patrol 冷却并短路本轮剩余目录（同轮被短路目录仅跳过，既不写入 `folder_patrol_status` 也不累加失败计数；冷却过期后恢复探测成功即清除冷却）。巡检运行状态自 t097 起由独立 `account_patrol_state` 表持有（不再写 `Account.config`）：Provider 构建按账号结算，同轮同账号至多构建一次，构建失败只产生一次账号级结算且零目录写入、零 STATUS；实际目录探测独立记账，只有被探测的目录更新其 `folder_patrol_status`；冷却与半开租约同表存放，半开认领以唯一租约标识做 CAS 抢占、允许到期重领，结算按租约标识 fencing，过期持有者的晚到结果不得清除或覆盖新租约，当前持有者在本轮所选目录处理完成后才清除已恢复账号的冷却；存量 `account.config` 中的旧冷却键由迁移 `20261129_0009` 一次性搬入新表并移除；巡检自有事务只覆盖短时 DB 操作，只读事务与半开认领事务均在 Provider 构建与 STATUS 网络调用前结束，巡检期间的账号配置编辑可正常保存。后台传输失败继续隔离（t090）不污染 `connectivity_state`，巡检 AUTH 在租约接受冷却结算后，于同一事务失效凭据并停用同步，失去结算权的晚到 AUTH 仅记对应目录失败（t102）；单目录错误只影响该目录，共享端点其他账号不受牵连。探针与业务读解耦：`/ready` 全走 Core Connection（`AUTOCOMMIT`，无 ORM Session/ROLLBACK）且只缓存 worker 信号（短 TTL，DB/schema/LISTEN 每次读新值、断开立即失效），Worker 主循环刷新存活戳（未显式配置 `MAIL_CORE_LIVENESS_STAMP` 且已设 `MAIL_CORE_DATA_DIR` 时默认置于数据目录 `worker-liveness.json` 供容器与侧车隔离探测），`/ready` 仅在显式配置戳路径或嵌入式 Worker 启用（`MAIL_CORE_EMBEDDED_WORKER != "0"`）时校验本地戳，分布式 API 不受宿主 `/tmp` 残留影响；三类 healthcheck interval 统一 30s；仅独立心跳等可丢弃状态允许异步提交，邮件/checkpoint/Outbox/同步请求结算及带远端副作用的业务事务保持同步提交。
 
 ______________________________________________________________________
 
@@ -134,7 +135,8 @@ ______________________________________________________________________
 1. **新账户首次接入强制全量基线**：
     - 新增账户成功后系统自动入队初始同步（`_enqueue_initial_sync` $\\rightarrow$ `SYNC_ACCOUNT_FOLDERS`）；
     - 文件夹发现阶段严格检查 Checkpoint 状态，对无基线或 `full_scan_complete != True` 的目录派发 `SYNC_FOLDER_METADATA` 全量扫描，确保历史邮件完整导入。
-2. **所有日常同步接口统一为增量模式**：
+2. **所有同步请求统一为增量模式**：
+    - 生产 HTTP/应用层只产生 `mode="delta"` 请求（含文件夹发现）；不存在的 `mode="full"` 请求与 `requested_generation`/`scan_generation` 代际状态机已删除，历史 full 请求由迁移统一收敛为 delta；
     - 设置页「立即同步」（`POST /api/accounts/sync-all`）、单账号「立即同步」（`POST /api/accounts/{id}/sync`）、邮件列表头部「立即同步」（按当前视图范围调用前两类接口）与设置页批量工具栏「立即同步」（对勾选账户逐户调用 `POST /api/accounts/{id}/sync`，跳过已暂停同步的账户）创建的 `SyncRequest` 模式严格为 `mode="delta"`；四处按钮均等待请求真正完成（轮询 `GET /api/mail/sync/requests/{id}` 至终态），同步中图标旋转、成功无提示、失败才报错；批量同步的失败在全部请求结算后一次性逐户报错，失败账户保持勾选；
     - 发现或遍历目录时，对已有基线（`full_scan_complete == True`）的有效文件夹仅排入轻量增量任务 `SYNC_FOLDER_DELTA`，几秒内秒级完成，杜绝日常操作误触全量扫描导致历史重扫风暴及新邮件发现被长时间阻断。
 3. **全量重扫严格限定为异常自愈**：

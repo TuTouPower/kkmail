@@ -259,7 +259,7 @@ def enqueue_account_sync(
         account_id=account_id,
         payload={},
         priority=50,
-        dedupe_key=f"sync-folders:{account_id}",
+        dedupe_key=f"sync:{account_id}",
     )
     acc.sync_activity = SyncActivity.SYNCING.value
     session.flush()

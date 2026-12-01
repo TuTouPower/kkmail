@@ -345,9 +345,7 @@ def _handle_job_impl(session: Session, job: WorkerJob, *, worker_id: str | None 
                 worker_id=execution_owner,
                 store=get_credential_store(),
                 traffic_class=traffic_class,
-                full=bool(payload.get("full")),
                 execution_origin=execution_origin,
-                scan_generation=_uuid_or_none(payload.get("scan_generation")),
                 request_id=_uuid_or_none(payload.get("request_id")),
             )
             log.info("sync_account_folders %s", _result_log_summary(result))
@@ -366,8 +364,6 @@ def _handle_job_impl(session: Session, job: WorkerJob, *, worker_id: str | None 
                 worker_id=execution_owner,
                 store=get_credential_store(),
                 traffic_class=traffic_class,
-                full=bool(payload.get("full")),
-                scan_generation=_uuid_or_none(payload.get("scan_generation")),
                 request_id=_uuid_or_none(payload.get("request_id")),
                 execution_origin=execution_origin,
                 # t074: requeues inside keep this job's priority.

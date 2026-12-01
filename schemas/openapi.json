@@ -2636,10 +2636,7 @@
             "type": "boolean"
           },
           "mode": {
-            "enum": [
-              "delta",
-              "full"
-            ],
+            "const": "delta",
             "title": "Mode",
             "type": "string"
           },

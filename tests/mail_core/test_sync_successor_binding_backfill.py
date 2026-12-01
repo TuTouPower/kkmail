@@ -56,7 +56,6 @@ def test_complete_job_migrates_waiting_link_to_real_successor():
             id=target_id,
             request_id=request_id,
             target_key=f"folder:{uuid.uuid4().hex}",
-            requested_generation=uuid.uuid4(),
             state="queued",
             created_at=_NOW,
         )

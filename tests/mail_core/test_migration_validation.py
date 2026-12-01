@@ -873,3 +873,234 @@ def test_orphan_links_are_settled_by_20261122_0003():
         with admin.connect() as conn:
             conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)'))
         admin.dispose()
+
+
+# --- t108: full-scan generation removal and discovery-key unification ---------------
+
+def test_0012_disposes_full_scan_state_and_unifies_discovery_keys():
+    """0012 drops the dead generation columns, converts historical full requests,
+    strips full/scan payload keys (including a coalesced successor) and merges
+    legacy ``sync-folders:`` jobs into ``sync:`` while keeping a CLAIMED survivor.
+
+    Downgrade restores both columns with usable values and does not lose the
+    request/target/checkpoint rows.
+    """
+    parsed = make_url(os.environ["MAIL_CORE_DATABASE_URL"])
+    db_name = f"kkmail_mig_tmp_{uuid.uuid4().hex[:16]}"
+    admin_url = parsed.set(database="postgres").render_as_string(hide_password=False)
+    temp_url = parsed.set(database=db_name).render_as_string(hide_password=False)
+    admin = create_engine(admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    target = create_engine(temp_url, poolclass=NullPool)
+    cfg = _alembic_config_for(temp_url)
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f'CREATE DATABASE "{db_name}"'))
+        command.upgrade(cfg, "20261130_0011")
+
+        account_id = uuid.uuid4()
+        folder_id = uuid.uuid4()
+        request_id = uuid.uuid4()
+        target_id = uuid.uuid4()
+        legacy_job_id = uuid.uuid4()
+        claimed_job_id = uuid.uuid4()
+        with target.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO accounts (id, email, provider) VALUES (:id, :email, 'imap')"
+                ),
+                {"id": account_id, "email": f"t108-{account_id.hex}@example.test"},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO folders (id, account_id, remote_id, name, role) "
+                    "VALUES (:id, :aid, 'INBOX', 'INBOX', 'inbox')"
+                ),
+                {"id": folder_id, "aid": account_id},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO sync_checkpoints "
+                    "(account_id, folder_id, cursor, uidvalidity, full_scan_complete, scan_generation) "
+                    "VALUES (:aid, :fid, '{\"uid_next\": 42}'::jsonb, 7, true, :gen)"
+                ),
+                {"aid": account_id, "fid": folder_id, "gen": uuid.uuid4()},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO sync_requests (id, client_request_id, mode, trigger, state) "
+                    "VALUES (:id, :cid, 'full', 'manual', 'queued')"
+                ),
+                {"id": request_id, "cid": f"t108-full-{request_id.hex}"},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO sync_request_targets "
+                    "(id, request_id, account_id, folder_id, target_key, requested_generation, state) "
+                    "VALUES (:id, :rid, :aid, :fid, :key, :gen, 'queued')"
+                ),
+                {
+                    "id": target_id,
+                    "rid": request_id,
+                    "aid": account_id,
+                    "fid": folder_id,
+                    "key": f"account:{account_id}:folder:all:role:all",
+                    "gen": uuid.uuid4(),
+                },
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO worker_jobs "
+                    "(id, job_type, account_id, dedupe_key, execution_origin, payload, status, priority) "
+                    "VALUES (:id, 'sync_account_folders', :aid, :key, 'background', CAST(:payload AS jsonb), 'pending', 50)"
+                ),
+                {
+                    "id": legacy_job_id,
+                    "aid": account_id,
+                    "key": f"sync-folders:{account_id}",
+                    "payload": json.dumps(
+                        {
+                            "request_id": str(request_id),
+                            "full": True,
+                            "scan_generation": str(uuid.uuid4()),
+                            "_queue_next": {
+                                "payload": {
+                                    "request_id": str(request_id),
+                                    "full": True,
+                                    "scan_generation": str(uuid.uuid4()),
+                                }
+                            },
+                        }
+                    ),
+                },
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO worker_jobs "
+                    "(id, job_type, account_id, dedupe_key, execution_origin, payload, status, priority) "
+                    "VALUES (:id, 'sync_account_folders', :aid, :key, 'foreground', '{}'::jsonb, 'claimed', 20)"
+                ),
+                {"id": claimed_job_id, "aid": account_id, "key": f"sync:{account_id}"},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO sync_request_target_jobs (id, target_id, job_id, status) "
+                    "VALUES (:id, :tid, :jid, 'queued')"
+                ),
+                {"id": uuid.uuid4(), "tid": target_id, "jid": legacy_job_id},
+            )
+
+        command.upgrade(cfg, "head")
+
+        with target.connect() as conn:
+            assert conn.execute(
+                text(
+                    "SELECT count(*) FROM information_schema.columns "
+                    "WHERE table_name = 'sync_request_targets' AND column_name = 'requested_generation'"
+                )
+            ).scalar_one() == 0
+            assert conn.execute(
+                text(
+                    "SELECT count(*) FROM information_schema.columns "
+                    "WHERE table_name = 'sync_checkpoints' AND column_name = 'scan_generation'"
+                )
+            ).scalar_one() == 0
+            assert conn.execute(
+                text("SELECT mode FROM sync_requests WHERE id = :id"), {"id": request_id}
+            ).scalar_one() == "delta"
+            cursor, uidvalidity, complete = conn.execute(
+                text(
+                    "SELECT cursor, uidvalidity, full_scan_complete "
+                    "FROM sync_checkpoints WHERE account_id = :aid AND folder_id = :fid"
+                ),
+                {"aid": account_id, "fid": folder_id},
+            ).one()
+            assert cursor == {"uid_next": 42}
+            assert uidvalidity == 7
+            assert complete is True
+            jobs = conn.execute(
+                text(
+                    "SELECT id, dedupe_key, payload FROM worker_jobs "
+                    "WHERE account_id = :aid AND status IN ('pending', 'claimed')"
+                ),
+                {"aid": account_id},
+            ).all()
+            assert len(jobs) == 1
+            survivor_id, survivor_key, survivor_payload = jobs[0]
+            assert survivor_id == claimed_job_id
+            assert survivor_key == f"sync:{account_id}"
+            link_job = conn.execute(
+                text("SELECT job_id FROM sync_request_target_jobs WHERE target_id = :tid"),
+                {"tid": target_id},
+            ).scalar_one()
+            assert link_job == claimed_job_id
+            # The legacy row's payload is gone with the merged row; the survivor
+            # payload is checked for generation keys below.
+            assert "full" not in survivor_payload
+            assert "scan_generation" not in survivor_payload
+
+            payload = conn.execute(
+                text("SELECT payload FROM worker_jobs WHERE id = :id"), {"id": legacy_job_id}
+            ).scalar_one_or_none()
+            assert payload is None
+
+        # A payload that survives the merge is cleaned in both places.
+        with target.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE worker_jobs SET payload = CAST(:payload AS jsonb) WHERE id = :id"
+                ),
+                {
+                    "id": claimed_job_id,
+                    "payload": json.dumps(
+                        {
+                            "full": True,
+                            "scan_generation": str(uuid.uuid4()),
+                            "_queue_next": {
+                                "payload": {
+                                    "full": True,
+                                    "scan_generation": str(uuid.uuid4()),
+                                }
+                            },
+                        }
+                    ),
+                },
+            )
+        command.downgrade(cfg, "20261130_0011")
+        command.upgrade(cfg, "head")
+        with target.connect() as conn:
+            payload = conn.execute(
+                text("SELECT payload FROM worker_jobs WHERE id = :id"), {"id": claimed_job_id}
+            ).scalar_one()
+            assert "full" not in payload
+            assert "scan_generation" not in payload
+            assert "full" not in (payload.get("_queue_next") or {}).get("payload", {})
+            assert "scan_generation" not in (payload.get("_queue_next") or {}).get("payload", {})
+
+        command.downgrade(cfg, "20261130_0011")
+        with target.connect() as conn:
+            assert conn.execute(
+                text(
+                    "SELECT count(*) FROM information_schema.columns "
+                    "WHERE table_name = 'sync_request_targets' AND column_name = 'requested_generation'"
+                )
+            ).scalar_one() == 1
+            generation = conn.execute(
+                text("SELECT requested_generation FROM sync_request_targets WHERE id = :id"),
+                {"id": target_id},
+            ).scalar_one()
+            assert generation is not None
+            assert conn.execute(
+                text(
+                    "SELECT count(*) FROM sync_checkpoints "
+                    "WHERE account_id = :aid AND folder_id = :fid AND scan_generation IS NULL"
+                ),
+                {"aid": account_id, "fid": folder_id},
+            ).scalar_one() == 1
+            assert conn.execute(
+                text("SELECT count(*) FROM sync_requests WHERE id = :id"), {"id": request_id}
+            ).scalar_one() == 1
+    finally:
+        target.dispose()
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)'))
+        admin.dispose()

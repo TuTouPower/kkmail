@@ -450,7 +450,7 @@ def test_unreachable_without_inbox_or_timestamps_probes_discovery_and_dedupes():
                 job_type=JobType.SYNC_ACCOUNT_FOLDERS.value,
                 execution_origin="foreground",
                 payload={},
-                dedupe_key=f"sync-folders:{acc2_id}",
+                dedupe_key=f"sync:{acc2_id}",
                 status=JobStatus.PENDING.value,
             )
         )

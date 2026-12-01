@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import case, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -13,6 +13,33 @@ from mail_core.mail.domain.enums import OutboxEventType, RemoteOperationStatus
 from mail_core.mail.domain.failures import StructuredFailure
 from mail_core.mail.storage.models import OutboxEvent, RemoteOperation
 from mail_core.security.redact import redact
+
+#: Persisted marker for an operation whose remote side effect may or may not
+#: have landed (batch raised after dispatch). Such a row stays IN_PROGRESS for
+#: reconciliation and must never be replayed blindly (t108).
+OUTCOME_UNKNOWN_MARKER = "remote_outcome_unknown"
+
+#: Operation types that are safe to replay after an unknown outcome: applying
+#: the same desired flag value twice is idempotent, unlike move/trash.
+IDEMPOTENT_REPLAY_OP_TYPES = frozenset({"mark_read", "set_flag", "set_read", "read", "flag", "star", "flagged"})
+
+
+def mark_outcome_unknown(
+    session: Session,
+    op: RemoteOperation,
+    error: StructuredFailure | str | None = None,
+) -> None:
+    """Keep an operation IN_PROGRESS and stamp the unknown-outcome marker.
+
+    The claim already counted this attempt, so this deliberately does not go
+    through ``mark_remote_operation(IN_PROGRESS)`` (which would increment it a
+    second time).
+    """
+    detail = error.format() if isinstance(error, StructuredFailure) else str(error or "")
+    op.status = RemoteOperationStatus.IN_PROGRESS.value
+    op.last_error = (f"{OUTCOME_UNKNOWN_MARKER}: {detail}".strip() if detail else OUTCOME_UNKNOWN_MARKER)[:2000]
+    op.updated_at = datetime.now(timezone.utc)
+    session.flush()
 
 
 def _ensure_operation_owner(
@@ -250,15 +277,27 @@ def reclaim_stale_in_progress(
 ) -> int:
     """Reset stuck ``in_progress`` remote ops back to ``pending`` after a crash/fence loss.
 
-    Ops left ``in_progress`` when fencing is lost mid-push (side effect may or may
-    not have landed) are retried; providers must be idempotent on desired_state.
+    Only rows without the unknown-outcome marker and with an idempotent flag
+    operation type are retried. A row whose side effect may have landed (the
+    marker) and any move/trash stay IN_PROGRESS for reconciliation (t108).
     """
     now = now or datetime.now(timezone.utc)
     cutoff = now - older_than
+    # t108: an IN_PROGRESS move/trash may already have landed remotely. Blind
+    # replay cannot distinguish success from failure (a missing source UID is
+    # reported as an error), so only idempotent flag operations are reclaimed.
+    # The rest stay IN_PROGRESS for reconciliation.
     rows = list(
         session.scalars(
             select(RemoteOperation)
             .where(RemoteOperation.status == RemoteOperationStatus.IN_PROGRESS.value)
+            .where(RemoteOperation.op_type.in_(sorted(IDEMPOTENT_REPLAY_OP_TYPES)))
+            .where(
+                or_(
+                    RemoteOperation.last_error.is_(None),
+                    ~RemoteOperation.last_error.startswith(OUTCOME_UNKNOWN_MARKER),
+                )
+            )
             .where(RemoteOperation.updated_at < cutoff)
             .order_by(RemoteOperation.updated_at.asc())
             .limit(limit)

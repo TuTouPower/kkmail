@@ -98,8 +98,8 @@ def test_execution_origin_column_and_scope_consistency():
 def test_sync_request_payload_emits_only_request_correlation():
     """t090: replaces test_sync_context_payload_never_emits_background_marker."""
     rid = uuid.uuid4()
-    payload = sync_request_payload(rid, folder_id="f", full=True)
-    assert payload == {"folder_id": "f", "full": True, "request_id": str(rid)}
+    payload = sync_request_payload(rid, folder_id="f")
+    assert payload == {"folder_id": "f", "request_id": str(rid)}
     assert "background" not in payload
     assert sync_request_payload(None, folder_id="f") == {"folder_id": "f"}
 

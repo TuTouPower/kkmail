@@ -112,8 +112,10 @@ def migrate_waiting_links(session: Session, *, from_job: WorkerJob, to_job: Work
 
     Both jobs exist when this runs, so no link ever references a future
     execution. Called by ``complete_job`` in the same transaction that
-    materializes the successor.
+    materializes the successor. The first link UPDATE happens only after
+    the full target set of every affected request is locked (Target → Link).
     """
+    lock_job_targets(session, from_job)
     result = session.execute(
         update(SyncRequestTargetJob)
         .where(
@@ -154,7 +156,16 @@ def _request_ids_for_target_ids(session: Session, target_ids: Iterable[uuid.UUID
     )
 
 
-def _lock_target_sets(session: Session, request_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, SyncRequestTarget]:
+def lock_request_target_sets(
+    session: Session, request_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, SyncRequestTarget]:
+    """The single request-target lock primitive (Target → Link order).
+
+    Locks *every* target of the given requests in UUID-ascending order.
+    Callers must use it before touching any ``SyncRequestTargetJob`` row
+    so a settler never waits on a link while holding a target of the same
+    request set.
+    """
     ids = sorted({rid for rid in request_ids if rid is not None})
     if not ids:
         return {}
@@ -167,6 +178,25 @@ def _lock_target_sets(session: Session, request_ids: Iterable[uuid.UUID]) -> dic
             .with_for_update()
         ).all()
     }
+
+
+def _planned_target_ids(session: Session, job: WorkerJob) -> list[uuid.UUID]:
+    ids = [
+        tid
+        for tid in session.scalars(
+            select(SyncRequestTargetJob.target_id).where(SyncRequestTargetJob.job_id == job.id)
+        ).all()
+        if isinstance(tid, uuid.UUID)
+    ]
+    return sorted(set(ids))
+
+
+def lock_job_targets(session: Session, job: WorkerJob) -> dict[uuid.UUID, SyncRequestTarget]:
+    """Lock the full target set of every request observing ``job``."""
+    planned = _planned_target_ids(session, job)
+    if not planned:
+        return {}
+    return lock_request_target_sets(session, _request_ids_for_target_ids(session, planned))
 
 
 def _aggregate_target(session: Session, target: SyncRequestTarget) -> None:
@@ -301,17 +331,11 @@ def settle_job_links(
     """Settle the links observing ``job``. Link rows are locked after targets."""
     if not hasattr(session, "scalars") or job.id is None:
         return set()
-    planned_target_ids: list[uuid.UUID] = []
-    for tid in session.scalars(
-        select(SyncRequestTargetJob.target_id).where(SyncRequestTargetJob.job_id == job.id)
-    ).all():
-        if isinstance(tid, uuid.UUID) and tid not in planned_target_ids:
-            planned_target_ids.append(tid)
+    planned_target_ids = _planned_target_ids(session, job)
     if not planned_target_ids:
         return set()
-    planned_target_ids.sort()
     affected_request_ids = _request_ids_for_target_ids(session, planned_target_ids)
-    targets = _lock_target_sets(session, affected_request_ids)
+    targets = lock_request_target_sets(session, affected_request_ids)
     links = list(
         session.scalars(
             select(SyncRequestTargetJob)
@@ -377,7 +401,7 @@ def mark_links_running(session: Session, jobs: list[WorkerJob]) -> None:
     )
     if not planned:
         return
-    _lock_target_sets(session, _request_ids_for_target_ids(session, [tid for _lid, tid in planned]))
+    lock_request_target_sets(session, _request_ids_for_target_ids(session, [tid for _lid, tid in planned]))
     links = list(
         session.scalars(
             select(SyncRequestTargetJob)
@@ -410,7 +434,7 @@ def reset_links_for_job(session: Session, job: WorkerJob) -> set[uuid.UUID]:
     )
     if not planned:
         return set()
-    _lock_target_sets(session, _request_ids_for_target_ids(session, [tid for _lid, tid in planned]))
+    lock_request_target_sets(session, _request_ids_for_target_ids(session, [tid for _lid, tid in planned]))
     links = list(
         session.scalars(
             select(SyncRequestTargetJob)
@@ -446,7 +470,7 @@ def fail_open_targets(
     planned_ids = list(session.scalars(planned_stmt.order_by(SyncRequestTarget.id)).all())
     if not planned_ids:
         return set()
-    locked = _lock_target_sets(session, _request_ids_for_target_ids(session, planned_ids))
+    locked = lock_request_target_sets(session, _request_ids_for_target_ids(session, planned_ids))
     targets = [locked[tid] for tid in planned_ids if tid in locked and locked[tid].state in OPEN_LINK_STATES]
     if not targets:
         return set()
@@ -500,7 +524,7 @@ def converge_stalled_targets(
     )
     if not planned:
         return 0
-    locked = _lock_target_sets(session, _request_ids_for_target_ids(session, planned))
+    locked = lock_request_target_sets(session, _request_ids_for_target_ids(session, planned))
     targets = [
         locked[tid]
         for tid in planned

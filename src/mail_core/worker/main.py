@@ -260,10 +260,8 @@ def schedule_periodic_inbox_sync(
         #     nowhere to record a settlement.
         #   * baseline ready, last_delta_settled_at NULL -> due now (first pass).
         #   * baseline ready, watermark set -> due when the interval elapsed.
-        # NOTE: ``scan_generation`` is NOT a "rebuilding" flag — it persists
-        # after a tracked full scan completes; rebuilding is expressed by
-        # ``full_scan_complete=False`` (set by begin_scan_generation and
-        # invalidate_checkpoint_for_rebuild). Do not gate on it here.
+        # Rebuilding is expressed by ``full_scan_complete=False`` (set by the
+        # cursor-invalid rebuild path); the metadata discovery chain owns it.
         cp = session.get(SyncCheckpoint, {"account_id": account_id, "folder_id": folder_id})
         if cp is None or not cp.full_scan_complete:
             continue
@@ -568,7 +566,7 @@ def _settle_unreachable_probe_result(
                     account_id=account_id,
                     payload={},
                     priority=50,
-                    dedupe_key=f"sync-folders:{account_id}",
+                    dedupe_key=f"sync:{account_id}",
                 )
         return
 

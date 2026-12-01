@@ -29,7 +29,17 @@ def _seed(session, *, scope, created_at, state="queued", targets=0):
     rid = uuid.uuid4()
     session.add(SyncRequest(id=rid, client_request_id=f"a143-{uuid.uuid4().hex}", mode="delta", trigger="manual", state=state, scope=scope, created_at=created_at))
     for i in range(targets):
-        session.add(SyncRequestTarget(id=uuid.uuid4(), request_id=rid, account_id=None, folder_id=None, target_key=f"k{i}", requested_generation=uuid.uuid4(), state="complete" if i == 0 else "queued", created_at=created_at))
+        session.add(
+            SyncRequestTarget(
+                id=uuid.uuid4(),
+                request_id=rid,
+                account_id=None,
+                folder_id=None,
+                target_key=f"k{i}",
+                state="complete" if i == 0 else "queued",
+                created_at=created_at,
+            )
+        )
     return rid
 
 

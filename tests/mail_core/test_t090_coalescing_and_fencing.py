@@ -127,7 +127,7 @@ def test_t090_coalescing_preserves_foreground_lineage_and_strips_settled_origin(
             job_type=JobType.SYNC_FOLDER_DELTA.value,
             execution_origin=ExecutionOrigin.FOREGROUND,
             account_id=aid1,
-            payload=sync_request_payload(req_fg, folder_id=str(inbox1), full=True, scan_generation=2),
+            payload=sync_request_payload(req_fg, folder_id=str(inbox1)),
             priority=50,
             dedupe_key=f"delta:{aid1}:{inbox1}",
         )
@@ -142,8 +142,6 @@ def test_t090_coalescing_preserves_foreground_lineage_and_strips_settled_origin(
         )
         assert coalesced_fg.execution_origin == ExecutionOrigin.FOREGROUND.value
         assert coalesced_fg.payload["request_id"] == str(req_fg)
-        assert coalesced_fg.payload["full"] is True
-        assert coalesced_fg.payload["scan_generation"] == 2
         assert "background" not in coalesced_fg.payload
 
         # Pending bg + incoming fg without request_id: promotes to fg and strips stale bg lineage
@@ -156,8 +154,6 @@ def test_t090_coalescing_preserves_foreground_lineage_and_strips_settled_origin(
                 "folder_id": str(sent2),
                 "request_id": str(req_bg),
                 "parent_request_id": str(parent_bg),
-                "full": True,
-                "scan_generation": 1,
             },
             priority=60,
             dedupe_key=f"delta:{aid2}:{sent2}",
@@ -172,7 +168,7 @@ def test_t090_coalescing_preserves_foreground_lineage_and_strips_settled_origin(
             dedupe_key=f"delta:{aid2}:{sent2}",
         )
         assert promoted.execution_origin == ExecutionOrigin.FOREGROUND.value
-        for stale_key in ("request_id", "parent_request_id", "full", "scan_generation"):
+        for stale_key in ("request_id", "parent_request_id"):
             assert stale_key not in promoted.payload
 
         # Claimed fg + queued bg -> complete_job successor drops settled fg lineage
@@ -190,7 +186,7 @@ def test_t090_coalescing_preserves_foreground_lineage_and_strips_settled_origin(
         successor_bg = complete_job(session, claimed_fg, worker_id="w-coalesce")
         assert successor_bg is not None
         assert successor_bg.execution_origin == ExecutionOrigin.BACKGROUND.value
-        for stale_key in ("request_id", "parent_request_id", "full", "scan_generation"):
+        for stale_key in ("request_id", "parent_request_id"):
             assert stale_key not in successor_bg.payload
 
         # Same-origin fg->fg queued next preserves incoming request_id
@@ -415,7 +411,6 @@ def test_t090_foreground_sync_request_failure_escalates_connectivity(monkeypatch
         req, created = create_sync_request(
             session,
             client_request_id=f"fg-health-{uuid.uuid4().hex}",
-            mode="delta",
             trigger="manual",
             scope={"account_id": str(aid)},
             account_id=aid,

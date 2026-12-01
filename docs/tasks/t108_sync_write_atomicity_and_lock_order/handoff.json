@@ -1,0 +1,17 @@
+{
+  "tid": "t108",
+  "attempt": 1,
+  "execution_id": "36561a2500ce4b01a34cd0efebedb2f7",
+  "status": "done",
+  "branch": "t108_sync_write_atomicity_and_lock_order",
+  "base_sha": "a924104d231ff48cb818147d29afc14e7e71ea2a",
+  "spec_source_sha": "a924104d231ff48cb818147d29afc14e7e71ea2a",
+  "tests": "`scripts/run-mail-core-tests.sh run` 全量 PG 2644 passed / 2 skipped（环境跳过）/ 0 failed（run `2bfdd6a1d53f4adc86ad32d2d0b7f8b8`）；`test_cmd` 模板 389 passed/1 skipped、前端 669 passed + `tsc -b` + build、桌面单测通过、敏感扫描 0 违规",
+  "blackbox": "`npm --prefix src/frontend run test:e2e` 31 passed",
+  "review": "Round 1 code FAIL（2 important）与 Round 2 的 3 minor 均已修复；Round 3 双轴 PASS（code/test，零 finding，reviewed_scope 0b9831627f3970b5）",
+  "review_scope": "0b9831627f3970b5",
+  "pending": [
+    "p119"
+  ],
+  "findings": []
+}

@@ -570,7 +570,6 @@ def test_a21_inbox_settles_independently_and_background_syncs_siblings(monkeypat
         req, created = create_sync_request(
             session,
             client_request_id=f"a21-{uuid.uuid4().hex}",
-            mode="delta",
             trigger="manual",
             scope={"account_id": str(account_id)},
             account_id=account_id,
@@ -644,7 +643,6 @@ def test_a21_background_folder_failure_is_isolated_from_inbox(monkeypatch, failu
         req, created = create_sync_request(
             session,
             client_request_id=f"a21-fail-{uuid.uuid4().hex}",
-            mode="delta",
             trigger="manual",
             scope={"account_id": str(account_id)},
             account_id=account_id,
@@ -783,7 +781,6 @@ def test_a21_new_account_without_inbox_runs_discovery(monkeypatch):
         req, created = create_sync_request(
             session,
             client_request_id=f"a21-new-{uuid.uuid4().hex}",
-            mode="delta",
             trigger="manual",
             scope={"account_id": str(account_id)},
             account_id=account_id,
@@ -840,7 +837,6 @@ def test_inbox_without_completed_baseline_falls_back_to_discovery(monkeypatch):
         req, created = create_sync_request(
             session,
             client_request_id=f"t3-major-{uuid.uuid4().hex}",
-            mode="delta",
             trigger="manual",
             scope={"account_id": str(account_id)},
             account_id=account_id,

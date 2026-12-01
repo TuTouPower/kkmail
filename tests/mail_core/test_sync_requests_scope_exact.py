@@ -9,8 +9,8 @@ global scope key, displaying the account's progress on the global sync
 button and blocking a real global sync.
 
 Stored canonical scope shapes (create_sync_request call sites):
-- full sync-all (POST /api/accounts/sync-all): ``{"all": True}``
-- full single account (POST /api/accounts/{id}/sync): ``{"account_id": X}``
+- account-scope sync-all (POST /api/accounts/sync-all): ``{"all": True}``
+- account-scope single account (POST /api/accounts/{id}/sync): ``{"account_id": X}``
 - delta global inbox (frontend allInbox view): ``{"folder_role": "inbox"}``
 - delta single account: ``{"account_id": X, "folder_role": "inbox"}``
 - delta group: ``{"group_id": G, "folder_role": R}``
@@ -49,7 +49,7 @@ def _seed(Session, *, scope: dict, state: str) -> uuid.UUID:
             SyncRequest(
                 id=request_id,
                 client_request_id=f"defect5-{uuid.uuid4().hex}",
-                mode="full" if scope.get("all") or set(scope) == {"account_id"} else "delta",
+                mode="delta",
                 trigger="manual",
                 state=state,
                 scope=scope,
