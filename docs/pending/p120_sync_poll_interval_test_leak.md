@@ -1,7 +1,9 @@
 ---
 pid: "p120"
 slug: "sync_poll_interval_test_leak"
-status: "todo"
+status: "closed"
+resolution: "obsolete"
+reason: "按用户要求关闭，保持当前 200ms 轮询间隔不变"
 ---
 # p120 同步计划轮询默认间隔为迁就组件测试降到 200ms，应恢复 1000ms 并在测试注入间隔
 
@@ -10,4 +12,4 @@ status: "todo"
 - 根因：测试侧 `waitFor`（`src/frontend/src/test/render.tsx`，默认 1000ms）与生产默认轮询间隔同额；正确修法是测试注入更短 `pollIntervalMs`（或提高相关 `waitFor` 超时），而不是降低生产默认。t113 受 review 轮次上限约束，先以 200ms 维持门禁稳定并记录于此（review finding `t113_code_f017`）。
 - 测试缺口：组件测试未显式注入 `pollIntervalMs`，依赖生产默认值；应在 MessageList/SettingsModal 的 plan 轮询用例传 `pollIntervalMs: 50`（或把等待断言超时提到 3000ms），从而与生产默认解耦。
 - 线索：`src/frontend/src/api/sync.ts`（常量与 `waitForSyncPlan`）、`src/frontend/src/components/MessageList.test.tsx` / `SettingsModal.test.tsx`（plan 轮询用例）、`docs/tasks/t113_sync_scope_and_deferred_settlement/review_code.md` Round 5 `t113_code_f017`。
-- 处理：未开；建议恢复 `SYNC_POLL_INTERVAL_MS = 1_000` 并在组件测试注入 `pollIntervalMs`，随后重跑 `(cd src/frontend && npm test)` 多次验证无竞态。
+- 处理：resolution=obsolete；reason=按用户要求关闭，保持当前 200ms 轮询间隔不变
