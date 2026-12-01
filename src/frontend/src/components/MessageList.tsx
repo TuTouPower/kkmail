@@ -1,9 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Search, RefreshCw, CheckCircle, SortAsc, Paperclip, X, Check, Flag, Mail, MailOpen, Trash2, ExternalLink, PanelLeft } from 'lucide-react'
-import { api, apiRequest, type AccountSummary, type SyncRequestOut } from '../api/client'
-import { backgroundSyncFailureDetail, hasActiveBackgroundSync, pollBackgroundSync, syncFailureDetail, waitForSyncRequests } from '../api/sync'
+import { api, apiRequest } from '../api/client'
+import { syncPlanFailureDetail, syncPlanProgress, waitForSyncPlan, zeroTargetNote } from '../api/sync'
 import { accountScope, applyCachedReadStateWithRollback, beginReadMutation, fetchAccounts, flagOptimistic, invalidateMailListQueries, invalidateMailStatsQueries, markReadOptimistic, setReadOptimistic, queryClient, queryKeys, removeCachedMail, type MailItem } from '../api/queries'
+import { resolveViewScope, syncScopeForView } from '../lib/viewScope'
+import { newSyncClientRequestId } from '../lib/syncClientId'
 import { fetchGlobalStats, fetchMailCoreInbox, fetchMailCoreSearch, mailCoreToMailItem, postMailCoreMarkAllRead, postMailCoreMessageTrash } from '../api/mailCore'
 import type { AccountFolderStatsItemOut, AccountFolderStatsOut } from '../api/schemaTypes'
 import { hasMailId, mailKey } from '../lib/mailKey'
@@ -106,22 +108,12 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const accountsQuery = useQuery({ queryKey: queryKeys.accounts, queryFn: fetchAccounts })
   const accounts = accountsQuery.data || []
 
-  const accountId = view.type === 'account' ? view.accountId : (view.type === 'favorite' ? view.accountId : (view.type === 'folder' ? view.accountId : undefined))
-  const groupId = view.type === 'group' ? view.groupId : undefined
+  const viewScope = resolveViewScope(view)
+  const accountId = viewScope.accountId
+  const groupId = viewScope.groupId
   const favoriteCategory = view.type === 'favorite' || view.type === 'group' ? view.category : undefined
-  const folderId = view.type === 'folder' ? view.folderId : undefined
-  const folderRole =
-    view.type === 'folder'
-      ? (view.folderRole || 'other')
-      : favoriteCategory === 'sent'
-        ? 'sent'
-        : favoriteCategory === 'drafts'
-          ? 'drafts'
-          : favoriteCategory === 'trash'
-            ? 'trash'
-            : favoriteCategory === 'junk'
-              ? 'junk'
-              : 'inbox'
+  const folderId = viewScope.folderId
+  const folderRole = viewScope.folderRole
   const effectiveFilter = favoriteCategory === 'unread' ? 'unread' : listFilter
   const term = search.trim()
   const searching = isSearchTrigger(term)
@@ -506,10 +498,10 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   interface SyncViewState {
     generationId: number
     isSyncing: boolean
-    background: { text: string; isError: boolean } | null
+    progress: { text: string; isError: boolean } | null
     failure: string | null
   }
-  const [syncView, setSyncView] = useState<SyncViewState>({ generationId: 0, isSyncing: false, background: null, failure: null })
+  const [syncView, setSyncView] = useState<SyncViewState>({ generationId: 0, isSyncing: false, progress: null, failure: null })
   const [currentGeneration, setCurrentGeneration] = useState(0)
   const generationRef = useRef<SyncGeneration>({ id: 0, active: true })
   const bumpGeneration = useCallback((): SyncGeneration => {
@@ -523,14 +515,14 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const updateSyncView = (generation: SyncGeneration, update: (prev: SyncViewState) => SyncViewState) => {
     setSyncView((prev) => (generation.active ? update(prev) : prev))
   }
-  const equalBackground = (a: SyncViewState['background'], b: SyncViewState['background']) =>
+  const equalProgress = (a: SyncViewState['progress'], b: SyncViewState['progress']) =>
     a === b || (!!a && !!b && a.text === b.text && a.isError === b.isError)
-  const setBackgroundFor = (generation: SyncGeneration, next: SyncViewState['background']) => {
-    updateSyncView(generation, (prev) => (equalBackground(prev.background, next) ? prev : { ...prev, background: next }))
+  const setProgressFor = (generation: SyncGeneration, next: SyncViewState['progress']) => {
+    updateSyncView(generation, (prev) => (equalProgress(prev.progress, next) ? prev : { ...prev, progress: next }))
   }
   const syncViewIsCurrent = syncView.generationId === currentGeneration
   const isSyncing = syncViewIsCurrent && syncView.isSyncing
-  const backgroundSyncStatus = syncViewIsCurrent ? syncView.background : null
+  const syncProgress = syncViewIsCurrent ? syncView.progress : null
   const syncFailure = syncViewIsCurrent ? syncView.failure : null
 
   useEffect(() => useMailStore.subscribe((state, prev) => {
@@ -542,74 +534,46 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   }, [])
 
   /**
-   * Immediate sync for the accounts in the current view scope: account and
-   * folder views sync their one account (all of its folders), a group view
-   * syncs the group's sync-enabled accounts, and the all-inbox view syncs
-   * every account. The icon spins until the sync requests truly finish —
-   * success is silent, only failures surface through the status note.
+   * Immediate sync of the current view scope: the list query and the sync
+   * intent both come from one view-scope resolver, so the sync target is
+   * exactly the data the view displays. The button spins until the single
+   * plan reaches a terminal state; background targets keep it running.
    */
   async function syncCurrentScope() {
     if (isSyncing) return
     const generation = bumpGeneration()
-    setSyncView({ generationId: generation.id, isSyncing: true, background: null, failure: null })
+    setSyncView({ generationId: generation.id, isSyncing: true, progress: null, failure: null })
     try {
-      let submitError: unknown = null
-      let initial: SyncRequestOut[]
-      if (accountId) {
-        initial = [await api.syncAccount(accountId)]
-      } else if (groupId) {
-        // The scope resolves from the account list: if it has not loaded
-        // yet, wait for it instead of silently syncing an empty scope.
-        // (Once loaded, an empty group legitimately syncs nothing.)
-        const scopeAccounts = accountsQuery.data ?? (await queryClient.fetchQuery<AccountSummary[], Error, AccountSummary[]>({ queryKey: queryKeys.accounts, queryFn: fetchAccounts }))
-        const targets = scopeAccounts.filter((account) => account.group_id === groupId && account.sync_enabled !== false)
-        // allSettled, not Promise.all: one rejected submission (e.g. the
-        // account vanished → 404) must not abandon the requests that were
-        // created — they are waited out below, and the submission failure
-        // is reported only once that wait has finished.
-        const settled = await Promise.allSettled(targets.map((account) => api.syncAccount(account.id)))
-        initial = []
-        for (const outcome of settled) {
-          if (outcome.status === 'fulfilled') initial.push(outcome.value)
-          else submitError ??= outcome.reason
-        }
-      } else {
-        initial = [await api.syncAll()]
+      const plan = await api.createSyncIntent({
+        client_request_id: newSyncClientRequestId(),
+        trigger: 'manual',
+        scope: syncScopeForView(viewScope),
+      })
+      const note = zeroTargetNote(plan.zero_target_reason)
+      if (note && plan.state !== 'failed') {
+        setProgressFor(generation, { text: note, isError: false })
+        return
       }
-      const { reports, cancelled } = await waitForSyncRequests(initial, {
+      const { plan: finalPlan, cancelled } = await waitForSyncPlan(plan, {
         isCancelled: () => !generation.active,
+        onProgress: (current) => {
+          const progress = syncPlanProgress(current)
+          setProgressFor(
+            generation,
+            progress.total > 0 ? { text: `正在同步 ${progress.satisfied}/${progress.total}`, isError: false } : null,
+          )
+        },
       })
       if (cancelled || !generation.active) return
-      const failure = syncFailureDetail(reports)
+      const failure = syncPlanFailureDetail(finalPlan)
       if (failure) updateSyncView(generation, (prev) => ({ ...prev, failure: `立即同步失败：${failure}` }))
-      else if (submitError) updateSyncView(generation, (prev) => ({ ...prev, failure: `立即同步失败：${errorMessage(submitError)}` }))
+      setProgressFor(generation, null)
       await Promise.all([
         invalidateMailListQueries(),
         invalidateMailStatsQueries(),
         queryClient.invalidateQueries({ queryKey: queryKeys.accounts }),
         queryClient.invalidateQueries({ queryKey: queryKeys.stats }),
       ])
-      if (!generation.active) return
-      // A21: If background non-inbox sync is still in flight, monitor it separately
-      if (hasActiveBackgroundSync(reports)) {
-        setBackgroundFor(generation, { text: '收件箱已同步，后台正在同步其余文件夹...', isError: false })
-        void pollBackgroundSync(reports, {
-          isCancelled: () => !generation.active,
-          onProgress: (progress) => {
-            if (!generation.active) return
-            if (progress.active) {
-              setBackgroundFor(generation, { text: '收件箱已同步，后台正在同步其余文件夹...', isError: false })
-            } else if (progress.state === 'failed' && progress.error) {
-              setBackgroundFor(generation, { text: `后台同步提示：${progress.error}`, isError: true })
-            } else {
-              setBackgroundFor(generation, null)
-            }
-          },
-        })
-      } else {
-        const backgroundFailure = backgroundSyncFailureDetail(reports)
-        setBackgroundFor(generation, backgroundFailure ? { text: `后台同步提示：${backgroundFailure}`, isError: true } : null)
-      }
     } catch (err) {
       if (generation.active) {
         updateSyncView(generation, (prev) => ({ ...prev, failure: `立即同步失败：${errorMessage(err)}` }))
@@ -765,13 +729,13 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       </div>
       {actionStatus && actionStatus.includes('失败') && <div role="status" className="list-note error">{actionStatus}</div>}
       {syncFailure && <div role="status" className="list-note error">{syncFailure}</div>}
-      {backgroundSyncStatus && (
+      {syncProgress && (
         <div
           role="status"
-          className={`list-note ${backgroundSyncStatus.isError ? 'error' : ''}`}
-          data-testid="background-sync-status"
+          className={`list-note ${syncProgress.isError ? 'error' : ''}`}
+          data-testid="sync-progress"
         >
-          {backgroundSyncStatus.text}
+          {syncProgress.text}
         </div>
       )}
       {failure && <div role="alert" className="list-note error">{failure}</div>}

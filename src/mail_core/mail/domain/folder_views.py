@@ -109,8 +109,8 @@ def folder_sync_skip_reason(folder: object) -> str | None:
     """Return canonical skip reason when a folder cannot enter sync, else None."""
     if is_view_folder(folder):
         return "derived_view"
-    if not getattr(folder, "selectable", True):
-        return "folder_not_selectable"
     if not is_active_folder(folder):
         return "folder_deleted"
+    if not getattr(folder, "selectable", True):
+        return "folder_not_selectable"
     return None

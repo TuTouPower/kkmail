@@ -121,13 +121,56 @@ def normalize_execution_origin(value: ExecutionOrigin | str) -> ExecutionOrigin:
     raise ValueError(f"invalid execution_origin: {value!r}")
 
 
+class SyncPlanState(StrEnum):
+    """Lifecycle of a user-visible sync plan."""
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETE = "complete"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class SyncTargetKind(StrEnum):
+    """Data completion criterion of a sync target."""
+
+    DELTA = "delta"
+    METADATA = "metadata"
+    DISCOVERY = "discovery"
+
+
+class SyncTargetState(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    SATISFIED = "satisfied"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class SyncExecutionOutcome(StrEnum):
+    """Explicit outcome of one target execution attempt."""
+
+    QUEUED = "queued"
+    RUNNING = "running"
+    SATISFIED = "satisfied"
+    DEFERRED = "deferred"
+    CONTINUED = "continued"
+    SUPERSEDED = "superseded"
+    FAILED = "failed"
+
+
+class SyncPriorityClass(StrEnum):
+    FOREGROUND = "foreground"
+    BACKGROUND = "background"
+
+
 class OutboxEventType(StrEnum):
     ACCOUNT_UPDATED = "account.updated"
     MESSAGE_UPSERTED = "message.upserted"
     MESSAGE_REMOVED = "message.removed"
     FOLDER_STATS_UPDATED = "folder.stats_updated"
     SYNC_PROGRESS = "sync.progress"
-    SYNC_REQUEST_UPDATED = "sync.request_updated"
+    SYNC_PLAN_UPDATED = "sync.plan_updated"
     SYNC_COMPLETED = "sync.completed"
     SYNC_ERROR = "sync.error"
     ARCHIVE_PROGRESS = "archive.progress"

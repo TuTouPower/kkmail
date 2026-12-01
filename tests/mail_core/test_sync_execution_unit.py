@@ -1,8 +1,4 @@
-"""T082 unit coverage: schema shape, migration chain, no-op settlement.
-
-PostgreSQL-backed lifecycle/competition behavior lives in
-test_sync_request_completion_by_data.py and test_sync_execution_tracking.py.
-"""
+"""t113 unit coverage: execution schema shape and migration chain."""
 
 from __future__ import annotations
 
@@ -10,13 +6,8 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
-from mail_core.mail.storage.models import (
-    SyncCheckpoint,
-    SyncRequestTarget,
-    SyncRequestTargetJob,
-    WorkerJob,
-)
-from mail_core.sync.execution import settle_job_links
+from mail_core.mail.storage.models import SyncCheckpoint, SyncExecution, SyncTarget, WorkerJob
+from mail_core.sync.execution import settle_job_executions
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -29,21 +20,16 @@ def test_sync_checkpoint_has_no_scan_generation():
     assert "scan_generation" not in SyncCheckpoint.__table__.c
 
 
-def test_target_link_always_points_at_a_real_job():
-    assert "current_job_id" not in SyncRequestTarget.__table__.c
-    assert "requested_generation" not in SyncRequestTarget.__table__.c
-    unique_sets = {
-        tuple(c.name for c in constraint.columns)
-        for constraint in SyncRequestTargetJob.__table__.constraints
-        if constraint.__class__.__name__ == "UniqueConstraint"
-    }
-    assert ("target_id", "job_id") in unique_sets
-    job_column = SyncRequestTargetJob.__table__.c.job_id
-    assert job_column.nullable is False
+def test_execution_model_links_real_jobs_and_plans():
+    assert "requested_generation" not in SyncTarget.__table__.c
+    assert "needs_successor" not in SyncExecution.__table__.c
+    assert "parent_request_id" not in SyncTarget.__table__.c
+    job_column = SyncExecution.__table__.c.job_id
+    assert job_column.nullable is True
     fk = next(iter(job_column.foreign_keys))
-    assert fk.ondelete == "CASCADE"
-    assert "needs_successor" in SyncRequestTargetJob.__table__.c
-    assert "execution_generation" not in SyncRequestTargetJob.__table__.c
+    assert fk.ondelete == "SET NULL"
+    target_fk = next(iter(SyncExecution.__table__.c.target_id.foreign_keys))
+    assert target_fk.ondelete == "CASCADE"
 
 
 def test_alembic_chain_single_head_and_linear():
@@ -64,4 +50,4 @@ def test_alembic_chain_single_head_and_linear():
 def test_settle_is_noop_for_job_double_without_session():
     job = SimpleNamespace(id=uuid.uuid4(), payload={})
     session = SimpleNamespace()  # no scalars: settlement must not explode
-    assert settle_job_links(session, job, outcome="complete") == set()  # type: ignore[arg-type]
+    assert settle_job_executions(session, job, outcome="continued") == set()  # type: ignore[arg-type]

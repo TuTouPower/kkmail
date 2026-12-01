@@ -15,11 +15,6 @@ from pydantic import BaseModel, Field, field_validator, field_serializer
 from mail_core.accounts import StaleSidebarLayoutError
 from mail_core.api.deps import require_auth
 from mail_core.db.session import get_session_factory
-from mail_core.mail.application.sync_requests import (
-    SyncRequestOut,
-    create_sync_request,
-    get_sync_request_report,
-)
 from mail_core.security.auth import AuthPrincipal
 from mail_core.security.redact import safe_error
 from mail_core.mail.application.accounts import (
@@ -34,8 +29,6 @@ from mail_core.mail.application.accounts import (
     rename_group_app,
     reset_sidebar_account_order_app,
     save_sidebar_layout_app,
-    sync_account_app,
-    sync_all_accounts_app,
     update_account_app,
     update_settings_app,
 )
@@ -324,54 +317,6 @@ def api_delete_account(account_id: UUID) -> Response:
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     return Response(status_code=204)
-
-
-@router.post("/api/accounts/{account_id}/sync", response_model=SyncRequestOut, status_code=202)
-def api_sync_account(account_id: UUID) -> SyncRequestOut:
-    Session = get_session_factory()
-    client_req_id = uuid.uuid4().hex
-    with Session() as session:
-        try:
-            req, _ = create_sync_request(
-                session,
-                client_request_id=client_req_id,
-                trigger="manual",
-                scope={"account_id": str(account_id)},
-                account_id=account_id,
-            )
-            req_id = req.id
-            session.commit()
-        except LookupError as exc:
-            raise HTTPException(404, str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
-
-    with Session() as session:
-        report = get_sync_request_report(session, req_id)
-    if report is None:
-        raise HTTPException(404, "sync request not found")
-    return report
-
-
-@router.post("/api/accounts/sync-all", response_model=SyncRequestOut, status_code=202)
-def api_sync_all_accounts() -> SyncRequestOut:
-    Session = get_session_factory()
-    client_req_id = uuid.uuid4().hex
-    with Session() as session:
-        req, _ = create_sync_request(
-            session,
-            client_request_id=client_req_id,
-            trigger="manual",
-            scope={"all": True},
-        )
-        req_id = req.id
-        session.commit()
-
-    with Session() as session:
-        report = get_sync_request_report(session, req_id)
-    if report is None:
-        raise HTTPException(404, "sync request not found")
-    return report
 
 
 @router.get("/api/groups", response_model=GroupsOut)

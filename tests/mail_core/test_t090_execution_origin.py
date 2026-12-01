@@ -18,7 +18,7 @@ from mail_core.accounts.service import enqueue_account_sync
 from mail_core.db.session import get_session_factory
 from mail_core.mail.application.message_details import sync_message_body
 from mail_core.mail.application.mutations import set_message_read
-from mail_core.mail.application.sync_requests import create_sync_request
+from mail_core.sync.context import sync_job_payload
 from mail_core.mail.domain.enums import (
     ConnectivityState,
     CredentialState,
@@ -170,22 +170,19 @@ def test_t090_enqueue_requires_explicit_origin_and_entrypoints_declare_accuratel
         )
         assert push_job is not None and push_job.execution_origin == ExecutionOrigin.FOREGROUND.value
 
-        req_bg, created = create_sync_request(
+        plan_id = uuid.uuid4()
+        bg_req_job = enqueue_job(
             session,
-            client_request_id=f"bg-explicit-{uuid.uuid4().hex}",
-            trigger="manual",
-            scope={"account_id": str(aid), "background": True},
+            job_type=JobType.SYNC_FOLDER_DELTA.value,
+            execution_origin=ExecutionOrigin.BACKGROUND,
             account_id=aid,
-            folder_id=sent_id,
-        )
-        assert created
-        bg_req_job = session.scalar(
-            select(WorkerJob).where(WorkerJob.dedupe_key == f"delta:{aid}:{sent_id}")
+            payload=sync_job_payload(plan_id=plan_id, folder_id=str(sent_id)),
+            dedupe_key=f"delta:{aid}:{sent_id}",
         )
         assert bg_req_job is not None
         assert bg_req_job.execution_origin == ExecutionOrigin.BACKGROUND.value
         assert "background" not in (bg_req_job.payload or {})
-        assert bg_req_job.payload["request_id"] == str(req_bg.id)
+        assert bg_req_job.payload["plan_id"] == str(plan_id)
         session.commit()
         msg_id = msg.id
 
@@ -406,7 +403,6 @@ def test_t090_background_continuations_rebuilds_and_push_fallback_inherit(monkey
 
 def test_t090_metadata_and_discovery_background_reschedules_inherit(monkeypatch):
     """p097: sync_account_folders & sync_folder_metadata background reschedules/full binding inherit origin."""
-    from mail_core.mail.storage.models import SyncRequestTarget, SyncRequestTargetJob
     from mail_core.sync.leases import release_lease
 
     Session = get_session_factory()
@@ -452,20 +448,8 @@ def test_t090_metadata_and_discovery_background_reschedules_inherit(monkeypatch)
         assert engine_mod.sync_folder_metadata(aid, sent_id, worker_id="w-m", execution_origin="background", max_pages=1)["status"] == want_status
         _clear(meta_dk)
 
-    # 4. exhausted sync_folder_metadata with request_id -> reconcile inherits BACKGROUND
+    # 4. exhausted sync_folder_metadata (non plan-driven) -> siblings inherit BACKGROUND
     with Session() as session:
-        session.execute(delete(WorkerJob).where(WorkerJob.account_id == aid))
-        req, _ = create_sync_request(
-            session,
-            client_request_id=f"p097-meta-{uuid.uuid4().hex}",
-            trigger="manual",
-            scope={"account_id": str(aid), "folder_id": str(sent_id), "background": True},
-            account_id=aid,
-            folder_id=sent_id,
-        )
-        req_id = req.id
-        session.commit()
-        session.execute(delete(SyncRequestTargetJob))
         session.execute(delete(WorkerJob).where(WorkerJob.account_id == aid))
         session.commit()
 
@@ -474,7 +458,7 @@ def test_t090_metadata_and_discovery_background_reschedules_inherit(monkeypatch)
         "build_provider",
         lambda *_a, **_k: type("_DoneMP", (), {"fetch_metadata_page": staticmethod(lambda _r, _c: MetadataPage(items=[], next_cursor={"modseq": 9}, exhausted=True))})(),
     )
-    assert engine_mod.sync_folder_metadata(aid, sent_id, worker_id="w-full", execution_origin="background", request_id=req_id)["exhausted"] is True
+    assert engine_mod.sync_folder_metadata(aid, sent_id, worker_id="w-full", execution_origin="background")["exhausted"] is True
     for dk in (f"reconcile:{aid}:{sent_id}", f"delta:{aid}:{sent_id}", f"archive_mime_batch:{aid}"):
         _assert_job_origin(Session, dk, ExecutionOrigin.BACKGROUND.value)
 
@@ -548,8 +532,8 @@ def test_t090_push_remote_operations_retries_and_followup_inherit(monkeypatch):
     _assert_single_job_origin_and_delete(Session, push_dk, ExecutionOrigin.BACKGROUND.value)
 
 
-def test_t090_coalescing_precedence_successor_inheritance_and_fg_vs_auth(monkeypatch):
-    """AC-003/AC-004: successor inherits/promotes origin cleanly, foreground transport degrades, AUTH invalidates both."""
+def test_t090_coalescing_precedence_and_fg_vs_auth(monkeypatch):
+    """AC-003/AC-004: claimed coalescing keeps one real job; fg transport degrades, AUTH invalidates."""
     Session = get_session_factory()
     with Session() as session:
         aid, inbox_id, sent_id = _seed_account_and_folders(session)
@@ -563,7 +547,6 @@ def test_t090_coalescing_precedence_successor_inheritance_and_fg_vs_auth(monkeyp
             dedupe_key=key_p,
         )
         assert j1.execution_origin == ExecutionOrigin.BACKGROUND.value
-        # Background coalescing onto pending background keeps background
         j1_bg = enqueue_job(
             session,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
@@ -573,7 +556,6 @@ def test_t090_coalescing_precedence_successor_inheritance_and_fg_vs_auth(monkeyp
             dedupe_key=key_p,
         )
         assert j1_bg.id == j1.id and j1_bg.execution_origin == ExecutionOrigin.BACKGROUND.value
-        # Foreground coalescing onto pending background promotes to foreground; reverse does not demote
         j1_fg = enqueue_job(
             session,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
@@ -595,26 +577,8 @@ def test_t090_coalescing_precedence_successor_inheritance_and_fg_vs_auth(monkeyp
         session.delete(j1)
         session.commit()
 
-    # Claimed background job + has_more -> successor stays background
-    with Session() as session:
-        bg_job = enqueue_job(
-            session,
-            job_type=JobType.SYNC_FOLDER_DELTA.value,
-            execution_origin=ExecutionOrigin.BACKGROUND,
-            account_id=aid,
-            payload={"folder_id": str(sent_id)},
-            dedupe_key=f"delta:{aid}:{sent_id}",
-        )
-        session.commit()
-        claimed = claim_jobs(session, worker_id="w-succ", limit=1, job_types=[JobType.SYNC_FOLDER_DELTA.value])
-        assert len(claimed) == 1 and claimed[0].id == bg_job.id
-        succ = complete_job(session, claimed[0], worker_id="w-succ", result={"has_more": True})
-        assert succ is not None
-        assert succ.execution_origin == ExecutionOrigin.BACKGROUND.value
-        session.delete(succ)
-        session.commit()
-
-    # Claimed background job + foreground waiter -> in-flight stays background, successor promotes to foreground
+    # Claimed job + incoming foreground execution: one real job row, no
+    # successor is created and the in-flight row is promoted.
     with Session() as session:
         bg2 = enqueue_job(
             session,
@@ -635,19 +599,29 @@ def test_t090_coalescing_precedence_successor_inheritance_and_fg_vs_auth(monkeyp
             dedupe_key=f"delta:{aid}:{sent_id}",
         )
         assert same.id == claimed2.id
-        assert claimed2.execution_origin == ExecutionOrigin.BACKGROUND.value
-        succ_fg = complete_job(session, claimed2, worker_id="w-mix", result={"status": "ok"})
-        assert succ_fg is not None and succ_fg.execution_origin == ExecutionOrigin.FOREGROUND.value
+        assert same.execution_origin == ExecutionOrigin.FOREGROUND.value
+        assert complete_job(session, claimed2, worker_id="w-mix", result={"status": "ok", "has_more": True}) is None
         session.commit()
-        succ_fg_id = succ_fg.id
 
     # Foreground transport failure DOES degrade connectivity (AC-004)
     class _BrokenTransport:
         def delta_changes(self, _rid, _cur):
             raise TimeoutError("foreground timeout")
 
+    with Session() as session:
+        fg_job = enqueue_job(
+            session,
+            job_type=JobType.SYNC_FOLDER_DELTA.value,
+            execution_origin=ExecutionOrigin.FOREGROUND,
+            account_id=aid,
+            payload={"folder_id": str(inbox_id)},
+            dedupe_key=f"delta:{aid}:{inbox_id}",
+        )
+        session.commit()
+        fg_job_id = fg_job.id
+
     monkeypatch.setattr(delta_mod, "build_provider", lambda *a, **k: _BrokenTransport())
-    assert _run_job(Session, succ_fg_id) is False
+    assert _run_job(Session, fg_job_id) is False
     with Session() as session:
         acc = session.get(Account, aid)
         assert acc.connectivity_state == ConnectivityState.DEGRADED.value
@@ -665,7 +639,7 @@ def test_t090_coalescing_precedence_successor_inheritance_and_fg_vs_auth(monkeyp
             execution_origin=ExecutionOrigin.BACKGROUND,
             account_id=aid,
             payload={"folder_id": str(inbox_id)},
-            dedupe_key=f"delta:{aid}:{inbox_id}",
+            dedupe_key=f"auth:{aid}:{inbox_id}",
         )
         session.commit()
         auth_bg_id = auth_bg.id

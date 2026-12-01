@@ -1,22 +1,15 @@
-"""R04: delta CursorInvalidError must not complete the original request early.
+"""R04/t113: a cursor-invalid delta must not complete the plan early.
 
-Pre-fix, ``sync_folder_delta`` enqueued the metadata rebuild and returned
-only ``followup_scheduled``; settlement marked the delta job's bindings
-complete, so the originating sync request aggregated to "complete" while
-the folder was still stale — and if the rebuild later failed, nothing fed
-that failure back to the request.
-
-Post-fix the result mirrors the engine's metadata branch
-(``followup_coalesced``) and carries ``await_initialization`` so
-settlement transfers the binding to the rebuild execution chain
-(``_bind_initialization``): the request stays open until the rebuild
-completes, and a terminal rebuild failure fails the request.
+The delta execution is superseded (the cursor is gone); the target stays open
+and the planner admits the metadata rebuild. A terminal rebuild failure then
+fails the target and the plan instead of leaving a silently complete plan.
 """
 
 from __future__ import annotations
 
 import os
 import uuid
+from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import select
@@ -28,15 +21,15 @@ from mail_core.mail.storage.models import (
     Account,
     Folder,
     SyncCheckpoint,
-    SyncRequest,
-    SyncRequestTarget,
-    SyncRequestTargetJob,
+    SyncExecution,
+    SyncPlan,
+    SyncTarget,
     WorkerJob,
 )
 from mail_core.providers.http import CursorInvalidError
 from mail_core.sync.delta import sync_folder_delta
-from mail_core.sync.execution import bind_target
-from mail_core.sync.jobs import complete_job, fail_job
+from mail_core.sync.jobs import claim_jobs, complete_job, fail_job
+from mail_core.sync.planner import admit_sync_targets
 
 pytestmark_db = pytest.mark.skipif(
     not os.environ.get("MAIL_CORE_DATABASE_URL"),
@@ -50,8 +43,9 @@ class _InvalidCursorProvider:
 
 
 @pytestmark_db
-def test_delta_cursor_invalid_keeps_request_open_until_rebuild_settles(monkeypatch):
+def test_delta_cursor_invalid_keeps_target_open_until_rebuild_settles(monkeypatch):
     Session = get_session_factory()
+    now = datetime.now(timezone.utc)
     with Session() as session:
         account = Account(email=f"r04-{uuid.uuid4().hex}@example.test", provider="imap")
         session.add(account)
@@ -67,10 +61,36 @@ def test_delta_cursor_invalid_keeps_request_open_until_rebuild_settles(monkeypat
                 cursor={"uid_next": 2},
             )
         )
+        plan = SyncPlan(
+            client_request_id=f"r04-{uuid.uuid4().hex}",
+            mode="delta",
+            trigger="manual",
+            priority_class="foreground",
+            state="running",
+            intent={"scope": {"kind": "folder", "folder_id": str(folder.id)}},
+        )
+        session.add(plan)
+        session.flush()
+        target = SyncTarget(
+            plan_id=plan.id,
+            account_id=account.id,
+            folder_id=folder.id,
+            target_key=f"account:{account.id}:folder:{folder.id}:role:inbox",
+            kind="delta",
+            priority_class="foreground",
+            state="running",
+            requested_at=now,
+        )
+        session.add(target)
+        session.flush()
         delta_job = WorkerJob(
             job_type=JobType.SYNC_FOLDER_DELTA.value,
             account_id=account.id,
-            payload={"folder_id": str(folder.id)},
+            payload={
+                "folder_id": str(folder.id),
+                "plan_id": str(plan.id),
+                "target_ids": [str(target.id)],
+            },
             status=JobStatus.CLAIMED.value,
             locked_by="delta-worker",
             dedupe_key=f"delta:{account.id}:{folder.id}",
@@ -78,66 +98,58 @@ def test_delta_cursor_invalid_keeps_request_open_until_rebuild_settles(monkeypat
         )
         session.add(delta_job)
         session.flush()
-        request = SyncRequest(
-            id=uuid.uuid4(),
-            client_request_id=f"r04-{uuid.uuid4().hex}",
-            mode="delta",
-            trigger="manual",
-            state="running",
-            scope={},
-        )
-        session.add(request)
-        session.flush()
-        target = SyncRequestTarget(
-            id=uuid.uuid4(),
-            request_id=request.id,
-            account_id=account.id,
-            folder_id=folder.id,
-            target_key=f"folder:{folder.id}",
-            state="running",
-        )
-        session.add(target)
-        session.flush()
-        bind_target(
-            session,
-            target=target,
-            job=delta_job,
-            phase="delta",
-            folder_id=folder.id,
-            status="running",
-            needs_successor=False,
+        session.add(
+            SyncExecution(
+                target_id=target.id,
+                job_id=delta_job.id,
+                phase="delta",
+                outcome="running",
+                created_at=now,
+            )
         )
         session.commit()
         account_id, folder_id = account.id, folder.id
-        delta_job_id, request_id, target_id = delta_job.id, request.id, target.id
+        delta_job_id, plan_id, target_id = delta_job.id, plan.id, target.id
 
     monkeypatch.setattr(
         delta_mod,
         "build_provider",
         lambda _account, _store=None, **_kwargs: _InvalidCursorProvider(),
     )
-    result = sync_folder_delta(account_id, folder_id, worker_id="delta-worker", store=object(), execution_origin="foreground")
+    result = sync_folder_delta(
+        account_id,
+        folder_id,
+        worker_id="delta-worker",
+        store=object(),
+        execution_origin="foreground",
+    )
 
     assert result["status"] == "cursor_invalid"
     assert result["followup_scheduled"] is True
-    assert result["followup_coalesced"] is False
     assert result["await_initialization"] is True
 
-    # Worker completion of the delta job: the request must NOT complete —
-    # its binding transfers to the rebuild (metadata) job instead.
     with Session() as session:
         job = session.get(WorkerJob, delta_job_id)
-        assert job is not None
         complete_job(session, job, worker_id="delta-worker", result=result)
         session.commit()
 
     with Session() as session:
-        request = session.get(SyncRequest, request_id)
-        target = session.get(SyncRequestTarget, target_id)
-        assert request is not None and request.state == "running", (
-            f"request settled early as {request.state if request else None!r}"
+        plan = session.get(SyncPlan, plan_id)
+        target = session.get(SyncTarget, target_id)
+        assert plan is not None and plan.state in ("queued", "running")
+        assert target is not None and target.state == "queued"
+        execution = session.scalar(
+            select(SyncExecution).where(SyncExecution.job_id == delta_job_id)
         )
-        assert target is not None and target.state == "running"
+        assert execution is not None and execution.outcome == "superseded"
+
+    # The planner admits the metadata rebuild for the still-open target and
+    # coalesces it onto the pending rebuild job the delta handler scheduled.
+    with Session() as session:
+        assert admit_sync_targets(session, limit=1) == 1
+        session.commit()
+
+    with Session() as session:
         rebuild = session.scalar(
             select(WorkerJob).where(
                 WorkerJob.account_id == account_id,
@@ -146,32 +158,33 @@ def test_delta_cursor_invalid_keeps_request_open_until_rebuild_settles(monkeypat
             )
         )
         assert rebuild is not None
-        transferred = session.scalar(
-            select(SyncRequestTargetJob).where(
-                SyncRequestTargetJob.target_id == target_id,
-                SyncRequestTargetJob.phase == "initialization",
-                SyncRequestTargetJob.status == "queued",
-            )
-        )
-        assert transferred is not None, "binding was not transferred to the rebuild chain"
-        assert transferred.job_id == rebuild.id
+        assert str(target_id) in (rebuild.payload or {}).get("target_ids", [])
         rebuild_id = rebuild.id
 
-    # A terminal rebuild failure must feed back: the original request fails.
     with Session() as session:
-        rebuild = session.get(WorkerJob, rebuild_id)
-        assert rebuild is not None
-        rebuild.status = JobStatus.CLAIMED.value
-        rebuild.locked_by = "meta-worker"
+        claimed = claim_jobs(
+            session,
+            worker_id="meta-worker",
+            limit=1,
+            job_types=[JobType.SYNC_FOLDER_METADATA.value],
+            account_id=account_id,
+        )
+        assert claimed and claimed[0].id == rebuild_id
+        assert session.scalar(
+            select(SyncExecution.outcome).where(
+                SyncExecution.job_id == rebuild_id,
+                SyncExecution.target_id == target_id,
+            )
+        ) == "running"
         session.commit()
+
     with Session() as session:
         rebuild = session.get(WorkerJob, rebuild_id)
-        assert rebuild is not None
         fail_job(session, rebuild, "rebuild exploded", worker_id="meta-worker", max_attempts=1)
         session.commit()
 
     with Session() as session:
-        request = session.get(SyncRequest, request_id)
-        target = session.get(SyncRequestTarget, target_id)
-        assert request is not None and request.state == "failed"
+        plan = session.get(SyncPlan, plan_id)
+        target = session.get(SyncTarget, target_id)
+        assert plan is not None and plan.state == "failed"
         assert target is not None and target.state == "failed"

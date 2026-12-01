@@ -20,7 +20,7 @@ from sqlalchemy.pool import NullPool
 from mail_core.db.baseline import CURRENT_HEAD_REVISION
 from mail_core.db.session import get_session_factory
 from mail_core.mail.application.queries import unified_inbox
-from mail_core.mail.application.sync_requests import create_sync_request
+from mail_core.mail.application.sync_plans import create_sync_plan
 from mail_core.mail.domain.enums import ExecutionOrigin, FolderRemoteState, FolderRole, JobType
 from mail_core.mail.domain.folder_views import CONTAINER, VIEW
 from mail_core.mail.storage.models import (
@@ -31,8 +31,8 @@ from mail_core.mail.storage.models import (
     MessageLocation,
     RemoteOperation,
     SyncCheckpoint,
-    SyncRequest,
-    SyncRequestTarget,
+    SyncPlan,
+    SyncTarget,
     WorkerJob,
 )
 from mail_core.providers.base import RemoteFolder
@@ -431,35 +431,35 @@ def test_ac003_rebind_patrol_delta_view_disappearance_and_revive(monkeypatch):
         )
         session.add_all([stale_sent, sent_op])
 
-        # req_custom via create_sync_request (committed!), verify view folder_id
-        # returns empty targets, and seed req_all_view target.
-        req_custom, _ = create_sync_request(
+        # A custom folder plan resolves to a live target; a derived Gmail view
+        # resolves to zero targets with an explicit reason. A manually seeded
+        # open target for the view exercises folder-vanish convergence.
+        req_custom, _ = create_sync_plan(
             session,
             client_request_id=f"req-c-{uuid.uuid4().hex}",
             trigger="manual",
-            scope={"account_id": str(account_id), "folder_id": str(custom_id)},
-            account_id=account_id,
-            folder_id=custom_id,
+            scope={"kind": "folder", "folder_id": str(custom_id)},
         )
-        req_all_empty, _ = create_sync_request(
+        req_all_empty, _ = create_sync_plan(
             session,
             client_request_id=f"req-ve-{uuid.uuid4().hex}",
             trigger="manual",
-            scope={"account_id": str(account_id), "folder_id": str(all_id)},
-            account_id=account_id,
-            folder_id=all_id,
+            scope={"kind": "folder", "folder_id": str(all_id)},
         )
         assert req_all_empty.state == "complete"
-        req_all_view = SyncRequest(client_request_id=f"req-v-{uuid.uuid4().hex}", mode="delta", trigger="manual", state="queued", scope={"account_id": str(account_id), "folder_id": str(all_id)}, created_at=now)
+        assert req_all_empty.zero_target_reason == "derived_view"
+        req_all_view = SyncPlan(client_request_id=f"req-v-{uuid.uuid4().hex}", mode="delta", trigger="manual", state="queued", intent={"scope": {"kind": "folder", "folder_id": str(all_id)}}, created_at=now)
         session.add(req_all_view)
         session.flush()
         session.add(
-            SyncRequestTarget(
-                request_id=req_all_view.id,
+            SyncTarget(
+                plan_id=req_all_view.id,
                 account_id=account_id,
                 folder_id=all_id,
                 target_key=f"account:{account_id}:folder:{all_id}:role:all",
+                kind="delta",
                 state="queued",
+                requested_at=now,
                 created_at=now,
             )
         )
@@ -484,8 +484,8 @@ def test_ac003_rebind_patrol_delta_view_disappearance_and_revive(monkeypatch):
         assert JobType.SYNC_FOLDER_DELTA.value in sent_job_types
         assert JobType.SYNC_FOLDER_METADATA.value not in sent_job_types
 
-        t_custom = session.scalar(select(SyncRequestTarget).where(SyncRequestTarget.request_id == req_custom_id))
-        t_all = session.scalar(select(SyncRequestTarget).where(SyncRequestTarget.request_id == req_all_view_id))
+        t_custom = session.scalar(select(SyncTarget).where(SyncTarget.plan_id == req_custom_id))
+        t_all = session.scalar(select(SyncTarget).where(SyncTarget.plan_id == req_all_view_id))
         assert t_custom is not None and t_custom.state == "failed" and t_custom.error_code == "folder_deleted"
         assert t_all is not None and t_all.state == "failed" and t_all.error_code == "folder_deleted"
 

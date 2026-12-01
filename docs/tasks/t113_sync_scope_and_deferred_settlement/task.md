@@ -50,16 +50,16 @@
 
 <!-- /规范 -->
 
-- [ ] AC-001：任一视图点击「立即同步」生成的同步意图与该视图列表 scope 完全一致：所有收件箱与所有未读（全局、分组或账号级）→ 对应作用域内各启用账号的收件箱；其余全局、分组或账号级分类 → 该作用域内该角色的全部文件夹；文件夹视图 → 该文件夹；账号视图（若存在或从持久化恢复）→ 该账号的收件箱。不存在第二套同步作用域推导，也不存在视图有 scope 而意图丢失 folder/role 的分支。
-- [ ] AC-002：视图同步产生的 target 全部为 foreground，其调度优先于任何 maintenance background target；在某个账号的已发送文件夹点击同步，只前台同步该账号的已发送文件夹（多个同角色别名全部纳入），新邮件在 target satisfied 后可见，不依赖巡检、后台发现或账号级全量维护。
-- [ ] AC-003：视图同步只产生视图显示范围内的 target，不附带兄弟文件夹后台目标；设置页单账号/全局「立即同步」与新账号初始化作为账号级维护意图，产生唯一的 plan（收件箱 foreground + 其余可同步文件夹 background）。任何场景都不存在 parent/child 同步请求、`background_request_id`、`background_state` 或第二个用户可见请求。
-- [ ] AC-004：每个 target 的 satisfied 只由其 completion criterion 决定：delta 由 checkpoint 水位覆盖目标、metadata 由 baseline + reconcile 完成、discovery 由 generation 完成；任何 execution 结束（包括 deferred / continued / superseded）不得单独使 target satisfied。
-- [ ] AC-005：execution 因容量、限流、租约冲突或分页未耗尽而 deferred/continued 时，target 保持 pending/running，planner 继续排下一次 execution；execution 终态 failed 时 target failed；不存在请求 complete 但目标数据未落库的状态。
-- [ ] AC-006：planner 保证同账号 target 串行单飞、不同账号可并行；foreground target 先于 background target；全局、分组与全部维护范围展开为受全局连接预算约束的波次，不产生超过预算的并发连接或无界 job 风暴。
-- [ ] AC-007：前端同步进度来自 plan/target 状态；后台 target 未 satisfied 前不得显示 complete；不存在 120 秒等待上限、`background_request_id` / `background_state` / `pollBackgroundSync` 或父子请求拼接的进度文案。
-- [ ] AC-008：旧结构与旧语义被删除：父子同步请求、background scope 键、`needs_successor`、`migrate_waiting_links`、job-link completion authority、account/all 专用同步端点均不再存在；旧数据迁移到新模型后报告、列表与未终态请求行为一致，迁移可重复执行且失败可回退。
-- [ ] AC-009：测试覆盖全视图 scope 映射、planner lane/wave/priority/admission、三类 target 的数据驱动完成、五类 execution outcome、前端 plan 进度与 sent 文件夹 E2E；`test_cmd` 与 `blackbox_verify` 全量通过，无弱化断言或临时补丁残留。
-- [ ] AC-010：派生只读视图、不可选结构节点、已消失文件夹与同步停用账号解析为零目标并给出明确状态，不产生任务也不误报完成；同一账号同一角色的多个别名文件夹全部纳入 target；未读、已标记、搜索与排序只影响列表显示，不改变同步目标。
+- [x] AC-001：任一视图点击「立即同步」生成的同步意图与该视图列表 scope 完全一致：所有收件箱与所有未读（全局、分组或账号级）→ 对应作用域内各启用账号的收件箱；其余全局、分组或账号级分类 → 该作用域内该角色的全部文件夹；文件夹视图 → 该文件夹；账号视图（若存在或从持久化恢复）→ 该账号的收件箱。不存在第二套同步作用域推导，也不存在视图有 scope 而意图丢失 folder/role 的分支。
+- [x] AC-002：视图同步产生的 target 全部为 foreground，其调度优先于任何 maintenance background target；在某个账号的已发送文件夹点击同步，只前台同步该账号的已发送文件夹（多个同角色别名全部纳入），新邮件在 target satisfied 后可见，不依赖巡检、后台发现或账号级全量维护。
+- [x] AC-003：视图同步只产生视图显示范围内的 target，不附带兄弟文件夹后台目标；设置页单账号/全局「立即同步」与新账号初始化作为账号级维护意图，产生唯一的 plan（收件箱 foreground + 其余可同步文件夹 background）。任何场景都不存在 parent/child 同步请求、`background_request_id`、`background_state` 或第二个用户可见请求。
+- [x] AC-004：每个 target 的 satisfied 只由其 completion criterion 决定：delta 由 checkpoint 水位覆盖目标、metadata 由 baseline + reconcile 完成、discovery 由 generation 完成；任何 execution 结束（包括 deferred / continued / superseded）不得单独使 target satisfied。
+- [x] AC-005：execution 因容量、限流、租约冲突或分页未耗尽而 deferred/continued 时，target 保持 pending/running，planner 继续排下一次 execution；execution 终态 failed 时 target failed；不存在请求 complete 但目标数据未落库的状态。
+- [x] AC-006：planner 保证同账号 target 串行单飞、不同账号可并行；foreground target 先于 background target；全局、分组与全部维护范围展开为受全局连接预算约束的波次，不产生超过预算的并发连接或无界 job 风暴。
+- [x] AC-007：前端同步进度来自 plan/target 状态；后台 target 未 satisfied 前不得显示 complete；不存在 120 秒等待上限、`background_request_id` / `background_state` / `pollBackgroundSync` 或父子请求拼接的进度文案。
+- [x] AC-008：旧结构与旧语义被删除：父子同步请求、background scope 键、`needs_successor`、`migrate_waiting_links`、job-link completion authority、account/all 专用同步端点均不再存在；旧数据迁移到新模型后报告、列表与未终态请求行为一致，迁移可重复执行且失败可回退。
+- [x] AC-009：测试覆盖全视图 scope 映射、planner lane/wave/priority/admission、三类 target 的数据驱动完成、五类 execution outcome、前端 plan 进度与 sent 文件夹 E2E；`test_cmd` 与 `blackbox_verify` 全量通过，无弱化断言或临时补丁残留。
+- [x] AC-010：派生只读视图、不可选结构节点、已消失文件夹与同步停用账号解析为零目标并给出明确状态，不产生任务也不误报完成；同一账号同一角色的多个别名文件夹全部纳入 target；未读、已标记、搜索与排序只影响列表显示，不改变同步目标。
 
 ### 可测试性声明
 

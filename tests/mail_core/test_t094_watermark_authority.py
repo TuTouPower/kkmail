@@ -18,9 +18,9 @@ from mail_core.mail.domain.enums import ExecutionOrigin, FolderRemoteState, JobS
 from mail_core.mail.storage.models import (
     Folder,
     SyncCheckpoint,
-    SyncRequest,
-    SyncRequestTarget,
-    SyncRequestTargetJob,
+    SyncExecution,
+    SyncPlan,
+    SyncTarget,
     WorkerJob,
 )
 from mail_core.sync.checkpoints import advance_delta_settlement_watermark
@@ -182,23 +182,25 @@ def test_ac002_watermark_monotonic_and_backward_safe():
 
 def _seed_terminal_job_with_target(session, *, target_state: str):
     acc, folder = _seed_account_with_inbox(session, prefix="reclaim")
-    req = SyncRequest(
+    plan = SyncPlan(
         id=uuid.uuid4(),
         client_request_id=f"req-{uuid.uuid4().hex[:8]}",
         mode="delta",
         trigger="manual",
         state="running" if target_state == "running" else "complete",
-        scope={},
+        intent={},
     )
-    session.add(req)
+    session.add(plan)
     session.flush()
-    target = SyncRequestTarget(
+    target = SyncTarget(
         id=uuid.uuid4(),
-        request_id=req.id,
+        plan_id=plan.id,
         account_id=acc.id,
         folder_id=folder.id,
         target_key=f"{acc.id}:{folder.id}",
+        kind="delta",
         state=target_state,
+        requested_at=datetime.now(timezone.utc),
     )
     session.add(target)
     session.flush()
@@ -214,11 +216,12 @@ def _seed_terminal_job_with_target(session, *, target_state: str):
     session.add(job)
     session.flush()
     session.add(
-        SyncRequestTargetJob(
+        SyncExecution(
             id=uuid.uuid4(),
             target_id=target.id,
             job_id=job.id,
-            status="failed",
+            phase="delta",
+            outcome="failed",
         )
     )
     session.flush()
@@ -243,7 +246,7 @@ def test_ac003_prune_removes_terminal_job_linked_to_settled_target():
 
     Session = get_session_factory()
     with Session() as session:
-        job_id = _seed_terminal_job_with_target(session, target_state="complete")
+        job_id = _seed_terminal_job_with_target(session, target_state="satisfied")
         session.commit()
 
     with Session() as session:
@@ -442,30 +445,32 @@ def test_ac002_fencing_token_rejects_stale_execution():
 
 
 def test_ac003_reclaim_preserves_failed_branch_for_running_sibling():
-    """A failed link is not recycled while a sibling target link is still open."""
+    """A failed execution is not recycled while its target is still open."""
     from mail_core.db.session import get_session_factory
-    from mail_core.sync.execution import refresh_requests
+    from mail_core.sync.execution import refresh_plans
 
     Session = get_session_factory()
     with Session() as session:
         acc, folder = _seed_account_with_inbox(session, prefix="twobranch")
-        req = SyncRequest(
+        plan = SyncPlan(
             id=uuid.uuid4(),
             client_request_id=f"req-two-{uuid.uuid4().hex[:8]}",
             mode="delta",
             trigger="manual",
             state="running",
-            scope={},
+            intent={},
         )
-        session.add(req)
+        session.add(plan)
         session.flush()
-        target = SyncRequestTarget(
+        target = SyncTarget(
             id=uuid.uuid4(),
-            request_id=req.id,
+            plan_id=plan.id,
             account_id=acc.id,
             folder_id=folder.id,
             target_key=f"{acc.id}:{folder.id}",
+            kind="delta",
             state="running",
+            requested_at=datetime.now(timezone.utc),
         )
         session.add(target)
         session.flush()
@@ -487,29 +492,31 @@ def test_ac003_reclaim_preserves_failed_branch_for_running_sibling():
         )
         session.add_all([failed_job, running_job])
         session.flush()
-        session.add(SyncRequestTargetJob(id=uuid.uuid4(), target_id=target.id, job_id=failed_job.id, status="failed", error_code="job_failed"))
-        session.add(SyncRequestTargetJob(id=uuid.uuid4(), target_id=target.id, job_id=running_job.id, status="running"))
+        session.add(SyncExecution(id=uuid.uuid4(), target_id=target.id, job_id=failed_job.id, phase="delta", outcome="failed"))
+        session.add(SyncExecution(id=uuid.uuid4(), target_id=target.id, job_id=running_job.id, phase="delta", outcome="running"))
         session.commit()
         failed_id, running_id = failed_job.id, running_job.id
-        req_id, target_id = req.id, target.id
+        plan_id, target_id = plan.id, target.id
 
     with Session() as session:
         assert prune_completed_jobs(session) == 0
         assert session.get(WorkerJob, failed_id) is not None
 
-    # Complete the slow sibling; the request must stay failed with its error.
+    # Completing the slow sibling without the data criterion leaves the plan
+    # open and preserves the failed execution history.
     with Session() as session:
         j = session.get(WorkerJob, running_id)
         j.status = JobStatus.DONE.value
         j.locked_by = None
-        from mail_core.sync.execution import settle_job_links
+        from mail_core.sync.execution import settle_job_executions
 
-        settle_job_links(session, j, outcome="complete", result={"status": "ok"})
-        refresh_requests(session, {req_id})
+        settle_job_executions(session, j, outcome="continued")
+        refresh_plans(session, {plan_id})
         session.commit()
     with Session() as session:
-        req = session.get(SyncRequest, req_id)
-        assert req.state == "failed"
+        plan = session.get(SyncPlan, plan_id)
+        assert plan.state in ("running", "queued")
+        assert session.get(SyncTarget, target_id).state == "queued"
 
 
 def test_ac007_backlog_drains_respecting_batch_cap():
@@ -569,13 +576,11 @@ def test_ac002_rebuilding_folder_not_delta_eligible():
         assert schedule_periodic_inbox_sync(session, poll_interval_s=1200.0) == 0
 
 
-def test_ac003_prune_protects_failed_target_while_parent_request_open():
-    """Finding 1: a two-target request with A failed (>24h) and B open must
-    never prune A's jobs while parent SyncRequest is open, and settling B
-    must keep A failed and the parent request failed.
+def test_ac003_prune_protects_failed_target_while_plan_open():
+    """A two-target plan with A failed (>24h) and B open keeps A's jobs while
+    the plan is open; settling B keeps A failed and the plan failed.
     """
     from mail_core.db.session import get_session_factory
-    from mail_core.sync.execution import refresh_requests
 
     Session = get_session_factory()
     old = datetime.now(timezone.utc) - timedelta(days=2)
@@ -592,35 +597,39 @@ def test_ac003_prune_protects_failed_target_while_parent_request_open():
         session.add(folder_b)
         session.flush()
 
-        req = SyncRequest(
+        plan = SyncPlan(
             id=uuid.uuid4(),
             client_request_id=f"req-f1-{uuid.uuid4().hex[:8]}",
             mode="delta",
             trigger="manual",
             state="running",
-            scope={},
+            intent={},
         )
-        session.add(req)
+        session.add(plan)
         session.flush()
 
-        target_a = SyncRequestTarget(
+        target_a = SyncTarget(
             id=uuid.uuid4(),
-            request_id=req.id,
+            plan_id=plan.id,
             account_id=acc.id,
             folder_id=folder_a.id,
             target_key=f"a:{folder_a.id}",
+            kind="delta",
             state="failed",
             error_code="job_failed",
             safe_error="upstream failed",
+            requested_at=old,
             finished_at=old,
         )
-        target_b = SyncRequestTarget(
+        target_b = SyncTarget(
             id=uuid.uuid4(),
-            request_id=req.id,
+            plan_id=plan.id,
             account_id=acc.id,
             folder_id=folder_b.id,
             target_key=f"b:{folder_b.id}",
+            kind="delta",
             state="running",
+            requested_at=old,
         )
         session.add_all([target_a, target_b])
         session.flush()
@@ -656,30 +665,31 @@ def test_ac003_prune_protects_failed_target_while_parent_request_open():
         session.flush()
         session.add_all(
             [
-                SyncRequestTargetJob(
+                SyncExecution(
                     id=uuid.uuid4(),
                     target_id=target_a.id,
                     job_id=failed_job.id,
-                    status="failed",
-                    error_code="job_failed",
-                    safe_error="upstream failed",
+                    phase="delta",
+                    outcome="failed",
                 ),
-                SyncRequestTargetJob(
+                SyncExecution(
                     id=uuid.uuid4(),
                     target_id=target_a.id,
                     job_id=done_job.id,
-                    status="complete",
+                    phase="delta",
+                    outcome="satisfied",
                 ),
-                SyncRequestTargetJob(
+                SyncExecution(
                     id=uuid.uuid4(),
                     target_id=target_b.id,
                     job_id=claimed_job.id,
-                    status="running",
+                    phase="delta",
+                    outcome="running",
                 ),
             ]
         )
         session.commit()
-        req_id = req.id
+        plan_id = plan.id
         target_a_id, target_b_id = target_a.id, target_b.id
         failed_job_id, claimed_job_id = failed_job.id, claimed_job.id
 
@@ -697,173 +707,37 @@ def test_ac003_prune_protects_failed_target_while_parent_request_open():
         session.commit()
 
     with Session() as session:
-        req = session.get(SyncRequest, req_id)
-        ta = session.get(SyncRequestTarget, target_a_id)
-        tb = session.get(SyncRequestTarget, target_b_id)
+        plan = session.get(SyncPlan, plan_id)
+        ta = session.get(SyncTarget, target_a_id)
+        tb = session.get(SyncTarget, target_b_id)
         assert ta.state == "failed"
         assert ta.error_code == "job_failed"
         assert ta.safe_error == "upstream failed"
-        assert tb.state == "complete"
-        assert req.state == "failed"
+        assert tb.state == "queued"
+        assert plan.state == "running"
 
-    # Once the parent request is terminal, old failed jobs become prunable, and
-    # a subsequent refresh must still preserve A's terminal failure state.
+    # Once the plan is terminal, old failed jobs become prunable without
+    # touching the persisted target failure.
+    with Session() as session:
+        plan = session.get(SyncPlan, plan_id)
+        plan.state = "failed"
+        plan.finished_at = datetime.now(timezone.utc)
+        for target_id in (target_a_id, target_b_id):
+            target = session.get(SyncTarget, target_id)
+            if target.state in ("queued", "running"):
+                target.state = "failed"
+                target.error_code = "sync_failed"
+                target.finished_at = datetime.now(timezone.utc)
+        session.commit()
     with Session() as session:
         assert prune_completed_jobs(session) == 1
         assert session.get(WorkerJob, failed_job_id) is None
-        refresh_requests(session, {req_id})
-        session.commit()
 
     with Session() as session:
-        req = session.get(SyncRequest, req_id)
-        ta = session.get(SyncRequestTarget, target_a_id)
+        ta = session.get(SyncTarget, target_a_id)
         assert ta.state == "failed"
         assert ta.error_code == "job_failed"
         assert ta.safe_error == "upstream failed"
-        assert req.state == "failed"
-
-
-def test_ac003_refresh_requests_preserves_terminal_targets_and_allows_retry_reopen():
-    """Terminal target states without open links must not be overwritten by
-    link pruning/changes, while binding an open retry link re-opens the target.
-    """
-    from mail_core.db.session import get_session_factory
-    from mail_core.sync.execution import bind_target, refresh_requests
-
-    Session = get_session_factory()
-    old = datetime.now(timezone.utc) - timedelta(days=2)
-    with Session() as session:
-        acc, folder = _seed_account_with_inbox(session, prefix="termkeep")
-        req = SyncRequest(
-            id=uuid.uuid4(),
-            client_request_id=f"req-term-{uuid.uuid4().hex[:8]}",
-            mode="delta",
-            trigger="manual",
-            state="running",
-            scope={},
-        )
-        session.add(req)
-        session.flush()
-
-        preserved_targets = []
-        for idx, state in enumerate(("complete", "partial", "failed", "cancelled", "blocked")):
-            t = SyncRequestTarget(
-                id=uuid.uuid4(),
-                request_id=req.id,
-                account_id=acc.id,
-                folder_id=folder.id,
-                target_key=f"t:{idx}:{state}",
-                state=state,
-                error_code=None if state == "complete" else f"err_{state}",
-                safe_error=None if state == "complete" else f"msg_{state}",
-                finished_at=old,
-            )
-            session.add(t)
-            session.flush()
-            done_job = WorkerJob(
-                id=uuid.uuid4(),
-                account_id=acc.id,
-                job_type=JobType.SYNC_FOLDER_DELTA.value,
-                execution_origin=ExecutionOrigin.FOREGROUND.value,
-                status=JobStatus.DONE.value,
-                payload={"folder_id": str(folder.id)},
-            )
-            session.add(done_job)
-            session.flush()
-            session.add(
-                SyncRequestTargetJob(
-                    id=uuid.uuid4(),
-                    target_id=t.id,
-                    job_id=done_job.id,
-                    status="complete",
-                )
-            )
-            preserved_targets.append((t.id, state))
-        session.commit()
-        req_id = req.id
-
-    with Session() as session:
-        refresh_requests(session, {req_id})
-        session.commit()
-
-    with Session() as session:
-        req = session.get(SyncRequest, req_id)
-        assert req.state == "failed"
-        for tid, state in preserved_targets:
-            t = session.get(SyncRequestTarget, tid)
-            assert t.state == state
-            assert t.finished_at == old
-            if state != "complete":
-                assert t.error_code == f"err_{state}"
-                assert t.safe_error == f"msg_{state}"
-
-    # Retry flow: a standalone failed target re-opened by bind_target with an
-    # open job must re-enter queued/running and then settle complete.
-    with Session() as session:
-        acc2, folder2 = _seed_account_with_inbox(session, prefix="retryflow")
-        req2 = SyncRequest(
-            id=uuid.uuid4(),
-            client_request_id=f"req-retry-{uuid.uuid4().hex[:8]}",
-            mode="delta",
-            trigger="manual",
-            state="failed",
-            scope={},
-            finished_at=old,
-        )
-        session.add(req2)
-        session.flush()
-        t_retry = SyncRequestTarget(
-            id=uuid.uuid4(),
-            request_id=req2.id,
-            account_id=acc2.id,
-            folder_id=folder2.id,
-            target_key=f"retry:{folder2.id}",
-            state="failed",
-            error_code="job_failed",
-            safe_error="old failure",
-            finished_at=old,
-        )
-        retry_job = WorkerJob(
-            id=uuid.uuid4(),
-            account_id=acc2.id,
-            job_type=JobType.SYNC_FOLDER_DELTA.value,
-            execution_origin=ExecutionOrigin.FOREGROUND.value,
-            status=JobStatus.PENDING.value,
-            payload={"folder_id": str(folder2.id)},
-        )
-        session.add_all([t_retry, retry_job])
-        session.flush()
-        bind_target(session, target=t_retry, job=retry_job, status="queued")
-        refresh_requests(session, {req2.id})
-        session.commit()
-        acc2_id = acc2.id
-        req2_id, t_retry_id, retry_job_id = req2.id, t_retry.id, retry_job.id
-
-    with Session() as session:
-        assert session.get(SyncRequestTarget, t_retry_id).state in ("queued", "running")
-        assert session.get(SyncRequest, req2_id).state in ("queued", "running")
-        from mail_core.sync.jobs import claim_jobs
-
-        claimed = claim_jobs(
-            session,
-            worker_id="w-retry",
-            limit=1,
-            account_id=acc2_id,
-            job_types=[JobType.SYNC_FOLDER_DELTA.value],
-        )
-        assert [j.id for j in claimed] == [retry_job_id]
-        complete_job(
-            session,
-            claimed[0],
-            worker_id="w-retry",
-            result={"status": "ok", "exhausted": True},
-        )
-        session.commit()
-
-    with Session() as session:
-        assert session.get(SyncRequestTarget, t_retry_id).state == "complete"
-        assert session.get(SyncRequestTarget, t_retry_id).error_code is None
-        assert session.get(SyncRequest, req2_id).state == "complete"
 
 
 def _sql_literal_for_execute(value):
@@ -884,7 +758,7 @@ def _sql_literal_for_execute(value):
 def test_ac005_production_orm_queries_use_partial_indexes_under_force_generic_plan():
     """Finding 6: real ORM SQL from prune_completed_jobs, enqueue_job and
     find_active_job must hit the partial indexes (and avoid Seq Scan on
-    sync_request_targets) under force_generic_plan.
+    sync_targets) under force_generic_plan.
     """
     from sqlalchemy import event
     from sqlalchemy.dialects import postgresql
@@ -925,21 +799,22 @@ def test_ac005_production_orm_queries_use_partial_indexes_under_force_generic_pl
                 """
             )
         )
-        # Seed 5,000 settled requests + targets + links so the anti-join planner
-        # chooses index lookups over sync_request_targets instead of Seq Scan.
+        # Seed 5,000 settled plans + targets + executions so the anti-join
+        # planner chooses index lookups over sync_targets instead of Seq Scan.
         session.execute(
             text(
                 """
-                WITH reqs AS (
-                    INSERT INTO sync_requests (id, client_request_id, mode, trigger, state, scope)
+                WITH plans AS (
+                    INSERT INTO sync_plans (id, client_request_id, mode, trigger, state, intent)
                     SELECT gen_random_uuid(), 'gp-req-' || n, 'delta', 'manual', 'complete', '{}'::jsonb
                     FROM generate_series(1, 5000) AS n
                     RETURNING id, client_request_id
                 ),
                 tgs AS (
-                    INSERT INTO sync_request_targets (id, request_id, target_key, state)
-                    SELECT gen_random_uuid(), reqs.id, 'k:' || reqs.client_request_id, 'complete'
-                    FROM reqs
+                    INSERT INTO sync_targets (id, plan_id, target_key, kind, state, requested_at)
+                    SELECT gen_random_uuid(), plans.id, 'k:' || plans.client_request_id,
+                           'delta', 'satisfied', now()
+                    FROM plans
                     RETURNING id
                 ),
                 sample_jobs AS (
@@ -952,17 +827,17 @@ def test_ac005_production_orm_queries_use_partial_indexes_under_force_generic_pl
                     SELECT id, row_number() OVER () AS rn
                     FROM tgs
                 )
-                INSERT INTO sync_request_target_jobs (id, target_id, job_id, status)
-                SELECT gen_random_uuid(), numbered_tgs.id, sample_jobs.id, 'complete'
+                INSERT INTO sync_executions (id, target_id, job_id, phase, outcome)
+                SELECT gen_random_uuid(), numbered_tgs.id, sample_jobs.id, 'delta', 'satisfied'
                 FROM numbered_tgs
                 JOIN sample_jobs ON sample_jobs.rn = numbered_tgs.rn
                 """
             )
         )
         session.execute(text("ANALYZE worker_jobs"))
-        session.execute(text("ANALYZE sync_requests"))
-        session.execute(text("ANALYZE sync_request_targets"))
-        session.execute(text("ANALYZE sync_request_target_jobs"))
+        session.execute(text("ANALYZE sync_plans"))
+        session.execute(text("ANALYZE sync_targets"))
+        session.execute(text("ANALYZE sync_executions"))
 
         captured: dict[str, object] = {}
         current_label = {"name": ""}
@@ -1634,23 +1509,25 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
                     last_delta_settled_at=t_old,
                 )
             )
-            req = SyncRequest(
+            req = SyncPlan(
                 id=uuid.uuid4(),
                 client_request_id=f"req-{prefix}-{uuid.uuid4().hex[:8]}",
                 mode="delta",
                 trigger="manual",
                 state="queued",
-                scope={},
+                intent={},
             )
             session.add(req)
             session.flush()
-            target = SyncRequestTarget(
+            target = SyncTarget(
                 id=uuid.uuid4(),
-                request_id=req.id,
+                plan_id=req.id,
                 account_id=acc.id,
                 folder_id=folder.id,
                 target_key=f"{acc.id}:{folder.id}",
+                kind="delta",
                 state="queued",
+                requested_at=datetime.now(timezone.utc),
             )
             session.add(target)
             session.flush()
@@ -1659,15 +1536,20 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
                 job_type=JobType.SYNC_FOLDER_DELTA.value,
                 execution_origin=ExecutionOrigin.FOREGROUND,
                 account_id=acc.id,
-                payload={"folder_id": str(folder.id), "request_id": str(req.id)},
+                payload={
+                    "folder_id": str(folder.id),
+                    "plan_id": str(req.id),
+                    "target_ids": [str(target.id)],
+                },
                 dedupe_key=f"delta:{acc.id}:{folder.id}",
             )
             session.add(
-                SyncRequestTargetJob(
+                SyncExecution(
                     id=uuid.uuid4(),
                     target_id=target.id,
                     job_id=job.id,
-                    status="queued",
+                    phase="delta",
+                    outcome="queued",
                 )
             )
             session.commit()
@@ -1742,7 +1624,7 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
             assert lease_obs is not None and lease_obs.fencing_token == 1
             assert observer.get(WorkerJob, job1).status == JobStatus.CLAIMED.value
             assert observer.get(Account, acc1).connectivity_state == ConnectivityState.DEGRADED.value
-            assert observer.get(SyncRequest, req1).state == "running"
+            assert observer.get(SyncPlan, req1).state == "running"
 
         session.commit()
 
@@ -1770,8 +1652,8 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
         assert lease_v is not None and lease_v.fencing_token == 2
         assert verify.get(WorkerJob, job1).status == JobStatus.DONE.value
         assert verify.get(Account, acc1).connectivity_state == ConnectivityState.CONNECTED.value
-        assert verify.get(SyncRequest, req1).state == "complete"
-        assert verify.get(SyncRequestTarget, tgt1).state == "complete"
+        assert verify.get(SyncPlan, req1).state == "complete"
+        assert verify.get(SyncTarget, tgt1).state == "satisfied"
 
     # Case 2: Simulated crash/exception before final commit rolls back cursor, message,
     # archive enqueue, lease release, job status, request status, and watermark together.
@@ -1816,8 +1698,8 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
         assert lease_c is not None and lease_c.fencing_token == 1
         assert verify.get(WorkerJob, job2).status == JobStatus.CLAIMED.value
         assert verify.get(Account, acc2).connectivity_state == ConnectivityState.DEGRADED.value
-        assert verify.get(SyncRequest, req2).state == "running"
-        assert verify.get(SyncRequestTarget, tgt2).state == "running"
+        assert verify.get(SyncPlan, req2).state == "running"
+        assert verify.get(SyncTarget, tgt2).state == "running"
 
     # Case 3: Exception inside complete_job during handle_job rolls back the entire
     # exhausted=True transaction (cursor, message, archive, lease release, watermark)
@@ -1875,5 +1757,5 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
         assert job_e.status == JobStatus.PENDING.value
         assert job_e.failure_attempts == 1
         assert "_fencing_token" not in job_e.payload
-        assert verify.get(SyncRequest, req3).state == "queued"
-        assert verify.get(SyncRequestTarget, tgt3).state == "queued"
+        assert verify.get(SyncPlan, req3).state == "queued"
+        assert verify.get(SyncTarget, tgt3).state == "queued"

@@ -42,18 +42,23 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-const syncReport = (over: Record<string, unknown> = {}) => ({
-  id: 'req-1',
+const planReport = (over: Record<string, unknown> = {}) => ({
+  id: 'plan-1',
+  client_request_id: 'client-1',
   mode: 'delta',
   trigger: 'manual',
+  priority_class: 'foreground',
   state: 'running',
+  intent: { scope: { kind: 'all', folder_role: 'inbox' } },
   target_count: 1,
   queued_count: 0,
   running_count: 1,
-  completed_count: 0,
+  satisfied_count: 0,
   failed_count: 0,
   created_at: '2026-10-28T00:00:00Z',
   finished_at: null,
+  zero_target_reason: null,
+  targets: [],
   errors: [],
   ...over,
 })
@@ -872,24 +877,23 @@ describe('<MessageList />', () => {
     expect(container.querySelector('.message-row.unread')).toBeNull()
   })
 
-  // Semantic replacement (2026-10-28): the list header button no longer just
-  // refreshes the local view — it is an immediate-sync button that starts a
-  // delta sync for the accounts in the current scope and waits for it.
-  it('immediate sync in the all-inbox view syncs all accounts, spins until complete, then refreshes silently', async () => {
+  // t113: one view scope resolver feeds both the list query and the sync
+  // intent; the plan is the single observable sync unit.
+  it('all-inbox sync submits an all/inbox intent and spins until the plan completes', async () => {
     let inboxFetchCount = 0
     let releasePoll!: () => void
     const pollGate = new Promise<void>((resolve) => { releasePoll = resolve })
-    const posted: string[] = []
+    const intents: Array<Record<string, any>> = []
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'fake-token' })
-      if (u === '/api/accounts/sync-all' && init?.method === 'POST') {
-        posted.push(u)
-        return json(syncReport({ id: 'req-all', state: 'running' }), 202)
+      if (u === '/api/mail/sync/intents' && init?.method === 'POST') {
+        intents.push(JSON.parse(String(init.body)))
+        return json(planReport({ id: 'plan-all', state: 'running' }), 202)
       }
-      if (u === '/api/mail/sync/requests/req-all') {
+      if (u === '/api/mail/sync/plans/plan-all') {
         await pollGate
-        return json(syncReport({ id: 'req-all', state: 'complete', running_count: 0, completed_count: 1 }))
+        return json(planReport({ id: 'plan-all', state: 'complete', running_count: 0, satisfied_count: 1 }))
       }
       if (u.startsWith('/api/accounts')) {
         return json({ accounts: [{ id: 'acc-1', email: 'u@x.test', status: 'active', account_type: 'imap', provider: 'imap' }], total: 1, limit: 200, offset: 0, has_more: false })
@@ -904,42 +908,37 @@ describe('<MessageList />', () => {
 
     useMailStore.setState({ view: { type: 'allInbox' } })
     const { container } = await render(<MessageList />)
-
     const syncBtn = container.querySelector('button[aria-label="立即同步"]') as HTMLButtonElement
-    expect(syncBtn).not.toBeNull()
-    expect(syncBtn.title).toBe('立即同步')
     const countBefore = inboxFetchCount
     await click(syncBtn)
 
-    // While the sync runs: button disabled, icon spinning, label unchanged.
     await waitFor(() => expect(syncBtn.disabled).toBe(true))
     expect(syncBtn.querySelector('svg')?.getAttribute('class')).toContain('spin')
-    expect(syncBtn.title).toBe('立即同步')
+    await waitFor(() => expect(container.querySelector('[data-testid="sync-progress"]')?.textContent).toContain('正在同步 0/1'))
 
     releasePoll()
     await waitFor(() => expect(syncBtn.disabled).toBe(false))
-    expect(posted).toEqual(['/api/accounts/sync-all'])
-    expect(syncBtn.querySelector('svg')?.getAttribute('class')).not.toContain('spin')
-    // Completion invalidates the list queries so the view shows fresh data…
+    expect(intents).toHaveLength(1)
+    expect(intents[0].scope).toEqual({ kind: 'all', folder_role: 'inbox' })
+    expect(intents[0].trigger).toBe('manual')
+    expect(intents[0].client_request_id).toBeTruthy()
     await waitFor(() => expect(inboxFetchCount).toBeGreaterThan(countBefore))
-    // …and success is silent: no status note at all.
     expect(container.querySelector('.list-note')).toBeNull()
   })
 
-  it('immediate sync in an account view syncs only that account', async () => {
-    const posted: string[] = []
+  it('account view syncs that account inbox', async () => {
+    const intents: Array<Record<string, any>> = []
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'fake-token' })
-      if (init?.method === 'POST' && u.startsWith('/api/accounts/')) {
-        posted.push(u)
-        const id = u.split('/')[3]
-        return json(syncReport({ id: `req-${id}`, state: 'complete', running_count: 0, completed_count: 1 }), 202)
+      if (u === '/api/mail/sync/intents' && init?.method === 'POST') {
+        intents.push(JSON.parse(String(init.body)))
+        return json(planReport({ id: 'plan-acc', state: 'complete', running_count: 0, satisfied_count: 1 }), 202)
       }
       if (u.startsWith('/api/accounts')) {
         return json({ accounts: [{ id: 'acc-1', email: 'u@x.test', status: 'active', account_type: 'imap', provider: 'imap' }], total: 1, limit: 200, offset: 0, has_more: false })
       }
-      if (u.includes('/folder-stats')) return json({ folders: [{ folder_id: 'f1', role: 'inbox', total_count: 2, unread_count: 1 }] })
+      if (u.includes('/folder-stats')) return json({ folders: [{ folder_id: 'f1', role: 'inbox', total_count: 1, unread_count: 0 }] })
       if (u.startsWith('/api/mail/inbox')) return json({ items: [], next_cursor: null })
       return json({ detail: 'unexpected' }, 404)
     }))
@@ -948,171 +947,174 @@ describe('<MessageList />', () => {
     const { container } = await render(<MessageList />)
     const syncBtn = container.querySelector('button[aria-label="立即同步"]') as HTMLButtonElement
     await click(syncBtn)
-    await waitFor(() => expect(posted).toEqual(['/api/accounts/acc-1/sync']))
-    await waitFor(() => expect(syncBtn.disabled).toBe(false))
+    await waitFor(() => expect(intents).toHaveLength(1))
+    expect(intents[0].scope).toEqual({ kind: 'account', account_id: 'acc-1', folder_role: 'inbox' })
   })
 
-  it('immediate sync in a folder view still syncs the whole owning account', async () => {
-    const posted: string[] = []
+  it('folder view syncs exactly that folder (not the whole account)', async () => {
+    const intents: Array<Record<string, any>> = []
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'fake-token' })
-      if (init?.method === 'POST' && u.startsWith('/api/accounts/')) {
-        posted.push(u)
-        const id = u.split('/')[3]
-        return json(syncReport({ id: `req-${id}`, state: 'complete', running_count: 0, completed_count: 1 }), 202)
+      if (u === '/api/mail/sync/intents' && init?.method === 'POST') {
+        intents.push(JSON.parse(String(init.body)))
+        return json(planReport({ id: 'plan-folder', state: 'complete', running_count: 0, satisfied_count: 1 }), 202)
       }
       if (u.startsWith('/api/accounts')) {
         return json({ accounts: [{ id: 'acc-1', email: 'u@x.test', status: 'active', account_type: 'imap', provider: 'imap' }], total: 1, limit: 200, offset: 0, has_more: false })
       }
-      if (u.includes('/folder-stats')) return json({ folders: [{ folder_id: 'f1', role: 'inbox', total_count: 2, unread_count: 1 }] })
+      if (u.includes('/folder-stats')) return json({ folders: [{ folder_id: 'f1', role: 'sent', total_count: 1, unread_count: 0 }] })
       if (u.startsWith('/api/mail/inbox')) return json({ items: [], next_cursor: null })
       return json({ detail: 'unexpected' }, 404)
     }))
 
-    useMailStore.setState({ view: { type: 'folder', accountId: 'acc-1', email: 'u@x.test', folderId: 'f1', folderName: '收件箱', folderRole: 'inbox' } })
+    useMailStore.setState({ view: { type: 'folder', accountId: 'acc-1', email: 'u@x.test', folderId: 'f-sent', folderName: '已发送', folderRole: 'sent' } })
     const { container } = await render(<MessageList />)
     const syncBtn = container.querySelector('button[aria-label="立即同步"]') as HTMLButtonElement
     await click(syncBtn)
-    await waitFor(() => expect(posted).toEqual(['/api/accounts/acc-1/sync']))
-    await waitFor(() => expect(syncBtn.disabled).toBe(false))
+    await waitFor(() => expect(intents).toHaveLength(1))
+    expect(intents[0].scope).toEqual({ kind: 'folder', folder_id: 'f-sent' })
   })
 
-  it('immediate sync in a group view syncs only the enabled accounts of that group', async () => {
-    const posted: string[] = []
-    let accountsServed = false
-    const accounts = [
-      { id: 'acc-1', email: 'a@x.test', status: 'active', account_type: 'imap', provider: 'imap', group_id: 'g1', sync_enabled: true },
-      { id: 'acc-2', email: 'b@x.test', status: 'active', account_type: 'imap', provider: 'imap', group_id: 'g1', sync_enabled: false },
-      { id: 'acc-3', email: 'c@x.test', status: 'active', account_type: 'imap', provider: 'imap', group_id: 'g2', sync_enabled: true },
-    ]
+  it('sync scope ignores list filter, search and sort', async () => {
+    const intents: Array<Record<string, any>> = []
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'fake-token' })
-      if (init?.method === 'POST' && u.startsWith('/api/accounts/')) {
-        posted.push(u)
-        const id = u.split('/')[3]
-        return json(syncReport({ id: `req-${id}`, state: 'complete', running_count: 0, completed_count: 1 }), 202)
+      if (u === '/api/mail/sync/intents' && init?.method === 'POST') {
+        intents.push(JSON.parse(String(init.body)))
+        return json(planReport({ id: 'plan-filter', state: 'complete', running_count: 0, satisfied_count: 1 }), 202)
       }
       if (u.startsWith('/api/accounts')) {
-        accountsServed = true
-        return json({ accounts, total: accounts.length, limit: 200, offset: 0, has_more: false })
+        return json({ accounts: [{ id: 'acc-1', email: 'u@x.test', status: 'active', account_type: 'imap', provider: 'imap' }], total: 1, limit: 200, offset: 0, has_more: false })
+      }
+      if (u.includes('/folder-stats')) return json({ folders: [{ folder_id: 'f-sent', role: 'sent', total_count: 1, unread_count: 0 }] })
+      if (u.startsWith('/api/mail/search')) return json({ items: [], next_offset: null, total: 0 })
+      if (u.startsWith('/api/mail/inbox')) return json({ items: [], next_cursor: null })
+      return json({ detail: 'unexpected' }, 404)
+    }))
+
+    useMailStore.setState({
+      view: { type: 'folder', accountId: 'acc-1', email: 'u@x.test', folderId: 'f-sent', folderName: '已发送', folderRole: 'sent' },
+      listFilter: 'flagged',
+      search: 'hello',
+      sortNewest: false,
+    })
+    const { container } = await render(<MessageList />)
+    const syncBtn = container.querySelector('button[aria-label="立即同步"]') as HTMLButtonElement
+    await click(syncBtn)
+    await waitFor(() => expect(intents).toHaveLength(1))
+    expect(intents[0].scope).toEqual({ kind: 'folder', folder_id: 'f-sent' })
+  })
+
+  it('sent favorite syncs the sent role while unread resolves to inbox', async () => {
+    const intents: Array<Record<string, any>> = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url)
+      if (u === '/api/auth/me') return json({ csrf_token: 'fake-token' })
+      if (u === '/api/mail/sync/intents' && init?.method === 'POST') {
+        intents.push(JSON.parse(String(init.body)))
+        return json(planReport({ id: `plan-${intents.length}`, state: 'complete', running_count: 0, satisfied_count: 1 }), 202)
+      }
+      if (u.startsWith('/api/accounts')) {
+        return json({ accounts: [{ id: 'acc-1', email: 'u@x.test', status: 'active', account_type: 'imap', provider: 'imap' }], total: 1, limit: 200, offset: 0, has_more: false })
+      }
+      if (u.includes('/folder-stats')) return json({ folders: [{ folder_id: 'f1', role: 'sent', total_count: 1, unread_count: 0 }] })
+      if (u.startsWith('/api/mail/inbox')) return json({ items: [], next_cursor: null })
+      return json({ detail: 'unexpected' }, 404)
+    }))
+
+    useMailStore.setState({ view: { type: 'favorite', category: 'sent' } })
+    const { container } = await render(<MessageList />)
+    const syncBtn = container.querySelector('button[aria-label="立即同步"]') as HTMLButtonElement
+    await click(syncBtn)
+    await waitFor(() => expect(intents).toHaveLength(1))
+    expect(intents[0].scope).toEqual({ kind: 'all', folder_role: 'sent' })
+
+    useMailStore.setState({ view: { type: 'favorite', category: 'unread' } })
+    await waitFor(() => expect(syncBtn.disabled).toBe(false))
+    await click(syncBtn)
+    await waitFor(() => expect(intents).toHaveLength(2))
+    expect(intents[1].scope).toEqual({ kind: 'all', folder_role: 'inbox' })
+  })
+
+  it('group view syncs the group role scope', async () => {
+    const intents: Array<Record<string, any>> = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url)
+      if (u === '/api/auth/me') return json({ csrf_token: 'fake-token' })
+      if (u === '/api/mail/sync/intents' && init?.method === 'POST') {
+        intents.push(JSON.parse(String(init.body)))
+        return json(planReport({ id: 'plan-group', state: 'complete', running_count: 0, satisfied_count: 1 }), 202)
+      }
+      if (u.startsWith('/api/accounts')) {
+        return json({ accounts: [{ id: 'acc-1', email: 'a@x.test', status: 'active', account_type: 'imap', provider: 'imap', group_id: 'g1', sync_enabled: true }], total: 1, limit: 200, offset: 0, has_more: false })
       }
       if (u.includes('stats')) return json({ accounts: [], total: 0, total_unread: 0 })
       if (u.startsWith('/api/mail/inbox')) return json({ items: [], next_cursor: null })
       return json({ detail: 'unexpected' }, 404)
     }))
 
-    useMailStore.setState({ view: { type: 'group', groupId: 'g1', groupName: '分组一', category: 'inbox' } })
+    useMailStore.setState({ view: { type: 'group', groupId: 'g1', groupName: '分组一', category: 'drafts' } })
     const { container } = await render(<MessageList />)
     const syncBtn = container.querySelector('button[aria-label="立即同步"]') as HTMLButtonElement
-    // The group scope resolves from the loaded account list: the empty-state
-    // copy flips from "no accounts yet" to "no mail" once accounts arrive.
-    await waitFor(() => expect(container.textContent).toContain('没有邮件'))
-    expect(accountsServed).toBe(true)
     await click(syncBtn)
-    await waitFor(() => expect(posted).toEqual(['/api/accounts/acc-1/sync']))
-    await waitFor(() => expect(syncBtn.disabled).toBe(false))
+    await waitFor(() => expect(intents).toHaveLength(1))
+    expect(intents[0].scope).toEqual({ kind: 'group', group_id: 'g1', folder_role: 'drafts' })
   })
 
-  it('immediate sync in a group view waits out the created requests when another account submission fails, then reports the failure', async () => {
-    const posted: string[] = []
-    const polled: string[] = []
-    const accounts = [
-      { id: 'acc-1', email: 'a@x.test', status: 'active', account_type: 'imap', provider: 'imap', group_id: 'g1', sync_enabled: true },
-      { id: 'acc-2', email: 'b@x.test', status: 'active', account_type: 'imap', provider: 'imap', group_id: 'g1', sync_enabled: true },
-    ]
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+  it('keeps spinning while a background target is unfinished and never shows complete early', async () => {
+    let releaseSecond!: () => void
+    const secondGate = new Promise<void>((resolve) => { releaseSecond = resolve })
+    let polls = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'fake-token' })
-      if (init?.method === 'POST' && u === '/api/accounts/acc-1/sync') {
-        posted.push(u)
-        return json(syncReport({ id: 'req-acc-1', state: 'running' }), 202)
+      if (u === '/api/mail/sync/intents') {
+        return json(planReport({ id: 'plan-bg', state: 'running', target_count: 2, running_count: 2 }), 202)
       }
-      if (init?.method === 'POST' && u === '/api/accounts/acc-2/sync') {
-        posted.push(u)
-        return json({ detail: 'account not found' }, 404)
-      }
-      if (u === '/api/mail/sync/requests/req-acc-1') {
-        polled.push(u)
-        return json(syncReport({ id: 'req-acc-1', state: 'complete', running_count: 0, completed_count: 1 }))
+      if (u === '/api/mail/sync/plans/plan-bg') {
+        polls += 1
+        if (polls === 1) {
+          return json(planReport({ id: 'plan-bg', state: 'running', target_count: 2, running_count: 1, satisfied_count: 1 }))
+        }
+        await secondGate
+        return json(planReport({ id: 'plan-bg', state: 'complete', target_count: 2, running_count: 0, satisfied_count: 2 }))
       }
       if (u.startsWith('/api/accounts')) {
-        return json({ accounts, total: accounts.length, limit: 200, offset: 0, has_more: false })
+        return json({ accounts: [{ id: 'acc-1', email: 'u@x.test', status: 'active', account_type: 'imap', provider: 'imap' }], total: 1, limit: 200, offset: 0, has_more: false })
       }
-      if (u.includes('stats')) return json({ accounts: [], total: 0, total_unread: 0 })
+      if (u.includes('/folder-stats')) return json({ folders: [{ folder_id: 'f1', role: 'inbox', total_count: 1, unread_count: 0 }] })
       if (u.startsWith('/api/mail/inbox')) return json({ items: [], next_cursor: null })
       return json({ detail: 'unexpected' }, 404)
     }))
 
-    useMailStore.setState({ view: { type: 'group', groupId: 'g1', groupName: '分组一', category: 'inbox' } })
+    useMailStore.setState({ view: { type: 'allInbox' } })
     const { container } = await render(<MessageList />)
     const syncBtn = container.querySelector('button[aria-label="立即同步"]') as HTMLButtonElement
-    await waitFor(() => expect(container.textContent).toContain('没有邮件'))
     await click(syncBtn)
-    expect(posted).toEqual(['/api/accounts/acc-1/sync', '/api/accounts/acc-2/sync'])
-    // acc-2's 404 must not abandon the request created for acc-1: it is
-    // still polled all the way to completion…
-    await waitFor(() => expect(polled).toEqual(['/api/mail/sync/requests/req-acc-1']))
-    // …and only once that wait is over does the submission failure surface.
-    await waitFor(() => expect(container.querySelector('.list-note.error')?.textContent).toContain('立即同步失败'))
+    await waitFor(() => expect(container.querySelector('[data-testid="sync-progress"]')?.textContent).toContain('正在同步 0/2'))
+    await waitFor(() => expect(container.querySelector('[data-testid="sync-progress"]')?.textContent).toContain('正在同步 1/2'), 3000)
+    expect(syncBtn.disabled).toBe(true)
+    releaseSecond()
     await waitFor(() => expect(syncBtn.disabled).toBe(false))
+    expect(container.querySelector('[data-testid="sync-progress"]')).toBeNull()
   })
 
-  it('immediate sync in a group view clicked before accounts load waits for the list, then syncs the group', async () => {
-    const posted: string[] = []
-    let releaseAccounts!: () => void
-    const accountsGate = new Promise<void>((resolve) => { releaseAccounts = resolve })
-    const accounts = [
-      { id: 'acc-1', email: 'a@x.test', status: 'active', account_type: 'imap', provider: 'imap', group_id: 'g1', sync_enabled: true },
-    ]
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+  it('reports a failed plan and stops spinning', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'fake-token' })
-      if (init?.method === 'POST' && u.startsWith('/api/accounts/')) {
-        posted.push(u)
-        const id = u.split('/')[3]
-        return json(syncReport({ id: `req-${id}`, state: 'complete', running_count: 0, completed_count: 1 }), 202)
-      }
-      if (u.startsWith('/api/accounts')) {
-        await accountsGate
-        return json({ accounts, total: accounts.length, limit: 200, offset: 0, has_more: false })
-      }
-      if (u.includes('stats')) return json({ accounts: [], total: 0, total_unread: 0 })
-      if (u.startsWith('/api/mail/inbox')) return json({ items: [], next_cursor: null })
-      return json({ detail: 'unexpected' }, 404)
-    }))
-
-    useMailStore.setState({ view: { type: 'group', groupId: 'g1', groupName: '分组一', category: 'inbox' } })
-    const { container } = await render(<MessageList />)
-    const syncBtn = container.querySelector('button[aria-label="立即同步"]') as HTMLButtonElement
-    // The accounts query is still in flight, so the click cannot resolve
-    // the group scope yet — and must not silently sync nothing.
-    await click(syncBtn)
-    expect(posted).toEqual([])
-    releaseAccounts()
-    await waitFor(() => expect(posted).toEqual(['/api/accounts/acc-1/sync']))
-    await waitFor(() => expect(syncBtn.disabled).toBe(false))
-    expect(container.querySelector('.list-note.error')).toBeNull()
-  })
-
-  it('immediate sync reports the failure and stops spinning when a request fails', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      const u = String(url)
-      if (u === '/api/auth/me') return json({ csrf_token: 'fake-token' })
-      if (u === '/api/accounts/sync-all' && init?.method === 'POST') {
-        return json(syncReport({ id: 'req-all', state: 'running' }), 202)
-      }
-      if (u === '/api/mail/sync/requests/req-all') {
-        return json(syncReport({
-          id: 'req-all', state: 'failed', running_count: 0, failed_count: 1,
+      if (u === '/api/mail/sync/intents') {
+        return json(planReport({
+          id: 'plan-fail', state: 'failed', running_count: 0, failed_count: 1,
           errors: [{ target_id: 't1', code: 'auth_failed', safe_message: '邮箱密码错误' }],
-        }))
+        }), 202)
       }
       if (u.startsWith('/api/accounts')) {
         return json({ accounts: [{ id: 'acc-1', email: 'u@x.test', status: 'active', account_type: 'imap', provider: 'imap' }], total: 1, limit: 200, offset: 0, has_more: false })
       }
-      if (u.includes('/folder-stats')) return json({ folders: [{ folder_id: 'f1', role: 'inbox', total_count: 2, unread_count: 1 }] })
+      if (u.includes('/folder-stats')) return json({ folders: [{ folder_id: 'f1', role: 'inbox', total_count: 1, unread_count: 0 }] })
       if (u.startsWith('/api/mail/inbox')) return json({ items: [], next_cursor: null })
       return json({ detail: 'unexpected' }, 404)
     }))
@@ -1124,112 +1126,46 @@ describe('<MessageList />', () => {
     await waitFor(() => expect(container.querySelector('.list-note.error')?.textContent).toContain('立即同步失败'))
     expect(container.querySelector('.list-note.error')?.textContent).toContain('邮箱密码错误')
     await waitFor(() => expect(syncBtn.disabled).toBe(false))
-    expect(syncBtn.querySelector('svg')?.getAttribute('class')).not.toContain('spin')
   })
 
-  it('surfaces a background failure that finished before the primary request and keeps the banner outside the scroll container (F1, F5)', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+  it('shows an explicit note when the view resolves to zero sync targets', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'fake-token' })
-      if (u === '/api/accounts/sync-all' && init?.method === 'POST') {
-        return json(syncReport({ id: 'req-all', state: 'running' }), 202)
-      }
-      if (u === '/api/mail/sync/requests/req-all') {
-        return json(syncReport({
-          id: 'req-all', state: 'complete', running_count: 0, completed_count: 1,
-          background_request_id: 'bg-1',
-          background_state: 'failed',
-          background_errors: [{ target_id: 't1', code: 'timeout', safe_message: '归档文件夹同步超时' }],
-        }))
+      if (u === '/api/mail/sync/intents') {
+        return json(planReport({ id: 'plan-empty', state: 'complete', target_count: 0, running_count: 0, satisfied_count: 0, zero_target_reason: 'no_matching_folders' }), 202)
       }
       if (u.startsWith('/api/accounts')) {
         return json({ accounts: [{ id: 'acc-1', email: 'u@x.test', status: 'active', account_type: 'imap', provider: 'imap' }], total: 1, limit: 200, offset: 0, has_more: false })
       }
-      if (u.includes('/folder-stats')) return json({ folders: [{ folder_id: 'f1', role: 'inbox', total_count: 2, unread_count: 1 }] })
-      if (u.startsWith('/api/mail/inbox')) return json({ items: [row('a')], next_cursor: null })
+      if (u.includes('/folder-stats')) return json({ folders: [{ folder_id: 'f1', role: 'inbox', total_count: 1, unread_count: 0 }] })
+      if (u.startsWith('/api/mail/inbox')) return json({ items: [], next_cursor: null })
       return json({ detail: 'unexpected' }, 404)
     }))
 
-    useMailStore.setState({ view: { type: 'allInbox' } })
+    useMailStore.setState({ view: { type: 'favorite', category: 'drafts' } })
     const { container } = await render(<MessageList />)
     const syncBtn = container.querySelector('button[aria-label="立即同步"]') as HTMLButtonElement
     await click(syncBtn)
-
-    await waitFor(() => {
-      const banner = container.querySelector('[data-testid="background-sync-status"]')
-      expect(banner).not.toBeNull()
-      expect(banner?.textContent).toContain('后台同步提示：归档文件夹同步超时')
-      expect(banner?.classList.contains('error')).toBe(true)
-    })
-    expect(container.querySelector('.message-list [data-testid="background-sync-status"]')).toBeNull()
-    expect(container.querySelector('.message-list')).not.toBeNull()
+    await waitFor(() => expect(container.querySelector('[data-testid="sync-progress"]')?.textContent).toContain('当前视图没有可同步的文件夹'))
+    expect(container.querySelector('.list-note.error')).toBeNull()
   })
 
-  it('clears a stale background banner when a new sync submission throws (F2)', async () => {
-    let syncCall = 0
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      const u = String(url)
-      if (u === '/api/auth/me') return json({ csrf_token: 'fake-token' })
-      if (u === '/api/accounts/sync-all' && init?.method === 'POST') {
-        syncCall += 1
-        if (syncCall === 1) return json(syncReport({ id: 'req-all', state: 'running' }), 202)
-        return json({ detail: 'sync submission rejected' }, 500)
-      }
-      if (u === '/api/mail/sync/requests/req-all') {
-        return json(syncReport({
-          id: 'req-all', state: 'complete', running_count: 0, completed_count: 1,
-          background_request_id: 'bg-1', background_state: 'running',
-        }))
-      }
-      if (u === '/api/mail/sync/requests/bg-1') {
-        return json(syncReport({ id: 'bg-1', state: 'running' }))
-      }
-      if (u.startsWith('/api/accounts')) {
-        return json({ accounts: [{ id: 'acc-1', email: 'u@x.test', status: 'active', account_type: 'imap', provider: 'imap' }], total: 1, limit: 200, offset: 0, has_more: false })
-      }
-      if (u.includes('/folder-stats')) return json({ folders: [{ folder_id: 'f1', role: 'inbox', total_count: 2, unread_count: 1 }] })
-      if (u.startsWith('/api/mail/inbox')) return json({ items: [row('a')], next_cursor: null })
-      return json({ detail: 'unexpected' }, 404)
-    }))
-
-    useMailStore.setState({ view: { type: 'allInbox' } })
-    const { container } = await render(<MessageList />)
-    const syncBtn = container.querySelector('button[aria-label="立即同步"]') as HTMLButtonElement
-
-    await click(syncBtn)
-    await waitFor(() => {
-      expect(container.querySelector('[data-testid="background-sync-status"]')?.textContent).toContain('后台正在同步其余文件夹')
-    })
-    await waitFor(() => expect(syncBtn.disabled).toBe(false))
-
-    await click(syncBtn)
-    await waitFor(() => expect(container.querySelector('.list-note.error')?.textContent).toContain('立即同步失败'))
-    expect(container.querySelector('[data-testid="background-sync-status"]')).toBeNull()
-  })
-
-  it('discards stale sync results and frees the sync button when the view changes before the primary request settles', async () => {
-    const posted: string[] = []
+  it('discards stale sync results when the view changes before the plan settles', async () => {
     let releasePoll!: () => void
     const pollGate = new Promise<void>((resolve) => { releasePoll = resolve })
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'fake-token' })
-      if (u === '/api/accounts/sync-all' && init?.method === 'POST') {
-        posted.push(u)
-        return json(syncReport({ id: 'req-all', state: 'running' }), 202)
+      if (u === '/api/mail/sync/intents') {
+        return json(planReport({ id: 'plan-stale', state: 'running' }), 202)
       }
-      if (u === '/api/mail/sync/requests/req-all') {
+      if (u === '/api/mail/sync/plans/plan-stale') {
         await pollGate
-        return json(syncReport({
-          id: 'req-all', state: 'failed', running_count: 0, failed_count: 1,
+        return json(planReport({
+          id: 'plan-stale', state: 'failed', running_count: 0, failed_count: 1,
           errors: [{ target_id: 't1', code: 'auth_failed', safe_message: '邮箱密码错误' }],
-          background_request_id: 'bg-1', background_state: 'failed',
-          background_errors: [{ target_id: 't2', code: 'timeout', safe_message: '归档同步超时' }],
         }))
-      }
-      if (init?.method === 'POST' && u === '/api/accounts/acc-1/sync') {
-        posted.push(u)
-        return json(syncReport({ id: 'req-acc', state: 'complete', running_count: 0, completed_count: 1 }), 202)
       }
       if (u.startsWith('/api/accounts')) {
         return json({ accounts: [{ id: 'acc-1', email: 'u@x.test', status: 'active', account_type: 'imap', provider: 'imap' }], total: 1, limit: 200, offset: 0, has_more: false })
@@ -1252,20 +1188,12 @@ describe('<MessageList />', () => {
     })
 
     expect(syncBtn.disabled).toBe(false)
-    expect(container.querySelector('[data-testid="background-sync-status"]')).toBeNull()
-    expect(container.querySelector('.list-note.error')).toBeNull()
-
     await act(async () => {
       releasePoll()
       await new Promise((r) => setTimeout(r, 20))
     })
-
-    expect(container.querySelector('[data-testid="background-sync-status"]')).toBeNull()
     expect(container.querySelector('.list-note.error')).toBeNull()
     expect(syncBtn.disabled).toBe(false)
-
-    await click(syncBtn)
-    await waitFor(() => expect(posted).toContain('/api/accounts/acc-1/sync'))
   })
 })
 

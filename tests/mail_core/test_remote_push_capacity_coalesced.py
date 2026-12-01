@@ -121,19 +121,15 @@ def test_capacity_coalesced_followup_survives_settlement():
         assert op.next_attempt_at is not None
         job = session.get(WorkerJob, job_id)
         assert job is not None
-        assert (job.payload or {}).get("_queue_next") is not None
+        assert (job.payload or {}).get("_requeue_after_complete") is True
+        assert (job.payload or {}).get("_requeue_run_after") is not None
 
     # Settle exactly as the handler does for capacity_unavailable.
     with Session() as session:
         job = session.get(WorkerJob, job_id)
         assert job is not None
-        successor = complete_job(session, job, worker_id=_WORKER, result=result)
+        assert complete_job(session, job, worker_id=_WORKER, result=result) is None
         session.commit()
-        assert successor is not None, (
-            "settlement destroyed the coalesced followup: no successor job"
-        )
-        assert successor.status == JobStatus.PENDING.value
-        assert successor.dedupe_key == f"remote-op-push:{account_id}"
 
     with Session() as session:
         jobs = list(

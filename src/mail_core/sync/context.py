@@ -23,7 +23,6 @@ from mail_core.mail.domain.failures import (
     StructuredFailure,
     coerce_structured_failure,
 )
-from mail_core.mail.storage.models import SyncRequest
 
 log = logging.getLogger(__name__)
 
@@ -37,11 +36,25 @@ def _coerce_uuid(value: Any) -> uuid.UUID | None:
         return None
 
 
-def sync_request_payload(request_id: uuid.UUID | str | None = None, **extra: Any) -> dict[str, Any]:
-    """Build non-lineage request/target correlation fields for a job payload."""
+def sync_job_payload(
+    *,
+    plan_id: uuid.UUID | str | None = None,
+    target_ids: list[str] | None = None,
+    folder_id: str | uuid.UUID | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    """Build plan/target correlation fields for a worker job payload.
+
+    ``target_ids`` is a list because deduplicated jobs legitimately serve more
+    than one plan target; execution rows record the per-target outcome.
+    """
     payload = {key: value for key, value in extra.items() if value is not None}
-    if request_id is not None:
-        payload["request_id"] = str(request_id)
+    if plan_id is not None:
+        payload["plan_id"] = str(plan_id)
+    if target_ids:
+        payload["target_ids"] = list(target_ids)
+    if folder_id is not None:
+        payload["folder_id"] = str(folder_id)
     return payload
 
 
@@ -58,41 +71,20 @@ def coalesce_execution_origin(
 
 
 def resolve_sync_context(session: Session, job: Any) -> tuple[bool, uuid.UUID | None]:
-    """Resolve background lineage from ``WorkerJob.execution_origin`` + ``SyncRequest.scope``.
+    """Resolve background lineage from the typed ``WorkerJob.execution_origin``.
 
-    Execution origin lives on the typed ``WorkerJob.execution_origin`` column
-    (never guessed from free-form ``payload["background"]``). If the linked
-    ``SyncRequest.scope`` also declares ``background: True``, account health
-    isolation fails closed to background even if an upstream caller drifted.
+    The typed origin is the single traffic authority: the planner sets it from
+    the target's priority class, and dedupe coalescing promotes foreground.
+    A plan's class never overrides it (a maintenance plan legitimately owns a
+    foreground inbox target). ``plan_id`` is returned only for diagnostics.
     """
     raw_origin = getattr(job, "execution_origin", None)
     if raw_origin is None:
         raise ValueError("worker job missing execution_origin")
     origin = normalize_execution_origin(raw_origin)
-
     payload = getattr(job, "payload", None)
-    request_id = (
-        _coerce_uuid(payload.get("request_id") or payload.get("parent_request_id"))
-        if isinstance(payload, dict)
-        else None
-    )
-    req_background = False
-    if request_id is not None:
-        req = session.get(SyncRequest, request_id)
-        if req is not None and isinstance(req.scope, dict):
-            req_background = bool(req.scope.get("background"))
-
-    if origin is ExecutionOrigin.BACKGROUND:
-        return True, request_id
-    if req_background:
-        log.warning(
-            "worker job %s has execution_origin=%s while linked SyncRequest %s scope.background=True; enforcing background isolation",
-            getattr(job, "id", "<unknown>"),
-            origin.value,
-            request_id,
-        )
-        return True, request_id
-    return False, request_id
+    plan_id = _coerce_uuid(payload.get("plan_id")) if isinstance(payload, dict) else None
+    return origin is ExecutionOrigin.BACKGROUND, plan_id
 
 
 def execution_origin_for_job(session: Session, job: Any) -> tuple[ExecutionOrigin, uuid.UUID | None]:

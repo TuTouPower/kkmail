@@ -78,7 +78,7 @@ kkmail 是基于 `mail-core` 的现代化自托管多账号邮件客户端，采
 3. **账号内收件箱优先与重排优先级保持 (t074)**：
     - 账号级文件夹发现（`sync_account_folders`）派生的子任务中，收件箱（`role="inbox"`）的 priority 严格小于同账号其他文件夹：delta 为 **55**（其他文件夹 60）、无基线初始化的 metadata 为 **45**（其他文件夹 50）。同一发现事务内所有子任务 `created_at` 并列，次序只能靠 priority 数值严格更小保证，不依赖入队循环或 provider 返回顺序；
     - delta 与 metadata 在租约冲突、限流、连接预算不足、临时 provider 错误、fencing 冲突与分页未耗尽等重新排期路径中，后续任务必须保持原任务的 priority：worker handler 把已认领任务的 `job.priority` 透传给同步函数，同步函数的 `priority` 参数默认仍为类型默认值（delta 60 / metadata 50），直接调用方行为不变；metadata 的 cursor-invalid 重建保持显式 **40** 不随透传降低，`sync_account_folders` 自身的容量/限流重排不在此列；
-    - 账号不存在 `role="inbox"` 文件夹时不产生优先任务，回退现有全局分层；收件箱优先只在 pending 队列内生效，不抢占已认领（CLAIMED）的同账号任务，同步请求仍等账号内全部文件夹任务结算后才进入终态；
+    - 账号不存在 `role="inbox"` 文件夹时不产生优先任务；视图同步不再附带兄弟文件夹后台目标（t113），只有账号级维护计划才以收件箱 foreground + 其余文件夹 background 展开；
     - priority 是跨账号的全局数值：收件箱 55/45 同时也排在其他账号的普通 delta（60）之前，该跨账号副作用已知并接受。
 
 ## 供应商账户配置与 Microsoft OAuth 授权
@@ -132,23 +132,25 @@ Microsoft Graph 同时提供授权码 + PKCE 和设备码流程，复用相同 `
     - 传输层网络抖动、超时与限流只作用于 `connectivity_state`，不得污染凭据态，也不外溢为账号认证失败或侧栏全局报警；后台静默同步故障同理不外溢。连接态熔断以连续 5 次失败且跨越 5 分钟窗口为阈值才置 `unreachable`，任一次链路成功即复位 `connected`，单次抖动只置 `degraded`。
     - Folder 级生命周期由正交三轴表达（`t092` 拆除过载 `folders.sync_status`）：`kind`（`container` / `view`）、`selectable`（`bool`，表达 IMAP `\Noselect` 节点）与 `remote_state`（`active` / `missing`，统一表达远端存续）；仅可选择且远端存在的物理目录（`kind="container"`、`selectable=True`、`remote_state="active"`）进入同步与轮询/巡检，派生视图（`kind="view"`）只做投影检索且统计/列表过滤 `remote_state="active"`，账号健康状态变更不得触碰文件夹状态。
 2. **Worker 统一重试调度**：
-    - 协议适配器与传输层不再各自实现重试或自行判定账号状态，瞬时错误统一回归 Worker 任务框架：由 `account_failure_kind` 分类故障来源，`WorkerJob.execution_origin`（`foreground` / `background` 非空持久化列，迁移 `20261125_0006`）作为任务执行血缘一等公民——`enqueue_job` 强制显式声明并在 `complete_job` / `reschedule_job` / `delta` / `engine` / `remote_push` 中自动继承，`resolve_sync_context` 直接依据该列结合 `SyncRequest.scope` fail-closed 裁决后台隔离（不再依赖自由 payload `"background"` 猜测），`reschedule_job(count_failure=True)` 保留原 job ID、递增 `failure_attempts` 并按指数退避重排。
+    - 协议适配器与传输层不再各自实现重试或自行判定账号状态，瞬时错误统一回归 Worker 任务框架：由 `account_failure_kind` 分类故障来源，`WorkerJob.execution_origin`（`foreground` / `background` 非空持久化列，迁移 `20261125_0006`）作为任务执行血缘一等公民——`enqueue_job` 强制显式声明并在 `complete_job` / `reschedule_job` / `delta` / `engine` / `remote_push` 中自动继承，`resolve_sync_context` 直接依据该类型化列裁决后台隔离（不再依赖自由 payload 或 plan 级分类猜测），`reschedule_job(count_failure=True)` 保留原 job ID、递增 `failure_attempts` 并按指数退避重排。
     - 失败是否影响账号健康状态由 Worker 框架集中裁定：后台静默任务失败不触发侧栏全局报警，认证类失败才更新 `credential_state`，链路类失败累计到熔断阈值才更新 `connectivity_state`，同步任务在途状态仅由 `sync_activity` 反映；凭据态与连接态始终正交，不因单次抖动互相污染。
     - 失败域只由生产者定型（t107）：OAuth token 端点在 400 响应体与 200 `error` 响应体把永久拒绝码映射为 AUTH，`StructuredFailure` 消费者只读 `domain`；AUTH 终止当前 WorkerJob 而非重排，账号置 `credential_state=invalid` 并停止后续 token/同步/巡检/半开复探，直到凭据更新。
     - 半开恢复继承触发它的后台身份（t107）：成功后的目录发现以 `execution_origin=background` 入队，与前台同 dedupe key 合并时前台优先；后台来源同时使用 BACKGROUND provider 连接预算，后台 TRANSPORT 不污染账号健康，后台 AUTH 仍按账号级结算。半开结算按 AUTH/TRANSPORT/UNKNOWN/CONTROL 矩阵处理，claim 以唯一 token fencing，过期执行者不得回写或清除新 claim；复探指数退避上限 6 小时。
     - 暂停账号（`sync_enabled=false` 且凭据有效）仍以有界只读探测维持 `unreachable` 复核，候选、claim、结算三处均覆盖；成功转 `connected`，持续 TRANSPORT 失败保持 `unreachable` 并更新探测时间，探测不触发任何同步任务。`IdleWatcherManager.stop()` 对活跃与 closing 资源统一 abort + join，共享显式 deadline，残活 reader 记录 warning 并保留 closing registry。
 
-## 同步请求完成判定：真实工作驱动 (t082)
+## 同步控制面：意图/计划/目标/执行与数据驱动结算 (t113)
 
-1. 同步请求目标只关联真实存在的 WorkerJob 行（`sync_request_target_jobs.job_id` 非空且外键级联）。任务重试、认领超时回收、去重合并与历史清理都不改变请求完成判定。
-2. 任务处于 CLAIMED 期间到达的新请求关联到该真实任务并标记 `needs_successor`；`complete_job` 先创建后继任务，再在同事务把等待关联迁移到后继，由后继覆盖其数据目标。不存在指向尚未创建执行的关联。
-3. `execution_lost` 状态类与「The bound sync execution no longer exists」文案彻底移除；只有数据确实无法推进（凭据失效、权限拒绝、账户/文件夹删除）才判失败，文案面向用户；无任务推进时由有界巡检收敛为可操作的重试提示，不留悬挂请求。
-4. 执行中不再存在 full-scan 代际 UUID；凭据/租约 fencing、检查点水位与真实 job link 是唯一的结算权威（t108）。
+1. **一等公民模型**：`SyncIntent → SyncPlan → SyncTarget → SyncExecution`。用户可见单位是 plan；plan 拥有若干 target；execution 是可重试、可延后、可被替代的尝试。background 是 target/execution 的调度属性，不再是独立子请求。
+2. **视图作用域单一真相**：前端 `resolveViewScope` 同时供列表查询与同步 intent 使用；后端 `sync_scope.resolve_intent_targets` 是唯一的 scope→target 解析器。视图同步只同步当前视图显示范围，target 全部 foreground，不附带兄弟文件夹后台目标；账号级维护（设置页/初始化）产生唯一 plan：收件箱 foreground + 其余可同步文件夹 background。
+3. **planner 准入**：`sync/planner.py` 是唯一把 queued target 变成 WorkerJob 的位置；按账号 lane 单飞、不同账号并行、foreground 优先；每次 tick 以空闲连接槽为预算按波次准入，去重 job 可承载多个 target，杜绝账号×文件夹 job 风暴。同账号单飞不再依赖 `exclude_busy_lease_accounts`。
+4. **数据驱动完成**：delta target 由 `sync_checkpoints.last_delta_data_settled_at` 覆盖请求时刻满足；metadata target 由 `full_scan_complete` + `last_reconciled_at` 满足；discovery target 由已完成的目录发现 `SyncRun` 代次满足。execution 结果显式记录 `satisfied` / `deferred` / `continued` / `superseded` / `failed`，只有数据判据满足才允许 target satisfied。
+5. **可观测性**：前端轮询 plan（`GET /api/mail/sync/plans/{id}`）读取 plan/target 计数；后台 target 未 satisfied 前 plan 不得 complete；不存在 parent/child 请求、`background_request_id` / `background_state`、120 秒上限或父子轮询文案。
+6. **迁移**：`20261201_0013` 将旧 `sync_requests` / `sync_request_targets` / `sync_request_target_jobs` 数据折叠为 plan/target/execution（后台子请求并入父 plan），并删除旧表；downgrade 重建旧表并回填当前状态。
 
 ## 同步写路径原子性、锁序与后台发现键权威 (t108)
 
 1. **远程推送逐项结算与三态分类**：provider 批量结果按 item 落库；已成功分片保持 DONE 并同步持久化 move/trash 本地状态。批量异常按“有逐项结果 / 已发出但结果未知 / 明确未执行”分类：move/trash 未知项保持 IN_PROGRESS 并写入 `remote_outcome_unknown` 标记；`reconcile_unknown_remote_operations` 在推送租约内、宽限期后按本地同步状态消费（已反映→DONE，未变化→PENDING），回收器永不盲目重放；幂等 flag 写可安全重试；未执行尾部回到 PENDING 并按 retry_after/指数退避。容量异常是派发前控制失败，整批未执行项 defer，已成功结果不重排；fencing 丢失立即停止发送，过期执行者不得回写，也不得清除新 claim。
-2. **统一 Target→Link 锁序原语**：`lock_request_target_sets` 是请求 target 的唯一锁定实现，`complete_job`（含 waiting-only successor 迁移）、`fail_open_targets`、`converge_stalled_targets`、`reset_links_for_job`、`mark_links_running` 与 `settle_job_links` 一律按 `WorkerJob → Targets（UUID 升序）→ Links → Requests` 顺序加锁，禁止在持有 link 写锁后再取 target。
+2. **统一 Target→Execution→Plan 锁序原语**：`settle_job_executions`、`fail_open_targets`、`converge_stalled_targets`、`bind_executions_for_job` 与 `refresh_plans` 一律按 `WorkerJob → SyncTarget（UUID 升序）→ SyncExecution（UUID 升序）→ SyncPlan（UUID 升序）` 顺序加锁，禁止逆序取锁。
 3. **账户租约异常安全与统一发现键**：`sync_account_folders` / `sync_folder_metadata` 收尾写库块异常时回滚本事务并在独立事务释放当前 lease 后原样抛出；cleanup 失败只告警，不掩盖原异常；旧 lease 所有者无法释放新 lease。四类文件夹发现入口（用户同步、账号初始化、恢复 sweep、远程 move 兜底）统一使用 `sync:{account_id}`；`lease_busy` 入队 followup 且不消耗失败预算。迁移 `20261201_0012` 将存量 `sync-folders:` 活跃 job 合并到 `sync:` 键。
 
 ## 同步水位权威与瞬态队列生命周期 (t094)
@@ -159,7 +161,7 @@ Microsoft Graph 同时提供授权码 + PKCE 和设备码流程，复用相同 `
     - 结算事务原子推进与单调约束：仅 delta 执行链真实结算态（`ok` 且 `exhausted=true` 且无 `followup_scheduled`、`skipped`、`sync_disabled`、以及重试耗尽/reclaim 超限终态失败）在同一结算事务内单调（`GREATEST`）推进水位并受 `fencing_token` 单调保护；续页、限流、容量延期、失锁与 `cursor_invalid` 转重建等中间态不推进水位。
 2. **瞬态队列生命周期与回收资格**：
     - `worker_jobs` 终态行（`done`/`failed`）与已发布 `outbox` 行均为瞬态传输缓冲而非审计归档，统一固定 24 小时保留窗口（`src/mail_core/sync/retention.py` 代码常量，无产品级 env 开关），单批清理上限 5,000 行，每 60 秒回收周期排空积压。
-    - `worker_jobs` 回收资格排除仍关联 `queued`/`running` 同步请求目标的终态行，避免慢目录完成重聚合时丢失失败结果。
+    - `worker_jobs` 回收资格排除仍关联 open target/plan 的终态行，避免慢目录完成重聚合时丢失失败结果。
     - `outbox` 仅删除已发布连续前缀中超出 24 小时窗口的行，未发布行（`publication_seq IS NULL`）永不删除；删除与 `OutboxPublicationState.pruned_through_seq` 推进同事务完成，SSE 重放或分发游标落后于 `pruned_through_seq` 时发送 `client.resync_hint` 触发全量重同步收敛。
 3. **部分索引与批量统计收敛**：
     - `worker_jobs` 通过部分索引 `ix_worker_jobs_terminal_cleanup (updated_at) WHERE status IN ('done', 'failed')` 支撑清理、通过 `ix_worker_jobs_dedupe_active` 支撑活跃去重；迁移 `20261128_0008` 删除基线遗留重复 `ix_message_search_from_trgm`，保持 `message_search.from_text` 仅存唯一 `gin_trgm_ops` GIN 索引。

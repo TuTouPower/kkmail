@@ -1,8 +1,8 @@
 """Adoption fixes for the sync backend review (failure-domain isolation).
 
-Background isolation is expressed either through ``SyncRequest.scope``
-``background`` lineage (resolved via ``request_id``) or through an explicit
-top-level ``background`` marker on silent/periodic jobs.  Account failures are
+Background isolation is expressed either through ``SyncPlan.priority_class``
+lineage (resolved via ``plan_id``) or through an explicit top-level
+``background`` marker on silent/periodic jobs.  Account failures are
 classified orthogonally by ``account_failure_kind`` so that a transport blip
 can never be mistaken for an invalid credential.  The previous
 MagicMock-based tests asserted a since-deleted ``_is_background_sync`` helper
@@ -28,9 +28,9 @@ from mail_core.sync.context import (
     account_failure_kind,
     classify_failure,
     resolve_sync_context,
-    sync_request_payload,
+    sync_job_payload,
 )
-from mail_core.mail.storage.models import SyncRequest, WorkerJob
+from mail_core.mail.storage.models import SyncPlan, WorkerJob
 from mail_core.providers.http import PermanentAuthError
 
 pytestmark = pytest.mark.skipif(
@@ -52,24 +52,26 @@ def test_execution_origin_column_and_scope_consistency():
     fg_id, bg_id = uuid.uuid4(), uuid.uuid4()
     with Session() as session:
         session.add(
-            SyncRequest(
+            SyncPlan(
                 id=fg_id,
                 client_request_id="fg",
                 mode="delta",
                 trigger="manual",
+                priority_class="foreground",
                 state="queued",
-                scope={"account_id": "x"},
+                intent={"scope": {"kind": "account", "account_id": "x"}},
                 created_at=_NOW,
             )
         )
         session.add(
-            SyncRequest(
+            SyncPlan(
                 id=bg_id,
                 client_request_id="bg",
                 mode="delta",
                 trigger="manual",
+                priority_class="maintenance",
                 state="queued",
-                scope={"background": True},
+                intent={"scope": {"kind": "maintenance_all"}},
                 created_at=_NOW,
             )
         )
@@ -78,15 +80,16 @@ def test_execution_origin_column_and_scope_consistency():
             session, WorkerJob(execution_origin=ExecutionOrigin.BACKGROUND, payload={})
         ) == (True, None)
         assert resolve_sync_context(
-            session, WorkerJob(execution_origin=ExecutionOrigin.BACKGROUND, payload={"request_id": str(bg_id)})
+            session, WorkerJob(execution_origin=ExecutionOrigin.BACKGROUND, payload={"plan_id": str(bg_id)})
         ) == (True, bg_id)
         assert resolve_sync_context(
-            session, WorkerJob(execution_origin=ExecutionOrigin.FOREGROUND, payload={"request_id": str(fg_id)})
+            session, WorkerJob(execution_origin=ExecutionOrigin.FOREGROUND, payload={"plan_id": str(fg_id)})
         ) == (False, fg_id)
-        # Fail closed if a foreground-tagged job ever references a background request.
+        # The typed origin is authoritative even inside a maintenance plan:
+        # a foreground inbox target must stay foreground.
         assert resolve_sync_context(
-            session, WorkerJob(execution_origin=ExecutionOrigin.FOREGROUND, payload={"request_id": str(bg_id)})
-        ) == (True, bg_id)
+            session, WorkerJob(execution_origin=ExecutionOrigin.FOREGROUND, payload={"plan_id": str(bg_id)})
+        ) == (False, bg_id)
         # Payload markers alone no longer override typed column lineage.
         assert resolve_sync_context(
             session, WorkerJob(execution_origin=ExecutionOrigin.FOREGROUND, payload={"background": True})
@@ -95,13 +98,15 @@ def test_execution_origin_column_and_scope_consistency():
             resolve_sync_context(session, WorkerJob(payload={}))
 
 
-def test_sync_request_payload_emits_only_request_correlation():
-    """t090: replaces test_sync_context_payload_never_emits_background_marker."""
+def test_sync_job_payload_emits_plan_and_target_correlation():
+    """t113: jobs carry plan id plus the target ids they execute."""
     rid = uuid.uuid4()
-    payload = sync_request_payload(rid, folder_id="f")
-    assert payload == {"folder_id": "f", "request_id": str(rid)}
+    target_id = str(uuid.uuid4())
+    payload = sync_job_payload(plan_id=rid, target_ids=[target_id], folder_id="f")
+    assert payload == {"folder_id": "f", "plan_id": str(rid), "target_ids": [target_id]}
     assert "background" not in payload
-    assert sync_request_payload(None, folder_id="f") == {"folder_id": "f"}
+    assert "request_id" not in payload
+    assert sync_job_payload(folder_id="f") == {"folder_id": "f"}
 
 
 def test_failure_classification_is_structural():

@@ -201,20 +201,42 @@ export async function setupStubApi(page: Page, options: SetupStubApiOptions = {}
     }
   }
 
-  const syncReport = (id: string, targetCount: number, state: string) => ({
-    id,
-    mode: 'delta',
-    trigger: 'manual',
-    state,
-    target_count: targetCount,
-    queued_count: 0,
-    running_count: state === 'complete' ? 0 : targetCount,
-    completed_count: state === 'complete' ? targetCount : 0,
-    failed_count: 0,
-    created_at: '2026-10-28T00:00:00Z',
-    finished_at: state === 'complete' ? '2026-10-28T00:00:05Z' : null,
-    errors: [] as unknown[],
-  })
+  const syncPlan = (id: string, intake: Record<string, unknown>, targetCount: number) => {
+    const targets = Array.from({ length: targetCount }, (_, index) => ({
+      id: `${id}-target-${index + 1}`,
+      account_id: currentAccounts[index % Math.max(currentAccounts.length, 1)]?.id ?? null,
+      folder_id: null,
+      folder_role: 'inbox',
+      kind: 'delta',
+      priority_class: 'foreground',
+      state: 'satisfied',
+      error_code: null,
+      safe_message: null,
+      finished_at: '2026-10-28T00:00:05Z',
+    }))
+    return {
+      id,
+      client_request_id: String(intake.client_request_id ?? `stub-${id}`),
+      mode: 'delta',
+      trigger: String(intake.trigger ?? 'manual'),
+      priority_class: String((intake.scope as Record<string, unknown> | undefined)?.kind ?? '').startsWith('maintenance')
+        ? 'maintenance'
+        : 'foreground',
+      state: targetCount === 0 ? 'complete' : 'complete',
+      intent: { scope: intake.scope ?? {} },
+      target_count: targetCount,
+      queued_count: 0,
+      running_count: 0,
+      satisfied_count: targetCount,
+      failed_count: 0,
+      created_at: '2026-10-28T00:00:00Z',
+      finished_at: '2026-10-28T00:00:05Z',
+      zero_target_reason: targetCount === 0 ? 'no_matching_folders' : null,
+      targets,
+      errors: [] as unknown[],
+    }
+  }
+  const stubPlans = new Map<string, ReturnType<typeof syncPlan>>()
 
   await page.route('**/api/**', async (route: Route) => {
     const req = route.request()
@@ -329,21 +351,26 @@ export async function setupStubApi(page: Page, options: SetupStubApiOptions = {}
       return route.fulfill({ status: 200, json: { ...newAcc, status: 'active' } })
     }
 
-    // Manual immediate sync: the POSTs accept a sync request and the report
-    // endpoint immediately shows it complete, so the UI's wait-for-sync flow
-    // (spin until the request finishes) settles without extra stub state.
-    if (path === '/api/accounts/sync-all' && method === 'POST') {
-      return route.fulfill({ status: 202, json: syncReport('stub-sync-all', currentAccounts.length, 'complete') })
+    // Manual immediate sync: one intent creates one plan and the plan report
+    // immediately shows it complete, so the UI's wait-for-plan flow settles
+    // without extra stub state.
+    if (path === '/api/mail/sync/intents' && method === 'POST') {
+      const intake = (req.postDataJSON() || {}) as Record<string, unknown>
+      const scope = (intake.scope || {}) as Record<string, unknown>
+      const kind = String(scope.kind ?? 'all')
+      const targetCount = kind.startsWith('maintenance')
+        ? Math.max(1, currentAccounts.length)
+        : currentAccounts.filter((account) => (account as { sync_enabled?: boolean }).sync_enabled !== false).length
+      const plan = syncPlan(`stub-plan-${stubPlans.size + 1}`, intake, targetCount)
+      stubPlans.set(plan.id, plan)
+      return route.fulfill({ status: 202, json: plan })
     }
 
-    const accountSyncMatch = path.match(/^\/api\/accounts\/([^/]+)\/sync$/)
-    if (accountSyncMatch && method === 'POST') {
-      return route.fulfill({ status: 202, json: syncReport(`stub-sync-${decodeURIComponent(accountSyncMatch[1])}`, 1, 'complete') })
-    }
-
-    const syncRequestMatch = path.match(/^\/api\/mail\/sync\/requests\/([^/]+)$/)
-    if (syncRequestMatch && method === 'GET') {
-      return route.fulfill({ status: 200, json: syncReport(decodeURIComponent(syncRequestMatch[1]), 1, 'complete') })
+    const syncPlanMatch = path.match(/^\/api\/mail\/sync\/plans\/([^/]+)$/)
+    if (syncPlanMatch && method === 'GET') {
+      const planId = decodeURIComponent(syncPlanMatch[1])
+      const plan = stubPlans.get(planId) ?? syncPlan(planId, {}, 1)
+      return route.fulfill({ status: 200, json: plan })
     }
 
     const patchAccountMatch = path.match(/^\/api\/accounts\/([^/]+)$/)

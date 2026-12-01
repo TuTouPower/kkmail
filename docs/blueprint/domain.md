@@ -22,12 +22,15 @@ kkmail 的核心领域概念与数据实体术语表。各层代码、数据迁�
 |**AuthCredential**|`auth_credentials`|登录密码与会话状态持久化存储。权威记录登录 bcrypt hash 与全局 `session_epoch` 版本号。|
 |**Thread**|`threads`|邮件会话线程。按账户与提供商线程键 (`provider_thread_key`) 聚合多封邮件。|
 |**ThreadMessage**|`thread_messages`|线程与邮件的关联位置。记录邮件在线程中的顺序 (`position`)，线程与邮件组合唯一。|
-|**SyncCheckpoint**|`sync_checkpoints`|同步检查点。按账户与文件夹保存增量同步游标 (`cursor`、`uidvalidity`、`modseq`、`history_id` 等) 与全量扫描完成状态；`last_delta_settled_at` 为周期增量轮询的唯一权威水位，记录最近一次 delta 执行链结算时间，单调推进，`NULL` 表示基线就绪但尚未完成任何 delta（首次到期）。|
+|**SyncCheckpoint**|`sync_checkpoints`|同步检查点。按账户与文件夹保存增量同步游标 (`cursor`、`uidvalidity`、`modseq`、`history_id` 等) 与全量扫描完成状态；`last_delta_settled_at` 为周期增量轮询的调度水位，`last_delta_data_settled_at` 为 t113 计划 target 的数据完成水位，`last_reconciled_at` 记录最近一次完整 reconcile；三者均单调推进，`NULL` 表示尚未发生。|
 |**SyncRun**|`sync_runs`|同步运行记录。记录一次同步运行的阶段、状态、统计与错误。|
-|**WorkerJob**|`worker_jobs`|后台任务队列。基于 PostgreSQL 的任务表，以 `FOR UPDATE SKIP LOCKED` 领取，支持去重、优先级与 `run_after` 调度；终态行仅作短时排障缓冲（默认 24h），由 `(updated_at) WHERE status IN ('done','failed')` 部分索引支撑回收，关联未结算同步请求目标者暂不回收。|
+|**SyncPlan**|`sync_plans`|用户可见同步计划。记录 client request id、mode/trigger、`foreground`/`maintenance` 优先级类、规范 intent、计划状态与零目标原因；一个用户动作恰好一个 plan。|
+|**SyncTarget**|`sync_targets`|计划内的数据目标。`kind` 决定完成判据（delta 水位 / metadata baseline+reconcile / discovery 代次），带 foreground/background 调度属性、请求时刻边界与显式错误信息。|
+|**SyncExecution**|`sync_executions`|目标执行尝试。显式记录 `queued`/`running`/`satisfied`/`deferred`/`continued`/`superseded`/`failed` 与真实 WorkerJob 关联。|
+|**WorkerJob**|`worker_jobs`|后台任务队列。基于 PostgreSQL 的任务表，以 `FOR UPDATE SKIP LOCKED` 领取，支持去重、优先级与 `run_after` 调度；终态行仅作短时排障缓冲（默认 24h），由 `(updated_at) WHERE status IN ('done','failed')` 部分索引支撑回收，仍关联 open plan target 或 execution 者暂不回收。|
 |**MessageArchiveState**|`message_archive_state`|邮件归档状态。逐封邮件的 MIME 归档状态机，记录状态、优先级、认领与重试信息。|
 |**CredentialSecret**|`credential_secrets`|提供商凭据密文。以 `ref` 为主键，AES-GCM 加密保存 OAuth token 与 IMAP 口令；`Account.credential_ref` 指向本表。|
 |**AppSetting**|`app_settings`|应用设置。非密键值设置，不得存放口令或 token。|
 |**OutboxPublicationState**|`outbox_publication_state`|Outbox 发布状态。单例行，跟踪 outbox 流的 epoch 与单调递增的发布序号。|
 
-> 本表列核心实体；完整数据库表清单以 `src/mail_core/mail/storage/models.py` 为准（含 `message_search` 全文检索投影、`blob_quota_reservations` 配额预留、`sync_requests` / `sync_request_targets` / `sync_request_target_jobs` 同步请求跟踪、`account_sync_activity` 同步活跃度等投影与调度辅助表）。
+> 本表列核心实体；完整数据库表清单以 `src/mail_core/mail/storage/models.py` 为准（含 `message_search` 全文检索投影、`blob_quota_reservations` 配额预留、`sync_plans` / `sync_targets` / `sync_executions` 同步控制面、`account_sync_activity` 同步活跃度等投影与调度辅助表）。

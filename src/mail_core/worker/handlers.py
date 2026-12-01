@@ -346,7 +346,8 @@ def _handle_job_impl(session: Session, job: WorkerJob, *, worker_id: str | None 
                 store=get_credential_store(),
                 traffic_class=traffic_class,
                 execution_origin=execution_origin,
-                request_id=_uuid_or_none(payload.get("request_id")),
+                request_id=_uuid_or_none(payload.get("plan_id")),
+                plan_driven=bool(payload.get("target_ids")),
             )
             log.info("sync_account_folders %s", _result_log_summary(result))
             return _evaluate_result(session, job, result, worker_id)
@@ -364,10 +365,11 @@ def _handle_job_impl(session: Session, job: WorkerJob, *, worker_id: str | None 
                 worker_id=execution_owner,
                 store=get_credential_store(),
                 traffic_class=traffic_class,
-                request_id=_uuid_or_none(payload.get("request_id")),
+                request_id=_uuid_or_none(payload.get("plan_id")),
                 execution_origin=execution_origin,
                 # t074: requeues inside keep this job's priority.
                 priority=job.priority,
+                plan_driven=bool(payload.get("target_ids")),
             )
             log.info("sync_folder_metadata %s", _result_log_summary(result))
             return _evaluate_result(session, job, result, worker_id)
@@ -439,10 +441,11 @@ def _handle_job_impl(session: Session, job: WorkerJob, *, worker_id: str | None 
                 poll_round=int(payload.get("poll_round") or 0),
                 # t074: requeues inside keep this job's priority.
                 priority=job.priority,
-                request_id=_uuid_or_none(payload.get("request_id")),
+                request_id=_uuid_or_none(payload.get("plan_id")),
                 execution_origin=execution_origin,
                 job_id=job.id,
                 final_session=session,
+                plan_driven=bool(payload.get("target_ids")),
             )
             log.info("sync_folder_delta %s", _result_log_summary(result))
             return _evaluate_result(session, job, result, worker_id)

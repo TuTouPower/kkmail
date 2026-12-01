@@ -1,13 +1,9 @@
-"""p060/t086: an explicit folder_id pointing at a non-syncable folder
-must resolve to an empty target set, not raise folder_not_selectable.
+"""Explicit derived/unselectable/vanished folders resolve to zero targets.
 
-Gmail aggregate labels are read-only derived views (``kind=view``) and
-``\\Noselect`` structure nodes remain PAUSED containers: both are excluded
-from sync targets. The explicit-folder branch was the one place that hard-
-failed with a 422, which surfaced a raw error code above a first-class view.
-
-Runs against the real PostgreSQL schema created by ``alembic upgrade head``
-(accounts/folders/sync_requests with real JSONB defaults and FK constraints).
+A Gmail aggregate label is a read-only derived view (``kind=view``) and a
+``\\Noselect`` structure node is a paused container; both must resolve to an
+empty target set with an explicit reason, never a raw 422/500 or a broadened
+account sync.
 """
 
 from __future__ import annotations
@@ -18,7 +14,7 @@ import uuid
 import pytest
 
 from mail_core.db.session import get_session_factory
-from mail_core.mail.application.sync_requests import create_sync_request, resolve_sync_targets
+from mail_core.mail.application.sync_scope import canonical_scope, resolve_intent_targets
 from mail_core.mail.domain.enums import FolderRemoteState
 from mail_core.mail.domain.folder_views import CONTAINER, VIEW
 from mail_core.mail.storage.models import Account, Folder
@@ -29,11 +25,11 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _seed(Session) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
-    """One Gmail account with an IDLE inbox and a derived Important view."""
+def _seed(Session) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID]:
     account_id = uuid.uuid4()
     inbox_id = uuid.uuid4()
     important_id = uuid.uuid4()
+    noselect_id = uuid.uuid4()
     with Session() as session:
         session.add(
             Account(id=account_id, email="virtuals@example.test", provider="imap", sync_enabled=True)
@@ -58,73 +54,81 @@ def _seed(Session) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
                     kind=VIEW,
                     remote_state=FolderRemoteState.ACTIVE.value,
                 ),
+                Folder(
+                    id=noselect_id,
+                    account_id=account_id,
+                    remote_id="[Gmail]",
+                    name="[Gmail]",
+                    role=None,
+                    kind=CONTAINER,
+                    selectable=False,
+                    remote_state=FolderRemoteState.ACTIVE.value,
+                ),
             ]
         )
         session.commit()
-    return account_id, inbox_id, important_id
+    return account_id, inbox_id, important_id, noselect_id
 
 
-def test_explicit_derived_view_resolves_to_no_targets():
+def test_derived_view_resolves_to_zero_targets_with_reason():
     Session = get_session_factory()
-    account_id, _inbox_id, important_id = _seed(Session)
+    _account_id, _inbox_id, important_id, _noselect_id = _seed(Session)
     with Session() as session:
-        targets = resolve_sync_targets(
-            session, account_id=account_id, folder_id=important_id, folder_role="important"
+        targets, reason = resolve_intent_targets(
+            session, canonical_scope({"kind": "folder", "folder_id": str(important_id)})
         )
     assert targets == []
+    assert reason == "derived_view"
 
 
-def test_explicit_idle_folder_still_resolves_to_single_target():
+def test_unselectable_structure_node_resolves_to_zero_targets_with_reason():
     Session = get_session_factory()
-    account_id, inbox_id, _important_id = _seed(Session)
+    _account_id, _inbox_id, _important_id, noselect_id = _seed(Session)
     with Session() as session:
-        targets = resolve_sync_targets(session, account_id=account_id, folder_id=inbox_id)
+        targets, reason = resolve_intent_targets(
+            session, canonical_scope({"kind": "folder", "folder_id": str(noselect_id)})
+        )
+    assert targets == []
+    assert reason == "folder_not_selectable"
+
+
+def test_vanished_folder_resolves_to_zero_targets_with_reason():
+    Session = get_session_factory()
+    _account_id, _inbox_id, _important_id, noselect_id = _seed(Session)
+    with Session() as session:
+        folder = session.get(Folder, noselect_id)
+        folder.remote_state = FolderRemoteState.MISSING.value
+        session.commit()
+    with Session() as session:
+        targets, reason = resolve_intent_targets(
+            session, canonical_scope({"kind": "folder", "folder_id": str(noselect_id)})
+        )
+    assert targets == []
+    assert reason == "folder_deleted"
+
+
+def test_sync_disabled_account_resolves_to_zero_targets_with_reason():
+    Session = get_session_factory()
+    account_id, _inbox_id, _important_id, _noselect_id = _seed(Session)
+    with Session() as session:
+        account = session.get(Account, account_id)
+        account.sync_enabled = False
+        session.commit()
+    with Session() as session:
+        targets, reason = resolve_intent_targets(
+            session, canonical_scope({"kind": "account", "account_id": str(account_id)})
+        )
+    assert targets == []
+    assert reason == "account_sync_disabled"
+
+
+def test_syncable_inbox_resolves_to_a_delta_target():
+    Session = get_session_factory()
+    _account_id, inbox_id, _important_id, _noselect_id = _seed(Session)
+    with Session() as session:
+        targets, reason = resolve_intent_targets(
+            session, canonical_scope({"kind": "folder", "folder_id": str(inbox_id)})
+        )
+    assert reason is None
     assert len(targets) == 1
-    assert targets[0].account_id == account_id
     assert targets[0].folder_id == inbox_id
-
-
-def test_explicit_folder_outside_account_scope_still_404():
-    Session = get_session_factory()
-    account_id, _inbox_id, _important_id = _seed(Session)
-    other_account_id = uuid.uuid4()
-    foreign_folder_id = uuid.uuid4()
-    with Session() as session:
-        session.add(
-            Account(id=other_account_id, email="other@example.test", provider="imap", sync_enabled=True)
-        )
-        session.add(
-            Folder(
-                id=foreign_folder_id,
-                account_id=other_account_id,
-                remote_id="INBOX",
-                name="INBOX",
-                role="inbox",
-                remote_state=FolderRemoteState.ACTIVE.value,
-            )
-        )
-        session.commit()
-    with Session() as session:
-        with pytest.raises(LookupError):
-            resolve_sync_targets(session, account_id=account_id, folder_id=foreign_folder_id)
-        with pytest.raises(LookupError):
-            resolve_sync_targets(session, account_id=account_id, folder_id=uuid.uuid4())
-
-
-def test_sync_request_for_paused_virtual_folder_completes_with_zero_targets():
-    Session = get_session_factory()
-    account_id, _inbox_id, important_id = _seed(Session)
-    with Session() as session:
-        req, created = create_sync_request(
-            session,
-            client_request_id="p060-paused-virtual",
-            trigger="navigation",
-            scope={"account_id": str(account_id), "folder_id": str(important_id)},
-            account_id=account_id,
-            folder_id=important_id,
-            folder_role="important",
-        )
-        session.commit()
-        assert created is True
-        assert req.state == "complete"
-        assert req.finished_at is not None

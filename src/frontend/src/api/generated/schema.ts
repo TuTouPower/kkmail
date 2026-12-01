@@ -158,23 +158,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/accounts/sync-all": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Api Sync All Accounts */
-        post: operations["api_sync_all_accounts_api_accounts_sync_all_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/accounts/{account_id}": {
         parameters: {
             query?: never;
@@ -191,23 +174,6 @@ export interface paths {
         head?: never;
         /** Api Update Account */
         patch: operations["api_update_account_api_accounts__account_id__patch"];
-        trace?: never;
-    };
-    "/api/accounts/{account_id}/sync": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Api Sync Account */
-        post: operations["api_sync_account_api_accounts__account_id__sync_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/api/auth/login": {
@@ -731,18 +697,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/mail/sync/requests": {
+    "/api/mail/sync/intents": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
+        get?: never;
+        put?: never;
         /**
-         * Api List Sync Requests
-         * @description Recent unfinished requests for a scope (progress recovery, design §6).
+         * Api Create Sync Intent
+         * @description The single sync entry point: one intent, one plan, one observable unit.
          */
-        get: operations["api_list_sync_requests_api_mail_sync_requests_get"];
+        post: operations["api_create_sync_intent_api_mail_sync_intents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/sync/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Api List Sync Plans */
+        get: operations["api_list_sync_plans_api_mail_sync_plans_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -751,15 +734,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/mail/sync/requests/{request_id}": {
+    "/api/mail/sync/plans/{plan_id}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Api Get Sync Request */
-        get: operations["api_get_sync_request_api_mail_sync_requests__request_id__get"];
+        /** Api Get Sync Plan */
+        get: operations["api_get_sync_plan_api_mail_sync_plans__plan_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1734,16 +1717,25 @@ export interface components {
              */
             status: "queued" | "in_progress" | "complete";
         };
-        /** SyncRequestOut */
-        SyncRequestOut: {
-            /** Background Errors */
-            background_errors?: components["schemas"]["SyncTargetErrorOut"][];
-            /** Background Request Id */
-            background_request_id?: string | null;
-            /** Background State */
-            background_state?: ("queued" | "running" | "complete" | "failed") | null;
-            /** Completed Count */
-            completed_count: number;
+        /** SyncIntentIn */
+        SyncIntentIn: {
+            /** Client Request Id */
+            client_request_id: string;
+            /** Scope */
+            scope?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Trigger
+             * @default manual
+             * @enum {string}
+             */
+            trigger: "manual" | "focus" | "navigation" | "initialization";
+        };
+        /** SyncPlanOut */
+        SyncPlanOut: {
+            /** Client Request Id */
+            client_request_id: string;
             /** Created At */
             created_at: string;
             /** Errors */
@@ -1754,32 +1746,42 @@ export interface components {
             finished_at?: string | null;
             /** Id */
             id: string;
-            /**
-             * Inbox Ready
-             * @default false
-             */
-            inbox_ready: boolean;
+            /** Intent */
+            intent: {
+                [key: string]: unknown;
+            };
             /**
              * Mode
              * @constant
              */
             mode: "delta";
+            /**
+             * Priority Class
+             * @enum {string}
+             */
+            priority_class: "foreground" | "maintenance";
             /** Queued Count */
             queued_count: number;
             /** Running Count */
             running_count: number;
+            /** Satisfied Count */
+            satisfied_count: number;
             /**
              * State
              * @enum {string}
              */
-            state: "queued" | "running" | "complete" | "failed";
+            state: "queued" | "running" | "complete" | "failed" | "cancelled";
             /** Target Count */
             target_count: number;
+            /** Targets */
+            targets?: components["schemas"]["SyncTargetOut"][];
             /**
              * Trigger
              * @enum {string}
              */
             trigger: "manual" | "focus" | "navigation" | "initialization";
+            /** Zero Target Reason */
+            zero_target_reason?: string | null;
         };
         /** SyncTargetErrorOut */
         SyncTargetErrorOut: {
@@ -1789,6 +1791,29 @@ export interface components {
             safe_message?: string | null;
             /** Target Id */
             target_id: string;
+        };
+        /** SyncTargetOut */
+        SyncTargetOut: {
+            /** Account Id */
+            account_id: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Folder Id */
+            folder_id: string | null;
+            /** Folder Role */
+            folder_role: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Priority Class */
+            priority_class: string;
+            /** Safe Message */
+            safe_message?: string | null;
+            /** State */
+            state: string;
         };
         /** TranslateBody */
         TranslateBody: {
@@ -2148,26 +2173,6 @@ export interface operations {
             };
         };
     };
-    api_sync_all_accounts_api_accounts_sync_all_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SyncRequestOut"];
-                };
-            };
-        };
-    };
     api_delete_account_api_accounts__account_id__delete: {
         parameters: {
             query?: never;
@@ -2219,37 +2224,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    api_sync_account_api_accounts__account_id__sync_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                account_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SyncRequestOut"];
                 };
             };
             /** @description Validation Error */
@@ -3257,13 +3231,43 @@ export interface operations {
             };
         };
     };
-    api_list_sync_requests_api_mail_sync_requests_get: {
+    api_create_sync_intent_api_mail_sync_intents_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncIntentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncPlanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_list_sync_plans_api_mail_sync_plans_get: {
         parameters: {
             query?: {
-                account_id?: string | null;
-                group_id?: string | null;
-                folder_id?: string | null;
-                folder_role?: string | null;
+                open_only?: boolean;
                 limit?: number;
             };
             header?: never;
@@ -3278,7 +3282,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SyncRequestOut"][];
+                    "application/json": components["schemas"]["SyncPlanOut"][];
                 };
             };
             /** @description Validation Error */
@@ -3292,12 +3296,12 @@ export interface operations {
             };
         };
     };
-    api_get_sync_request_api_mail_sync_requests__request_id__get: {
+    api_get_sync_plan_api_mail_sync_plans__plan_id__get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                request_id: string;
+                plan_id: string;
             };
             cookie?: never;
         };
@@ -3309,7 +3313,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SyncRequestOut"];
+                    "application/json": components["schemas"]["SyncPlanOut"];
                 };
             };
             /** @description Validation Error */

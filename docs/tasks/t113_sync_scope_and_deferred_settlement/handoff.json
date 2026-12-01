@@ -1,0 +1,17 @@
+{
+  "tid": "t113",
+  "attempt": 1,
+  "execution_id": "0bb66cfe23934b629a877164de4005c6",
+  "status": "done",
+  "branch": "t113_sync_scope_and_deferred_settlement",
+  "base_sha": "3582a3e0e9096b6a16eaa8aa15e9f3e174e37cd0",
+  "spec_source_sha": "3582a3e0e9096b6a16eaa8aa15e9f3e174e37cd0",
+  "tests": "`scripts/run-mail-core-tests.sh run` 2592 passed / 2 skipped；`(cd src/frontend && npm test)`、`npx tsc -b`、`npm run build`、`(cd src/desktop && npm test)`、`pytest .repo_template/tests -q -m contract` 全通过",
+  "blackbox": "`npm --prefix src/frontend run test:e2e` 32 passed（含新增 sent 视图同步 scope E2E）",
+  "review": "Round 1 FAIL → Round 2 FAIL → Round 3 PASS → Round 4 PASS；code/test 双轴 10/10 AC 均 TICK-VALID，无 remaining finding",
+  "review_scope": "f24bec57b429029f",
+  "pending": [
+    "p120"
+  ],
+  "findings": []
+}

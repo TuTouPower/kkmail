@@ -49,7 +49,7 @@ LOG = logging.getLogger("migrate_to_unified_baseline")
 UNIFIED_BASELINE_REVISION = "20261107_0001"
 # The current Alembic head.  A database still stamped at the unified baseline
 # must be upgraded to this head before its schema matches the ORM.
-CURRENT_HEAD_REVISION = "20261201_0012"
+CURRENT_HEAD_REVISION = "20261201_0013"
 
 CORE_CRITICAL_TABLES: frozenset[str] = frozenset({
     "accounts",

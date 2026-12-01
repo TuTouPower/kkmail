@@ -5,7 +5,7 @@ from mail_core.realtime import events as events_mod
 
 
 def test_sync_request_updated_in_core():
-    assert OutboxEventType.SYNC_REQUEST_UPDATED.value in events_mod.SSE_CORE_CLIENT_EVENTS
+    assert OutboxEventType.SYNC_PLAN_UPDATED.value in events_mod.SSE_CORE_CLIENT_EVENTS
 
 
 def test_core_union_archive_equals_wire():

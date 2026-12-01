@@ -156,7 +156,7 @@ def _reclaim_once() -> int:
         (
             "converge_stalled_targets",
             lambda s: converge_stalled_targets(s, limit=200),
-            "converged %s stalled sync-request target(s)",
+            "converged %s stalled sync plan target(s)",
             False,
         ),
         (
@@ -918,6 +918,27 @@ def _tick(worker_id: str, *, block: bool = True, limit: int | None = None) -> Ti
     if free_slots <= 0:
         return TickResult(claimed=0, handled=0)
 
+    # t113: the planner admits queued plan targets against the same free
+    # connection budget the claim loop uses, foreground first and one target
+    # per account. Group/all plans therefore expand in bounded waves.
+    initial_bg_total = bg_in_flight
+    try:
+        from mail_core.sync.planner import run_planner_pass
+
+        with Session() as session:
+            try:
+                run_planner_pass(
+                    session,
+                    limit=free_slots,
+                    allow_background=initial_bg_total < background_limit,
+                )
+                session.commit()
+            except Exception:
+                session.rollback()
+                raise
+    except Exception:
+        log.exception("sync planner pass failed; continuing with claim-only tick")
+
     claimed_jobs = []
     while free_slots > 0:
         bg_total = bg_in_flight + sum(1 for _, tc, _ in claimed_jobs if tc == TrafficClass.BACKGROUND)
@@ -929,7 +950,6 @@ def _tick(worker_id: str, *, block: bool = True, limit: int | None = None) -> Ti
                 worker_id=worker_id,
                 limit=1,
                 exclude_background=not allow_bg,
-                exclude_busy_lease_accounts=True,
             )
             if not jobs:
                 break

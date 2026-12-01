@@ -178,10 +178,17 @@ def test_is_legacy_revision_is_set_membership_only():
     assert baseline.is_legacy_revision("") is False
 
 
-def test_required_tables_match_orm_metadata():
-    """A16: REQUIRED_TABLES (planner business-table detection) and the ORM
-    metadata (schema truth) must name the same 33 tables."""
-    assert baseline.REQUIRED_TABLES == frozenset(baseline._baseline_metadata().tables)
+def test_required_tables_describe_legacy_baseline_and_head_adds_sync_control_plane():
+    """REQUIRED_TABLES is the legacy unified-baseline shape; head replaces the
+    old sync-request tables with the t113 plan/target/execution tables."""
+    head = set(baseline._baseline_metadata().tables)
+    legacy_sync = {"sync_requests", "sync_request_targets", "sync_request_target_jobs"}
+    new_sync = {"sync_plans", "sync_targets", "sync_executions"}
+    assert legacy_sync <= baseline.REQUIRED_TABLES
+    assert new_sync <= head
+    assert legacy_sync.isdisjoint(head)
+    assert new_sync.isdisjoint(baseline.REQUIRED_TABLES)
+    assert (baseline.REQUIRED_TABLES - legacy_sync) == (head - new_sync)
 
 
 def test_baseline_diff_filter_ignores_only_registered_raw_sql_objects():
