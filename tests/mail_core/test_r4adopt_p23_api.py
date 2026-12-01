@@ -46,7 +46,7 @@ def test_no_dead_sync_job_models_or_unused_import():
     assert "MessageBodyAlreadyArchived" not in mail_source
 
 
-# --- A163: sync endpoints must 404 (not 500) when the report is gone ---
+# --- A163: plan endpoints must 404 (not 500) when the report is gone ---
 
 
 class _DummySession:
@@ -59,36 +59,38 @@ class _DummySession:
     def commit(self):
         return None
 
-
-def _patch_sync_route(monkeypatch, module, report):
-    req = Mock()
-    req.id = uuid.uuid4()
-    monkeypatch.setattr(module, "get_session_factory", lambda: lambda: _DummySession())
-    monkeypatch.setattr(module, "create_sync_request", Mock(return_value=(req, True)))
-    monkeypatch.setattr(module, "get_sync_request_report", Mock(return_value=report))
-    return req
+    def rollback(self):
+        return None
 
 
-def test_sync_account_report_none_is_404(monkeypatch):
+def test_sync_plan_report_none_is_404(monkeypatch):
     from fastapi import HTTPException
 
-    import mail_core.api.accounts as accounts_api
+    import mail_core.api.mail as mail_api
 
-    _patch_sync_route(monkeypatch, accounts_api, None)
+    monkeypatch.setattr(mail_api, "get_session_factory", lambda: lambda: _DummySession())
+    monkeypatch.setattr(mail_api, "get_sync_plan_report", Mock(return_value=None))
     with pytest.raises(HTTPException) as excinfo:
-        accounts_api.api_sync_account(uuid.uuid4())
+        mail_api.api_get_sync_plan(uuid.uuid4())
     assert excinfo.value.status_code == 404
 
 
-def test_sync_all_report_none_is_404(monkeypatch):
+def test_sync_intent_conflict_is_409(monkeypatch):
     from fastapi import HTTPException
 
-    import mail_core.api.accounts as accounts_api
+    import mail_core.api.mail as mail_api
 
-    _patch_sync_route(monkeypatch, accounts_api, None)
+    monkeypatch.setattr(mail_api, "get_session_factory", lambda: lambda: _DummySession())
+    monkeypatch.setattr(
+        mail_api,
+        "create_sync_plan",
+        Mock(side_effect=ValueError("client_request_id_conflict")),
+    )
     with pytest.raises(HTTPException) as excinfo:
-        accounts_api.api_sync_all_accounts()
-    assert excinfo.value.status_code == 404
+        mail_api.api_create_sync_intent(
+            mail_api.SyncIntentIn(client_request_id="dup", scope={"kind": "all"})
+        )
+    assert excinfo.value.status_code == 409
 
 
 # --- A103: production API must not create memory/stub test-provider accounts ---

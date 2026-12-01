@@ -135,8 +135,8 @@ ______________________________________________________________________
 - `POST /api/mail/messages/{id}/flag`：Body `{"is_flagged": true|false}`
 - `POST /api/mail/messages/{id}/trash`：移动至废纸篓
 - `GET /api/accounts`：列出所有邮箱账号
-- `POST /api/accounts/{id}/sync`：排队异步同步指定账号
-- `POST /api/accounts/sync-all`：排队异步同步所有已启用账号
+- `POST /api/mail/sync/intents`：提交同步意图并返回唯一 `SyncPlan`；账号级维护使用 `scope={"kind":"maintenance_account","account_id":"..."}`，全局维护使用 `scope={"kind":"maintenance_all"}`
+- `GET /api/mail/sync/plans/{id}`：读取计划与目标进度（后台 target 未 satisfied 前不会 complete）
 
 ______________________________________________________________________
 

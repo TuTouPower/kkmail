@@ -13,7 +13,8 @@ import mail_core.sync.engine as engine_mod
 import mail_core.worker.main as worker_main
 from mail_core.accounts.service import enqueue_account_sync
 from mail_core.db.session import get_session_factory
-from mail_core.mail.application.sync_requests import create_sync_request
+from mail_core.mail.application.sync_plans import create_sync_plan
+from mail_core.sync.planner import admit_sync_targets
 from mail_core.mail.domain.enums import FolderRemoteState
 from mail_core.mail.storage.models import (
     Account,
@@ -274,26 +275,34 @@ def test_four_discovery_entry_points_use_the_unified_key():
         job.status = "done"
         session.commit()
 
-    # 2. user sync request (account discovery target)
+    # 2. user sync plan for an account with no discovered folders resolves a
+    # foreground discovery target (account initialization topology).
     with Session() as session:
-        request, _ = create_sync_request(
+        discovery_account = _account(session)
+        session.commit()
+        discovery_account_id = discovery_account.id
+    with Session() as session:
+        plan, created = create_sync_plan(
             session,
             client_request_id=f"t108-discovery-{uuid.uuid4().hex}",
             trigger="manual",
-            scope={"account_id": str(account_id)},
-            account_id=account_id,
+            scope={"kind": "maintenance_account", "account_id": str(discovery_account_id)},
         )
         session.commit()
-        assert request.state in ("queued", "running")
+        assert created is True
+        assert plan.state in ("queued", "running")
+    with Session() as session:
+        assert admit_sync_targets(session, limit=1, allow_background=False) == 1
+        session.commit()
     with Session() as session:
         job = session.scalar(
             select(WorkerJob).where(
-                WorkerJob.account_id == account_id,
+                WorkerJob.account_id == discovery_account_id,
                 WorkerJob.job_type == "sync_account_folders",
                 WorkerJob.status == "pending",
             )
         )
-        assert job is not None and job.dedupe_key == f"sync:{account_id}"
+        assert job is not None and job.dedupe_key == f"sync:{discovery_account_id}"
         job.status = "done"
         session.commit()
 

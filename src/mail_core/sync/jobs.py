@@ -19,9 +19,9 @@ from mail_core.mail.domain.enums import (
 )
 from mail_core.mail.domain.failures import StructuredFailure
 from mail_core.mail.storage.models import (
-    SyncRequest,
-    SyncRequestTarget,
-    SyncRequestTargetJob,
+    SyncExecution,
+    SyncPlan,
+    SyncTarget,
     WorkerJob,
 )
 from mail_core.sync.context import coalesce_execution_origin
@@ -87,12 +87,16 @@ def _advance_delta_watermark_on_settle(
             fencing_token = int(raw_token)
         except (ValueError, TypeError):
             fencing_token = None
+    from mail_core.sync.checkpoints import is_delta_data_settled_result
+
+    data_settled = bool(settled and result is not None and is_delta_data_settled_result(result))
     advance_delta_settlement_watermark(
         session,
         account_id=job.account_id,
         folder_id=folder_id,
         settled_at=now,
         fencing_token=fencing_token,
+        data_settled=data_settled,
     )
 
 
@@ -106,6 +110,7 @@ def _strip_fencing_token(job: WorkerJob) -> None:
 
 DEFAULT_MAX_ATTEMPTS = 8
 DEFAULT_RECLAIM_LIMIT = 100
+FOLDER_DELETED_MESSAGE = "文件夹已删除，无法完成同步"
 
 
 def terminal_job_status_predicate():
@@ -163,9 +168,6 @@ def backoff_seconds(attempts: int) -> int:
     return min(3600, 2**exp)
 
 
-_LINEAGE_PAYLOAD_KEYS = frozenset({"request_id", "parent_request_id"})
-
-
 def _merge_coalesced_payload(
     base_payload: dict[str, Any],
     incoming_payload: dict[str, Any],
@@ -174,78 +176,38 @@ def _merge_coalesced_payload(
     incoming_origin: ExecutionOrigin,
     merged_origin: ExecutionOrigin,
 ) -> dict[str, Any]:
-    """Merge non-internal keys on dedupe coalescing without leaking cross-origin request lineage."""
-    merged = {k: v for k, v in base_payload.items() if k != "background"}
-    if existing_origin is ExecutionOrigin.BACKGROUND and incoming_origin is ExecutionOrigin.FOREGROUND:
-        for key in _LINEAGE_PAYLOAD_KEYS:
-            merged.pop(key, None)
-    for k, v in incoming_payload.items():
-        if k.startswith("_") or k == "background":
-            continue
-        if (
-            merged_origin is ExecutionOrigin.FOREGROUND
-            and incoming_origin is ExecutionOrigin.BACKGROUND
-            and k in _LINEAGE_PAYLOAD_KEYS
-        ):
-            continue
-        merged[k] = v
-    return merged
+    """Merge non-internal keys on dedupe coalescing.
 
-
-def _record_claimed_followup(
-    job: WorkerJob,
-    *,
-    payload: dict,
-    priority: int,
-    run_after: datetime,
-    execution_origin: ExecutionOrigin | str,
-) -> None:
-    p = dict(job.payload or {})
-    next_req = dict(p.get("_queue_next") or {})
-    base_next_payload = dict(next_req.get("payload") or {})
-
-    current_pri = next_req.get("priority", priority)
-    merged_priority = min(current_pri, priority)
-    incoming_origin = normalize_execution_origin(execution_origin)
-    existing_next_raw = next_req.get("execution_origin")
-    existing_origin = (
-        normalize_execution_origin(existing_next_raw)
-        if existing_next_raw is not None
-        else incoming_origin
-    )
-    merged_origin = (
-        coalesce_execution_origin(existing_origin, incoming_origin)
-        if existing_next_raw is not None
-        else incoming_origin
-    )
-    merged_payload = _merge_coalesced_payload(
-        base_next_payload,
-        payload,
-        existing_origin=existing_origin,
-        incoming_origin=incoming_origin,
-        merged_origin=merged_origin,
-    )
-
-    current_run_after_str = next_req.get("run_after")
-    if current_run_after_str:
-        try:
-            current_ra = datetime.fromisoformat(current_run_after_str)
-            merged_ra = min(current_ra, run_after)
-        except (ValueError, TypeError):
-            merged_ra = run_after
-    else:
-        merged_ra = run_after
-
-    queue_next_record: dict = {
-        "payload": merged_payload,
-        "priority": merged_priority,
-        "run_after": merged_ra.isoformat(),
-        "execution_origin": merged_origin.value,
+    ``target_ids`` is a union: a deduplicated execution job legitimately serves
+    every plan target that coalesced onto it, and each target settles
+    independently. ``plan_id`` keeps its first value (it is diagnostic only;
+    the typed execution origin is authoritative for traffic classification).
+    """
+    stale_internal = {
+        "_queue_next",
+        "_followup_needed",
+        "_followup_run_after",
+        "_requeue_after_complete",
+        "_requeue_run_after",
     }
-    p["_queue_next"] = queue_next_record
-    p["_followup_needed"] = True
-    p["_followup_run_after"] = merged_ra.isoformat()
-    job.payload = p
+    merged = {k: v for k, v in base_payload.items() if k not in stale_internal}
+    for key, value in incoming_payload.items():
+        if key.startswith("_"):
+            continue
+        if key == "target_ids":
+            if not isinstance(value, list):
+                continue
+            existing = merged.get("target_ids")
+            merged_ids = list(existing) if isinstance(existing, list) else []
+            for target_id in value:
+                if target_id not in merged_ids:
+                    merged_ids.append(target_id)
+            merged["target_ids"] = merged_ids
+            continue
+        if key == "plan_id" and "plan_id" in merged:
+            continue
+        merged[key] = value
+    return merged
 
 
 def _backoff_floor(job: WorkerJob, payload: dict) -> datetime | None:
@@ -338,13 +300,40 @@ def enqueue_job(
                     session.flush()
                     return existing
                 elif existing.status == JobStatus.CLAIMED.value:
-                    _record_claimed_followup(
-                        existing,
-                        payload=req_payload,
-                        priority=priority,
-                        run_after=target_run_after,
-                        execution_origin=origin_value,
+                    # A target admitted while its deduplicated job is already
+                    # claimed joins the job's payload. Settlement re-evaluates
+                    # its data criterion and the planner schedules another pass
+                    # when the running execution did not cover it.
+                    existing_origin = normalize_execution_origin(existing.execution_origin)
+                    incoming_origin = normalize_execution_origin(origin_value)
+                    merged_origin = coalesce_execution_origin(existing_origin, incoming_origin)
+                    existing.payload = _merge_coalesced_payload(
+                        dict(existing.payload or {}),
+                        req_payload,
+                        existing_origin=existing_origin,
+                        incoming_origin=incoming_origin,
+                        merged_origin=merged_origin,
                     )
+                    existing.execution_origin = merged_origin.value
+                    existing.priority = min(existing.priority, priority)
+                    if not existing.payload.get("target_ids"):
+                        # Non-plan deduplicated wakeup: the claimed run may not
+                        # cover this enqueue, so completion must leave one
+                        # executable successor (plan targets use the planner).
+                        # Keep the later requested delay so a lease-busy
+                        # followup is not woken early by the successor.
+                        marked = dict(existing.payload)
+                        marked["_requeue_after_complete"] = True
+                        prior = marked.get("_requeue_run_after")
+                        candidate = target_run_after
+                        if isinstance(prior, str):
+                            try:
+                                prior_dt = datetime.fromisoformat(prior)
+                                candidate = max(prior_dt, candidate)
+                            except (ValueError, TypeError):
+                                pass
+                        marked["_requeue_run_after"] = candidate.isoformat()
+                        existing.payload = marked
                     session.flush()
                     return existing
 
@@ -386,7 +375,7 @@ def claim_jobs(
     account_id: uuid.UUID | None = None,
     now: datetime | None = None,
     exclude_background: bool = False,
-    exclude_busy_lease_accounts: bool = True,
+    exclude_busy_lease_accounts: bool = False,
 ) -> list[WorkerJob]:
     """Claim up to `limit` pending jobs. Must be called inside a short transaction."""
     from sqlalchemy import func, or_
@@ -452,70 +441,62 @@ def claim_jobs(
 
     session.flush()
     if claimed_rows:
-        # Sync-request links observing these executions become running.
-        from mail_core.sync.execution import mark_links_running
+        # Target executions observing these jobs become running.
+        from mail_core.sync.execution import bind_executions_for_job
 
-        mark_links_running(session, claimed_rows)
+        for job in claimed_rows:
+            bind_executions_for_job(session, job)
     return claimed_rows
 
 
-def _resolve_successor_origin(locked_job: WorkerJob, queue_next: Any) -> str:
-    """Resolve execution_origin for a successor job from _queue_next or parent job."""
-    if isinstance(queue_next, dict) and queue_next.get("execution_origin") is not None:
-        return normalize_execution_origin(queue_next["execution_origin"]).value
-    return normalize_execution_origin(locked_job.execution_origin).value
-
-
-def _build_successor_payload(
-    base_payload: dict[str, Any],
-    queue_next: Any,
-    *,
-    existing_origin: ExecutionOrigin,
-    successor_origin: ExecutionOrigin,
-) -> dict[str, Any]:
-    """Build successor payload while stripping settled cross-origin request lineage keys."""
-    clean_base = {
-        k: v
-        for k, v in base_payload.items()
-        if not k.startswith("_")
-        and k != "background"
-        and (existing_origin is successor_origin or k not in _LINEAGE_PAYLOAD_KEYS)
-    }
-    incoming = queue_next.get("payload") or {} if isinstance(queue_next, dict) else {}
-    return _merge_coalesced_payload(
-        clean_base,
-        incoming,
-        existing_origin=existing_origin,
-        incoming_origin=successor_origin,
-        merged_origin=successor_origin,
-    )
-
-
-def _resolve_successor_schedule(
-    locked_job: WorkerJob,
-    queue_next: Any,
-    payload: dict[str, Any],
-    result: dict[str, Any] | None,
-) -> tuple[int, datetime]:
-    """Determine priority and run_after for a successor WorkerJob."""
-    priority = locked_job.priority
-    run_after = datetime.now(timezone.utc)
-    if queue_next and isinstance(queue_next, dict):
-        if "priority" in queue_next:
-            priority = queue_next["priority"]
-        if "run_after" in queue_next:
-            try:
-                run_after = datetime.fromisoformat(queue_next["run_after"])
-            except (ValueError, TypeError):
-                pass
-    elif payload.get("_followup_run_after"):
+def _parse_run_after(raw: object) -> datetime:
+    if isinstance(raw, str):
         try:
-            run_after = datetime.fromisoformat(payload["_followup_run_after"])
+            return datetime.fromisoformat(raw)
         except (ValueError, TypeError):
             pass
-    if result and result.get("next_run_after"):
-        run_after = result["next_run_after"]
-    return priority, run_after
+    return datetime.now(timezone.utc)
+
+
+def _execution_outcome_for_result(result: dict | None) -> str:
+    """Classify a successful handler completion into an execution outcome."""
+    from mail_core.mail.domain.enums import SyncExecutionOutcome
+
+    if not isinstance(result, dict):
+        return SyncExecutionOutcome.SUPERSEDED.value
+    status = result.get("status")
+    if status in ("capacity_unavailable", "lease_busy", "rate_limited"):
+        return SyncExecutionOutcome.DEFERRED.value
+    if status in ("fencing_mismatch", "cursor_invalid"):
+        return SyncExecutionOutcome.SUPERSEDED.value
+    if status == "sync_disabled":
+        return SyncExecutionOutcome.FAILED.value
+    if status == "skipped":
+        if result.get("reason") in ("baseline_pending", "full_scan_incomplete", "baseline_required"):
+            return SyncExecutionOutcome.CONTINUED.value
+        return SyncExecutionOutcome.SUPERSEDED.value
+    if status == "ok":
+        if result.get("followup_scheduled"):
+            return SyncExecutionOutcome.CONTINUED.value
+        if "exhausted" in result and not result.get("exhausted"):
+            return SyncExecutionOutcome.CONTINUED.value
+        return SyncExecutionOutcome.CONTINUED.value
+    return SyncExecutionOutcome.SUPERSEDED.value
+
+
+def _terminal_failure_for_result(result: dict | None) -> tuple[str, str] | None:
+    """Terminal account/folder conditions that cannot progress by retrying."""
+    if isinstance(result, dict) and result.get("status") == "sync_disabled":
+        return "sync_disabled", "账户同步已停用，无法完成同步"
+    if isinstance(result, dict) and result.get("status") == "skipped":
+        reason = result.get("reason")
+        if reason == "derived_view":
+            return "derived_view", "文件夹是只读派生视图，无法完成同步"
+        if reason == "folder_not_selectable":
+            return "folder_not_selectable", "文件夹不可选择，无法完成同步"
+        if reason == "folder_deleted":
+            return "folder_deleted", FOLDER_DELETED_MESSAGE
+    return None
 
 
 def complete_job(
@@ -524,79 +505,70 @@ def complete_job(
     *,
     worker_id: str | None = None,
     result: dict | None = None,
-) -> WorkerJob | None:
+) -> None:
+    """Mark the execution done, then settle its targets and plan.
+
+    A successful handler run never satisfies a target on its own: the
+    watermark/baseline/generation criterion decides, and a target whose data
+    goal is still open returns to the planner for another execution.
+    """
+    from mail_core.mail.domain.enums import SyncExecutionOutcome
+
     _assert_job_owner(job, worker_id)
 
     locked_job = session.scalar(
         select(WorkerJob).where(WorkerJob.id == job.id).with_for_update()
     )
     if locked_job is None:
-        return None
+        return
     session.refresh(locked_job)
     _assert_job_owner(locked_job, worker_id)
 
-    payload = dict(locked_job.payload or {})
-    queue_next = payload.get("_queue_next")
-    has_followup_flag = payload.get("_followup_needed")
-
-    from mail_core.sync.execution import has_waiting_links
-
-    handler_has_more = bool(result and result.get("has_more"))
-    # A target that arrived while this job was CLAIMED still needs a fresh
-    # pass. The successor is materialized first and its links are migrated
-    # onto it, so no request ever observes a merely planned execution.
-    needs_successor = bool(queue_next) or bool(has_followup_flag) or handler_has_more or has_waiting_links(session, locked_job)
-
-    successor_job = None
-    locked_origin = normalize_execution_origin(locked_job.execution_origin)
-    successor_origin = _resolve_successor_origin(locked_job, queue_next)
-    if needs_successor:
-        successor_payload = _build_successor_payload(
-            payload,
-            queue_next,
-            existing_origin=locked_origin,
-            successor_origin=ExecutionOrigin(successor_origin),
-        )
-        successor_priority, successor_run_after = _resolve_successor_schedule(
-            locked_job, queue_next, payload, result
-        )
-
+    raw_payload = dict(locked_job.payload or {})
+    requeue_after_complete = bool(raw_payload.pop("_requeue_after_complete", False))
+    raw_requeue_run_after = raw_payload.pop("_requeue_run_after", None)
+    payload = {k: v for k, v in raw_payload.items() if not k.startswith("_")}
     locked_job.status = JobStatus.DONE.value
     locked_job.locked_by = None
     locked_job.locked_at = None
-    locked_job.payload = {
-        k: v
-        for k, v in payload.items()
-        if not k.startswith("_queue_") and not k.startswith("_followup_")
-    }
+    locked_job.payload = payload
     session.flush()
-
-    if needs_successor:
-        successor_job = WorkerJob(
-            job_type=locked_job.job_type,
-            account_id=locked_job.account_id,
-            execution_origin=successor_origin,
-            payload=successor_payload,
-            priority=successor_priority,
-            run_after=successor_run_after,
-            status=JobStatus.PENDING.value,
-            dedupe_key=locked_job.dedupe_key,
+    if requeue_after_complete:
+        session.add(
+            WorkerJob(
+                job_type=locked_job.job_type,
+                account_id=locked_job.account_id,
+                execution_origin=locked_job.execution_origin,
+                payload=dict(payload),
+                priority=locked_job.priority,
+                run_after=_parse_run_after(raw_requeue_run_after),
+                status=JobStatus.PENDING.value,
+                dedupe_key=locked_job.dedupe_key,
+            )
         )
-        session.add(successor_job)
         session.flush()
-        from mail_core.sync.execution import migrate_waiting_links
 
-        migrate_waiting_links(session, from_job=locked_job, to_job=successor_job)
-
-    # Settle links observing this job in the same transaction. Waiting links
-    # have already moved to the successor; finished ones are aggregated.
-    from mail_core.sync.execution import refresh_requests, settle_job_links
-
-    request_ids = settle_job_links(session, locked_job, outcome="complete", result=result)
-    refresh_requests(session, request_ids)
+    # The delta watermark and the job's terminal state commit in the same
+    # transaction; target settlement below reads the advanced watermark.
     _advance_delta_watermark_on_settle(session, locked_job, settled=True, result=result)
 
-    return successor_job
+    from mail_core.sync.execution import settle_job_executions
+
+    failure = _terminal_failure_for_result(result)
+    if failure is not None:
+        settle_job_executions(
+            session,
+            locked_job,
+            outcome=SyncExecutionOutcome.FAILED.value,
+            error_code=failure[0],
+            safe_error=failure[1],
+        )
+        return
+    settle_job_executions(
+        session,
+        locked_job,
+        outcome=_execution_outcome_for_result(result),
+    )
 
 
 def reschedule_job(
@@ -619,8 +591,8 @@ def reschedule_job(
       exponential-backoff window is stamped, and the terminal failure cap is
       honoured via ``fail_job``.
 
-    Both paths keep bound sync-request targets open on the same execution
-    generation (``outcome="retriable"``); no successor job is created.
+    A control deferral closes the current execution attempt as ``deferred``
+    while the target stays open; the planner admits the next attempt.
     """
 
     _assert_job_owner(job, worker_id)
@@ -640,9 +612,10 @@ def reschedule_job(
     job.locked_at = None
     _strip_fencing_token(job)
     session.flush()
-    from mail_core.sync.execution import refresh_requests, settle_job_links
+    from mail_core.mail.domain.enums import SyncExecutionOutcome
+    from mail_core.sync.execution import settle_job_executions
 
-    refresh_requests(session, settle_job_links(session, job, outcome="retriable"))
+    settle_job_executions(session, job, outcome=SyncExecutionOutcome.DEFERRED.value)
 
 
 def heartbeat_job_claim(
@@ -726,10 +699,12 @@ def fail_job(
             stamped.pop("_fencing_token", None)
             job.payload = stamped
         session.flush()
-        # Retriable failure: bound targets stay open on the same generation.
-        from mail_core.sync.execution import refresh_requests, settle_job_links
+        # Retriable failure: the attempt is deferred; the target stays open
+        # and the planner admits the next execution.
+        from mail_core.mail.domain.enums import SyncExecutionOutcome
+        from mail_core.sync.execution import settle_job_executions
 
-        refresh_requests(session, settle_job_links(session, job, outcome="retriable"))
+        settle_job_executions(session, job, outcome=SyncExecutionOutcome.DEFERRED.value)
         return
     else:
         job.status = JobStatus.FAILED.value
@@ -741,17 +716,15 @@ def fail_job(
         _advance_delta_watermark_on_settle(session, job, settled=True, result=None, now=now)
     session.flush()
     # Terminal failure: bound targets fail with a stable code + sanitized text.
-    from mail_core.sync.execution import refresh_requests, settle_job_links
+    from mail_core.mail.domain.enums import SyncExecutionOutcome
+    from mail_core.sync.execution import settle_job_executions
 
-    refresh_requests(
+    settle_job_executions(
         session,
-        settle_job_links(
-            session,
-            job,
-            outcome="failed",
-            error_code="job_failed",
-            safe_error=job.last_error,
-        ),
+        job,
+        outcome=SyncExecutionOutcome.FAILED.value,
+        error_code="job_failed",
+        safe_error=job.last_error,
     )
 
 
@@ -807,18 +780,18 @@ def reclaim_stale_claims(
             terminal.append(job)
     session.flush()
     if rows:
-        from mail_core.sync.execution import refresh_requests, reset_links_for_job, settle_job_links
+        from mail_core.mail.domain.enums import SyncExecutionOutcome
+        from mail_core.sync.execution import settle_job_executions
 
-        request_ids: set[uuid.UUID] = set()
-        # Reclaim keeps the same job row; its links go back to queued.
+        # Reclaim closes the interrupted attempt; the planner schedules a new
+        # one. Terminal reclaims settle exactly like fail_job's cap path.
         for job in requeued:
-            request_ids |= reset_links_for_job(session, job)
-        # Terminal reclaims settle exactly like fail_job's cap path.
+            settle_job_executions(session, job, outcome=SyncExecutionOutcome.DEFERRED.value)
         for job in terminal:
-            request_ids |= settle_job_links(
+            settle_job_executions(
                 session,
                 job,
-                outcome="failed",
+                outcome=SyncExecutionOutcome.FAILED.value,
                 error_code="job_failed",
                 safe_error=job.last_error,
             )
@@ -827,7 +800,6 @@ def reclaim_stale_claims(
             _advance_delta_watermark_on_settle(
                 session, job, settled=True, result=None, now=now
             )
-        refresh_requests(session, request_ids)
     return len(rows)
 
 
@@ -853,27 +825,18 @@ def prune_completed_jobs(
     cutoff = now - older_than
     open_target_link = exists(
         select(1)
-        .select_from(SyncRequestTargetJob)
-        .join(
-            SyncRequestTarget,
-            SyncRequestTarget.id == SyncRequestTargetJob.target_id,
-        )
-        .where(SyncRequestTargetJob.job_id == WorkerJob.id)
-        .where(text("sync_request_targets.state IN ('queued', 'running')"))
+        .select_from(SyncExecution)
+        .join(SyncTarget, SyncTarget.id == SyncExecution.target_id)
+        .where(SyncExecution.job_id == WorkerJob.id)
+        .where(text("sync_targets.state IN ('queued', 'running')"))
     )
-    open_request_link = exists(
+    open_plan_link = exists(
         select(1)
-        .select_from(SyncRequestTargetJob)
-        .join(
-            SyncRequestTarget,
-            SyncRequestTarget.id == SyncRequestTargetJob.target_id,
-        )
-        .join(
-            SyncRequest,
-            SyncRequest.id == SyncRequestTarget.request_id,
-        )
-        .where(SyncRequestTargetJob.job_id == WorkerJob.id)
-        .where(text("sync_requests.state IN ('queued', 'running')"))
+        .select_from(SyncExecution)
+        .join(SyncTarget, SyncTarget.id == SyncExecution.target_id)
+        .join(SyncPlan, SyncPlan.id == SyncTarget.plan_id)
+        .where(SyncExecution.job_id == WorkerJob.id)
+        .where(text("sync_plans.state IN ('queued', 'running')"))
     )
     ids = list(
         session.scalars(
@@ -881,7 +844,7 @@ def prune_completed_jobs(
             .where(terminal_job_status_predicate())
             .where(WorkerJob.updated_at < cutoff)
             .where(~open_target_link)
-            .where(~open_request_link)
+            .where(~open_plan_link)
             .order_by(WorkerJob.updated_at.asc())
             .limit(effective_limit)
         ).all()

@@ -118,6 +118,13 @@ def test_alembic_chain_has_single_head():
 # --- AC-002: Empty database upgrade & reversible downgrade cycle -------------------
 
 
+def _head_tables() -> set[str]:
+    import mail_core.mail.storage  # noqa: F401 - populate Base.metadata
+    from mail_core.db.base import Base
+
+    return set(Base.metadata.tables)
+
+
 def test_clean_upgrade_head_creates_all_tables_and_seeds():
     """Empty database upgrade head creates all tables and initialized seeds."""
     cfg = _get_alembic_config()
@@ -134,7 +141,7 @@ def test_clean_upgrade_head_creates_all_tables_and_seeds():
             command.upgrade(cfg, "head")
 
         table_names_after = set(inspect(engine).get_table_names())
-        assert REQUIRED_TABLES <= table_names_after
+        assert _head_tables() <= table_names_after
 
         # Verify publication state singleton was seeded
         with engine.connect() as conn:
@@ -168,7 +175,7 @@ def test_revertible_downgrade_base_and_upgrade_head_cycle():
             command.upgrade(cfg, "head")
 
         tables_at_head = set(inspect(engine).get_table_names())
-        assert REQUIRED_TABLES <= tables_at_head
+        assert _head_tables() <= tables_at_head
 
         # 3. Insert and verify data
         with Session() as session:
@@ -657,7 +664,16 @@ def _pg_restore_head(cfg, engine) -> None:
     list -- clear the synthetic version, and let upgrade head rebuild the
     single baseline truth.
     """
-    names = ", ".join(sorted(Base.metadata.tables))
+    names = ", ".join(
+        sorted(
+            set(Base.metadata.tables)
+            | {
+                "sync_request_target_jobs",
+                "sync_request_targets",
+                "sync_requests",
+            }
+        )
+    )
     with engine.begin() as conn:
         conn.execute(text(f"DROP TABLE IF EXISTS {names} CASCADE"))
         conn.execute(text("DELETE FROM alembic_version"))
@@ -849,7 +865,7 @@ def test_orphan_links_are_settled_by_20261122_0003():
                 {"tid": target_id},
             ).scalar_one() == 1
 
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "20261122_0003")
 
         with target.connect() as conn:
             assert conn.execute(
@@ -989,7 +1005,7 @@ def test_0012_disposes_full_scan_state_and_unifies_discovery_keys():
                 {"id": uuid.uuid4(), "tid": target_id, "jid": legacy_job_id},
             )
 
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "20261201_0012")
 
         with target.connect() as conn:
             assert conn.execute(
@@ -1066,7 +1082,7 @@ def test_0012_disposes_full_scan_state_and_unifies_discovery_keys():
                 },
             )
         command.downgrade(cfg, "20261130_0011")
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "20261201_0012")
         with target.connect() as conn:
             payload = conn.execute(
                 text("SELECT payload FROM worker_jobs WHERE id = :id"), {"id": claimed_job_id}

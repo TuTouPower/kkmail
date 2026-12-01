@@ -19,9 +19,11 @@ def test_initial_sync_enqueue_failure_is_safely_logged(monkeypatch, caplog):
     import mail_core.mail.application.accounts as accounts_app
 
     account_id = uuid.uuid4()
+    import mail_core.mail.application.sync_plans as sync_plans_app
+
     monkeypatch.setattr(
-        accounts_app,
-        "enqueue_account_sync",
+        sync_plans_app,
+        "create_sync_plan",
         Mock(side_effect=RuntimeError("password=private-secret")),
     )
 

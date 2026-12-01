@@ -328,7 +328,7 @@ def test_ac001_migrate_only_initializes_empty_database(pg_db, monkeypatch):
 
     state = _snapshot(db_url)
     assert state["revs"] == [baseline.CURRENT_HEAD_REVISION]
-    assert set(baseline.REQUIRED_TABLES) <= set(state["tables"])
+    assert set(baseline._baseline_metadata().tables) <= set(state["tables"])
 
 
 def test_ac001_offline_tool_upgrades_supported_legacy_to_head(pg_db):

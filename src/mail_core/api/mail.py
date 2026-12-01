@@ -20,10 +20,12 @@ from pydantic import BaseModel, Field
 from mail_core.api.http_headers import content_disposition_attachment
 from mail_core.db.session import get_session_factory
 from mail_core.accounts import enabled_account_ids
-from mail_core.mail.application.sync_requests import (
-    SyncRequestOut,
-    get_sync_request_report,
-    list_recent_sync_requests,
+from mail_core.mail.application.sync_plans import (
+    SyncPlanOut,
+    build_plan_report,
+    create_sync_plan,
+    get_sync_plan_report,
+    list_sync_plans,
     record_account_activity,
 )
 from mail_core.mail.application.attachments import (
@@ -855,34 +857,58 @@ class ActivityIn(BaseModel):
     account_ids: list[UUID] = Field(default_factory=list)
 
 
-@router.get("/sync/requests", response_model=list[SyncRequestOut])
-def api_list_sync_requests(
-    account_id: UUID | None = None,
-    group_id: UUID | None = None,
-    folder_id: UUID | None = None,
-    folder_role: str | None = None,
-    limit: int = 50,
-) -> list[SyncRequestOut]:
-    """Recent unfinished requests for a scope (progress recovery, design §6)."""
-    Session = get_session_factory()
-    with Session() as session:
-        return list_recent_sync_requests(
-            session,
-            account_id=account_id,
-            group_id=group_id,
-            folder_id=folder_id,
-            folder_role=folder_role,
-            limit=limit,
-        )
+class SyncIntentIn(BaseModel):
+    client_request_id: str = Field(min_length=1, max_length=64)
+    trigger: Literal["manual", "focus", "navigation", "initialization"] = "manual"
+    scope: dict = Field(default_factory=dict)
 
 
-@router.get("/sync/requests/{request_id}", response_model=SyncRequestOut)
-def api_get_sync_request(request_id: UUID) -> SyncRequestOut:
+def _initial_admission_limit() -> int:
+    try:
+        from mail_core.config import get_config
+
+        return max(1, int(get_config().total_slots))
+    except Exception:  # pragma: no cover - configuration is required at runtime
+        return 1
+
+
+@router.post("/sync/intents", response_model=SyncPlanOut, status_code=202)
+def api_create_sync_intent(body: SyncIntentIn) -> SyncPlanOut:
+    """The single sync entry point: one intent, one plan, one observable unit."""
     Session = get_session_factory()
     with Session() as session:
-        report = get_sync_request_report(session, request_id)
+        try:
+            plan, _ = create_sync_plan(
+                session,
+                client_request_id=body.client_request_id,
+                trigger=body.trigger,
+                scope=body.scope,
+                initial_admission_limit=_initial_admission_limit(),
+            )
+            session.commit()
+            return build_plan_report(session, plan)
+        except LookupError as exc:
+            session.rollback()
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            session.rollback()
+            raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/sync/plans", response_model=list[SyncPlanOut])
+def api_list_sync_plans(open_only: bool = True, limit: int = 50) -> list[SyncPlanOut]:
+    Session = get_session_factory()
+    with Session() as session:
+        return list_sync_plans(session, open_only=open_only, limit=limit)
+
+
+@router.get("/sync/plans/{plan_id}", response_model=SyncPlanOut)
+def api_get_sync_plan(plan_id: UUID) -> SyncPlanOut:
+    Session = get_session_factory()
+    with Session() as session:
+        report = get_sync_plan_report(session, plan_id)
         if report is None:
-            raise HTTPException(404, "sync request not found")
+            raise HTTPException(404, "sync plan not found")
         return report
 
 

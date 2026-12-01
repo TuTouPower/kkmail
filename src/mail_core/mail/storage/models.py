@@ -321,10 +321,20 @@ class SyncCheckpoint(Base):
     # t094: authoritative scheduling watermark for delta execution-chain settlement.
     # NULL means "baseline ready but no delta has completed yet" (first pass due).
     last_delta_settled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # t113: reconcile completion watermark. A metadata sync target is only
+    # satisfied once a full baseline scan AND a subsequent reconcile finished.
+    last_reconciled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # t113: data-settlement watermark. Unlike the scheduling watermark above,
+    # this only moves when a delta execution actually settled its data chain;
+    # a terminal scheduling failure must not make a plan target look current.
+    last_delta_data_settled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
 
 class SyncRun(Base):
     __tablename__ = "sync_runs"
+    __table_args__ = (
+        Index("ix_sync_runs_discovery_generation", "account_id", "phase", "status", "finished_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
     account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
@@ -575,70 +585,105 @@ class BlobQuotaReservation(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-class SyncRequest(Base):
-    """Scoped synchronization request tracking delta or full progress (D10)."""
+class SyncPlan(Base):
+    """User-visible synchronization intent: one plan per resolved user action (t113).
 
-    __tablename__ = "sync_requests"
-    __table_args__ = (Index("ix_sync_requests_state_created", "state", "created_at"),)
+    The plan is the single identity the UI observes. It owns every target the
+    intent resolves to; scheduling, execution and completion are properties of
+    those targets, never of a nested/parent-child request topology.
+    """
+
+    __tablename__ = "sync_plans"
+    __table_args__ = (Index("ix_sync_plans_state_created", "state", "created_at"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
     client_request_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     mode: Mapped[str] = mapped_column(String(32), nullable=False)
     trigger: Mapped[str] = mapped_column(String(32), nullable=False)
-    state: Mapped[str] = mapped_column(String(32), nullable=False, server_default=text("'queued'"))
-    scope: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    # "foreground" for view sync; "maintenance" for settings/initialization
+    # (inbox foreground + sibling folders background inside the same plan).
+    priority_class: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'foreground'"))
+    state: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'queued'"))
+    intent: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    zero_target_reason: Mapped[Optional[str]] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
 
-class SyncRequestTarget(Base):
-    """Individual target execution tracking within a sync request (D10)."""
+class SyncTarget(Base):
+    """A data target inside a plan (t113).
 
-    __tablename__ = "sync_request_targets"
-    __table_args__ = (
-        UniqueConstraint("request_id", "target_key", name="uq_sync_targets_request_key"),
-        Index("ix_sync_targets_account_state", "account_id", "state"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
-    request_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("sync_requests.id", ondelete="CASCADE"), nullable=False)
-    account_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="SET NULL"))
-    folder_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("folders.id", ondelete="SET NULL"))
-    target_key: Mapped[str] = mapped_column(String(255), nullable=False)
-    state: Mapped[str] = mapped_column(String(32), nullable=False, server_default=text("'queued'"))
-    error_code: Mapped[Optional[str]] = mapped_column(String(64))
-    safe_error: Mapped[Optional[str]] = mapped_column(String(500))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
-
-
-class SyncRequestTargetJob(Base):
-    """Link between a sync-request target and the real job that fulfills it.
-
-    A link always points at an existing ``WorkerJob`` row. Retries and
-    reclaims keep the same job row; when a deduplicated job is claimed and a
-    newer request needs another pass, ``complete_job`` creates the successor
-    first and migrates the waiting links onto it in the same transaction.
-    No link ever points at a merely pre-allocated execution.
+    ``kind`` is the completion criterion: ``delta`` is satisfied by the folder
+    checkpoint delta watermark, ``metadata`` by a completed baseline plus
+    reconcile, ``discovery`` by a completed folder-discovery generation. An
+    execution ending never satisfies a target by itself; only the criterion
+    data state does.
     """
 
-    __tablename__ = "sync_request_target_jobs"
+    __tablename__ = "sync_targets"
     __table_args__ = (
-        UniqueConstraint("target_id", "job_id", name="uq_sync_target_jobs_target_job"),
-        Index("ix_sync_target_jobs_job", "job_id"),
+        UniqueConstraint("plan_id", "target_key", name="uq_sync_targets_plan_key"),
+        Index("ix_sync_target_plan_state", "plan_id", "state"),
+        Index("ix_sync_target_account_state", "account_id", "state"),
+        Index("ix_sync_target_state_created", "state", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
-    target_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("sync_request_targets.id", ondelete="CASCADE"), nullable=False)
-    job_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("worker_jobs.id", ondelete="CASCADE"), nullable=False)
-    # Set when the target arrived while its job was CLAIMED: the next pass
-    # must cover it, and the link moves to the successor at job completion.
-    needs_successor: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
-    phase: Mapped[str] = mapped_column(String(64), nullable=False, server_default=text("'sync'"))
-    folder_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("folders.id", ondelete="SET NULL"))
-    status: Mapped[str] = mapped_column(String(32), nullable=False, server_default=text("'queued'"))
+    plan_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("sync_plans.id", ondelete="CASCADE"), nullable=False
+    )
+    account_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="SET NULL")
+    )
+    folder_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("folders.id", ondelete="SET NULL")
+    )
+    folder_role: Mapped[Optional[str]] = mapped_column(String(32))
+    target_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    priority_class: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'foreground'"))
+    state: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'queued'"))
+    # Data-criterion boundary: a watermark/generation older than this does not
+    # satisfy the target, so a stale checkpoint cannot fake completion.
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     error_code: Mapped[Optional[str]] = mapped_column(String(64))
     safe_error: Mapped[Optional[str]] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class SyncExecution(Base):
+    """Explicit execution attempt of a target (t113).
+
+    Outcome values are ``queued`` / ``running`` while in flight and
+    ``satisfied`` / ``deferred`` / ``continued`` / ``superseded`` / ``failed``
+    once the attempt ends. Only the target's data criterion can move it to
+    ``satisfied``.
+    """
+
+    __tablename__ = "sync_executions"
+    __table_args__ = (
+        Index("ix_sync_executions_target_created", "target_id", "created_at"),
+        Index("ix_sync_executions_job", "job_id"),
+        Index("ix_sync_executions_outcome", "outcome"),
+        Index(
+            "uq_sync_execution_open_target",
+            "target_id",
+            unique=True,
+            postgresql_where=text("outcome IN ('queued', 'running')"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("sync_targets.id", ondelete="CASCADE"), nullable=False
+    )
+    job_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("worker_jobs.id", ondelete="SET NULL")
+    )
+    phase: Mapped[str] = mapped_column(String(32), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'queued'"))
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 

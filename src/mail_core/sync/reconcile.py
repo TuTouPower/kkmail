@@ -276,6 +276,14 @@ def reconcile_folder(
                             )
                         )
                 if is_last_batch:
+                    # t113: a metadata sync target is only satisfied after the
+                    # baseline AND a completed reconcile. The watermark commits
+                    # in the same transaction as the final delete batch.
+                    cp_row = session.get(
+                        SyncCheckpoint, {"account_id": account_id, "folder_id": folder_id}
+                    )
+                    if cp_row is not None:
+                        cp_row.last_reconciled_at = datetime.now(timezone.utc)
                     release_lease(session, account_id=account_id, owner_id=worker_id, fencing_token=fencing)
                 session.commit()
                 deleted = total_deleted

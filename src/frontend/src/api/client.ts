@@ -26,8 +26,8 @@ import type {
   PasswordChangeIn,
   SettingsOut,
   SidebarLayoutSnapshotOut,
-  SyncAllResponse,
-  SyncRequestOut,
+  SyncIntentIn,
+  SyncPlanOut,
 } from './schemaTypes'
 
 export type {
@@ -38,8 +38,8 @@ export type {
   OAuthMetadataOut,
   OAuthStartIn,
   OAuthStartOut,
-  SyncAllResponse,
-  SyncRequestOut,
+  SyncIntentIn,
+  SyncPlanOut,
 } from './schemaTypes'
 
 export interface ApiError {
@@ -381,17 +381,14 @@ export const api = {
     return apiRequest<unknown>(`/api/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
 
-  syncAll() {
-    return postJson<SyncAllResponse>('/api/accounts/sync-all')
+  createSyncIntent(payload: SyncIntentIn) {
+    return postJson<SyncPlanOut>('/api/mail/sync/intents', payload)
   },
 
-  syncAccount(id: string) {
-    return postJson<SyncRequestOut>(`/api/accounts/${encodeURIComponent(id)}/sync`)
+  getSyncPlan(id: string) {
+    return apiRequest<SyncPlanOut>(`/api/mail/sync/plans/${encodeURIComponent(id)}`)
   },
 
-  getSyncRequest(id: string) {
-    return apiRequest<SyncRequestOut>(`/api/mail/sync/requests/${encodeURIComponent(id)}`)
-  },
 
   createGroup(payload: GroupCreateIn) {
     return postJson<GroupOut>('/api/groups', payload)

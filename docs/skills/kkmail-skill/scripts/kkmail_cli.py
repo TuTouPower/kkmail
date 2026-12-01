@@ -17,6 +17,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 
 DEFAULT_BASE_URL = os.environ.get("KKMAIL_BASE_URL") or "http://127.0.0.1:37281"
@@ -377,9 +378,20 @@ class KKMailClient:
         return res if isinstance(res, list) else res.get("accounts", [])
 
     def sync_account(self, account_id: str | None = None) -> dict:
-        if account_id:
-            return self.request("POST", f"/api/accounts/{account_id}/sync")
-        return self.request("POST", "/api/accounts/sync-all")
+        scope = (
+            {"kind": "maintenance_account", "account_id": account_id}
+            if account_id
+            else {"kind": "maintenance_all"}
+        )
+        return self.request(
+            "POST",
+            "/api/mail/sync/intents",
+            data={
+                "client_request_id": f"cli-{uuid.uuid4().hex}",
+                "trigger": "manual",
+                "scope": scope,
+            },
+        )
 
     def add_account(self, email: str, provider: str, credentials: dict, config: dict | None = None) -> dict:
         payload = {"email": email, "provider": provider, "credentials": credentials}

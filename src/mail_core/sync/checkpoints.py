@@ -103,6 +103,20 @@ def is_delta_settled_result(result: dict[str, Any] | None) -> bool:
     return status in _DELTA_SETTLED_STATUSES
 
 
+def is_delta_data_settled_result(result: dict[str, Any] | None) -> bool:
+    """Whether a delta result actually landed data for the target criterion.
+
+    The scheduling watermark treats ``skipped``/``sync_disabled`` as a settled
+    chain so a folder is not retried immediately. Those results carry no data,
+    so the data watermark must only move on a genuine exhausted ``ok`` run.
+    """
+    if not result:
+        return False
+    if result.get("followup_scheduled"):
+        return False
+    return result.get("status") == "ok" and bool(result.get("exhausted"))
+
+
 def advance_delta_settlement_watermark(
     session: Session,
     *,
@@ -110,6 +124,7 @@ def advance_delta_settlement_watermark(
     folder_id: uuid.UUID,
     settled_at: datetime | None = None,
     fencing_token: int | None = None,
+    data_settled: bool = False,
 ) -> bool:
     """Monotonically advance ``SyncCheckpoint.last_delta_settled_at``.
 
@@ -141,6 +156,8 @@ def advance_delta_settlement_watermark(
         ),
     ]
     values: dict[str, Any] = {"last_delta_settled_at": settled_at}
+    if data_settled:
+        values["last_delta_data_settled_at"] = settled_at
     if fencing_token is not None:
         tok = int(fencing_token)
         conditions.append(SyncCheckpoint.fencing_token.is_not(None))

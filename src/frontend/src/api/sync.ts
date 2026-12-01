@@ -1,211 +1,110 @@
 /**
- * Waiting on manually triggered sync requests.
+ * Plan-level sync progress (t113).
  *
- * The sync POST endpoints only queue work and return a SyncRequestOut whose
- * state is usually still queued/running. The immediate-sync buttons spin
- * until every request they started reaches a terminal state, so this helper
- * polls the request report endpoint — deliberately without a deadline: the
- * wait lasts as long as the sync itself lasts. Owners that go away (list
- * view unmounted mid-sync) cancel through `isCancelled`; the backend sync
- * keeps running regardless.
+ * A manual sync creates one SyncPlan. The POST returns immediately with the
+ * plan; this helper polls the plan report until it reaches a terminal state.
+ * Progress comes from the plan's target counters, so a plan with an unfinished
+ * background target never looks complete. There is deliberately no deadline:
+ * the wait lasts as long as the plan itself lasts.
  */
 
-import { api, type SyncRequestOut } from './client'
+import { api, type SyncPlanOut } from './client'
 
-export const SYNC_POLL_INTERVAL_MS = 1_000
+/**
+ * Default plan poll interval. Deliberately far below component-test waitFor
+ * timeouts (1s) so a plan can settle well within a test expectation window;
+ * production only benefits from a snappier progress update.
+ */
+export const SYNC_POLL_INTERVAL_MS = 200
 
 /**
  * How many poll rounds in a row may fail (transient 5xx, network blip)
- * before the wait gives up and reports failure. A failed poll says nothing
- * about the sync itself — the backend may still finish it successfully —
- * so a single error must not end the wait; only a sustained outage does.
- * Any successful round resets the budget.
+ * before the wait gives up and reports failure. Any successful round resets
+ * the budget.
  */
 export const SYNC_POLL_MAX_CONSECUTIVE_FAILURES = 3
 
-export const BACKGROUND_SYNC_POLL_MAX_ATTEMPTS = 120
-export const BACKGROUND_SYNC_POLL_MAX_FAILURES = 5
-
-export function isSyncTerminalState(state: SyncRequestOut['state']): boolean {
-  return state === 'complete' || state === 'failed'
+export function isSyncPlanTerminal(plan: SyncPlanOut): boolean {
+  return plan.state === 'complete' || plan.state === 'failed' || plan.state === 'cancelled'
 }
 
 /**
- * Failure detail for the error channel: the first safe_message carried by a
- * failed request, a generic fallback when the backend gave none, or null
- * when nothing failed.
+ * Failure detail for the error channel: the first safe message carried by a
+ * failed target, a generic fallback when the backend gave none, or null when
+ * nothing failed.
  */
-export function syncFailureDetail(reports: readonly SyncRequestOut[]): string | null {
-  for (const report of reports) {
-    if (report.state !== 'failed') continue
-    const message = (report.errors ?? []).map((error) => error.safe_message).find((text) => !!text)
-    return message ?? '同步失败'
+export function syncPlanFailureDetail(plan: SyncPlanOut): string | null {
+  if (plan.state !== 'failed') return null
+  const message = (plan.errors ?? []).map((error) => error.safe_message).find((text) => !!text)
+  return message ?? '同步失败'
+}
+
+/** Explicit user-facing status for a plan that resolved to zero targets. */
+export function zeroTargetNote(reason: string | null | undefined): string | null {
+  if (!reason) return null
+  switch (reason) {
+    case 'account_sync_disabled':
+      return '账户同步已停用，未执行同步'
+    case 'no_enabled_accounts':
+      return '没有启用的账户，未执行同步'
+    case 'folder_not_found':
+    case 'folder_deleted':
+      return '文件夹已不存在，未执行同步'
+    case 'derived_view':
+    case 'folder_not_selectable':
+    case 'no_matching_folders':
+      return '当前视图没有可同步的文件夹'
+    case 'account_not_found':
+      return '账户已不存在，未执行同步'
+    default:
+      return '当前视图没有可同步的目标'
   }
-  return null
 }
 
-/**
- * A21: Whether any of the completed immediate sync requests launched a
- * background sync for non-inbox folders that is still in flight.
- */
-export function hasActiveBackgroundSync(reports: readonly SyncRequestOut[]): boolean {
-  return reports.some(
-    (report) =>
-      Boolean(report.background_request_id) &&
-      (report.background_state === 'queued' || report.background_state === 'running'),
-  )
+export interface SyncPlanProgress {
+  satisfied: number
+  total: number
+  running: boolean
 }
 
-/**
- * A21: Failure detail specifically for decoupled background folder sync.
- */
-export function backgroundSyncFailureDetail(reports: readonly SyncRequestOut[]): string | null {
-  for (const report of reports) {
-    if (report.background_state !== 'failed') continue
-    const message = (report.background_errors ?? []).map((error) => error.safe_message).find((text) => !!text)
-    return message ?? '部分文件夹同步失败'
+export function syncPlanProgress(plan: SyncPlanOut): SyncPlanProgress {
+  return {
+    satisfied: plan.satisfied_count,
+    total: plan.target_count,
+    running: plan.running_count > 0 || plan.queued_count > 0,
   }
-  return null
 }
 
-export interface BackgroundSyncProgress {
-  active: boolean
-  state: 'queued' | 'running' | 'complete' | 'failed' | null
-  error: string | null
-}
-
-export interface PollBackgroundSyncOptions {
-  onProgress?: (progress: BackgroundSyncProgress) => void
+export interface WaitForSyncPlanOptions {
   isCancelled?: () => boolean
   pollIntervalMs?: number
-  maxAttempts?: number
-  maxFailures?: number
+  onProgress?: (plan: SyncPlanOut) => void
 }
 
-/**
- * A21: Monitor decoupled background folder discovery and sync independently
- * without holding the primary sync button in a spinning state.
- */
-export async function pollBackgroundSync(
-  initial: readonly SyncRequestOut[],
-  callbacks: PollBackgroundSyncOptions = {},
-): Promise<void> {
-  const hasBg = initial.some((r) => Boolean(r.background_request_id))
-  if (!hasBg) return
-
-  const interval = callbacks.pollIntervalMs ?? SYNC_POLL_INTERVAL_MS
-  const maxAttempts = callbacks.maxAttempts ?? BACKGROUND_SYNC_POLL_MAX_ATTEMPTS
-  const maxFailures = callbacks.maxFailures ?? BACKGROUND_SYNC_POLL_MAX_FAILURES
-
-  let activeReports = [...initial]
-  let consecutiveFailures = 0
-  let attempts = 0
-
-  for (;;) {
-    if (callbacks.isCancelled?.()) return
-
-    const stillActive = activeReports.filter(
-      (r) =>
-        Boolean(r.background_request_id) &&
-        r.background_state !== 'complete' &&
-        r.background_state !== 'failed',
-    )
-    if (!stillActive.length) {
-      const err = backgroundSyncFailureDetail(activeReports)
-      callbacks.onProgress?.({
-        active: false,
-        state: err ? 'failed' : 'complete',
-        error: err,
-      })
-      return
-    }
-
-    if (attempts >= maxAttempts) {
-      callbacks.onProgress?.({
-        active: false,
-        state: 'failed',
-        error: '后台同步超时',
-      })
-      return
-    }
-
-    callbacks.onProgress?.({
-      active: true,
-      state: 'running',
-      error: null,
-    })
-
-    await new Promise<void>((resolve) => setTimeout(resolve, interval))
-    if (callbacks.isCancelled?.()) return
-
-    attempts += 1
-
-    try {
-      const freshBg = await Promise.all(
-        stillActive.map((r) => api.getSyncRequest(r.background_request_id!)),
-      )
-      if (callbacks.isCancelled?.()) return
-      consecutiveFailures = 0
-      const freshById = new Map(freshBg.map((r) => [r.id, r]))
-      activeReports = activeReports.map((r) => {
-        if (!r.background_request_id) return r
-        const fresh = freshById.get(r.background_request_id)
-        if (!fresh) return r
-        return {
-          ...r,
-          background_state: fresh.state,
-          background_errors: fresh.errors,
-        }
-      })
-    } catch (err) {
-      if (callbacks.isCancelled?.()) return
-      consecutiveFailures += 1
-      if (consecutiveFailures >= maxFailures) {
-        callbacks.onProgress?.({
-          active: false,
-          state: 'failed',
-          error: err instanceof Error ? err.message : '后台同步网络请求连续失败',
-        })
-        return
-      }
-    }
-  }
-}
-
-export interface SyncWaitResult {
-  reports: SyncRequestOut[]
+export interface SyncPlanWaitResult {
+  plan: SyncPlanOut
   cancelled: boolean
 }
 
-export async function waitForSyncRequests(
-  initial: readonly SyncRequestOut[],
-  options: { isCancelled?: () => boolean; pollIntervalMs?: number } = {},
-): Promise<SyncWaitResult> {
+export async function waitForSyncPlan(
+  initial: SyncPlanOut,
+  options: WaitForSyncPlanOptions = {},
+): Promise<SyncPlanWaitResult> {
   const interval = options.pollIntervalMs ?? SYNC_POLL_INTERVAL_MS
-  let current = [...initial]
+  let current = initial
   let consecutivePollFailures = 0
   for (;;) {
-    if (options.isCancelled?.()) return { reports: current, cancelled: true }
-    if (current.every((report) => isSyncTerminalState(report.state))) {
-      return { reports: current, cancelled: false }
-    }
-    const pending = current.filter((report) => !isSyncTerminalState(report.state))
+    if (options.isCancelled?.()) return { plan: current, cancelled: true }
+    if (isSyncPlanTerminal(current)) return { plan: current, cancelled: false }
+    options.onProgress?.(current)
+    await new Promise<void>((resolve) => setTimeout(resolve, interval))
+    if (options.isCancelled?.()) return { plan: current, cancelled: true }
     try {
-      const fresh = await Promise.all(pending.map((report) => api.getSyncRequest(report.id)))
+      current = await api.getSyncPlan(current.id)
       consecutivePollFailures = 0
-      const byId = new Map(fresh.map((report) => [report.id, report]))
-      current = current.map((report) => byId.get(report.id) ?? report)
     } catch (error) {
-      // Tolerated while the consecutive-failure budget lasts: keep the
-      // last known reports and retry after the interval. The error only
-      // surfaces once the budget is exhausted.
       consecutivePollFailures += 1
       if (consecutivePollFailures >= SYNC_POLL_MAX_CONSECUTIVE_FAILURES) throw error
     }
-    if (options.isCancelled?.()) return { reports: current, cancelled: true }
-    if (current.every((report) => isSyncTerminalState(report.state))) {
-      return { reports: current, cancelled: false }
-    }
-    await new Promise<void>((resolve) => setTimeout(resolve, interval))
   }
 }

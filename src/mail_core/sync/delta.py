@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from mail_core.security.credentials import CredentialStore, get_credential_store
 from mail_core.mail.domain.failures import StructuredFailure
-from mail_core.sync.context import sync_request_payload
+from mail_core.sync.context import sync_job_payload
 from mail_core.mail.domain.enums import (
     ExecutionOrigin,
     JobStatus,
@@ -438,7 +438,7 @@ def _reschedule_delta_after_fencing_mismatch(
         job_type=JobType.SYNC_FOLDER_DELTA.value,
         execution_origin=origin,
         account_id=account_id,
-        payload=sync_request_payload(request_id, folder_id=str(folder_id)),
+        payload=sync_job_payload(plan_id=request_id, folder_id=str(folder_id)),
         priority=priority,
         run_after=datetime.now(timezone.utc) + timedelta(seconds=30),
         dedupe_key=f"delta:{account_id}:{folder_id}",
@@ -505,6 +505,7 @@ def _finalize_delta_in_session(
     request_id: uuid.UUID | None,
     totals: dict[str, int],
     exhausted: bool,
+    plan_driven: bool = False,
 ) -> None:
     """Verify fencing, enqueue followups/archive, refresh stats, and release lease."""
     assert_fencing(session, account_id=account_id, fencing_token=fencing)
@@ -517,13 +518,13 @@ def _finalize_delta_in_session(
             priority=60,
             dedupe_key=f"archive_mime_batch:{account_id}",
         )
-    if not exhausted:
+    if not exhausted and not plan_driven:
         enqueue_job(
             session,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
             execution_origin=origin,
             account_id=account_id,
-            payload=sync_request_payload(request_id, folder_id=str(folder_id)),
+            payload=sync_job_payload(plan_id=request_id, folder_id=str(folder_id)),
             priority=priority,
             dedupe_key=f"delta:{account_id}:{folder_id}",
         )
@@ -546,6 +547,7 @@ def sync_folder_delta(
     request_id: uuid.UUID | None = None,
     job_id: uuid.UUID | None = None,
     final_session: Session | None = None,
+    plan_driven: bool = False,
 ) -> dict:
     """Apply provider delta pages under fencing.
 
@@ -590,7 +592,7 @@ def sync_folder_delta(
                 job_type=JobType.SYNC_FOLDER_DELTA.value,
                 execution_origin=origin,
                 account_id=account_id,
-                payload=sync_request_payload(request_id, folder_id=str(folder_id)),
+                payload=sync_job_payload(plan_id=request_id, folder_id=str(folder_id)),
                 priority=priority,
                 run_after=datetime.now(timezone.utc) + timedelta(seconds=5),
                 dedupe_key=f"delta:{account_id}:{folder_id}",
@@ -703,8 +705,8 @@ def sync_folder_delta(
                         job_type=JobType.SYNC_FOLDER_METADATA.value,
                         execution_origin=origin,
                         account_id=account_id,
-                        payload=sync_request_payload(
-                            request_id,
+                        payload=sync_job_payload(
+                            plan_id=request_id,
                             folder_id=str(folder_id),
                             reason="cursor_invalid",
                             detail=StructuredFailure.from_exception(exc).format(),
@@ -758,7 +760,7 @@ def sync_folder_delta(
                     job_type=JobType.SYNC_FOLDER_DELTA.value,
                     execution_origin=origin,
                     account_id=account_id,
-                    payload=sync_request_payload(request_id, folder_id=str(folder_id)),
+                    payload=sync_job_payload(plan_id=request_id, folder_id=str(folder_id)),
                     priority=priority,
                     run_after=datetime.now(timezone.utc) + timedelta(seconds=delay),
                     dedupe_key=f"delta:{account_id}:{folder_id}",
@@ -776,7 +778,7 @@ def sync_folder_delta(
                     job_type=JobType.SYNC_FOLDER_DELTA.value,
                     execution_origin=origin,
                     account_id=account_id,
-                    payload=sync_request_payload(request_id, folder_id=str(folder_id)),
+                    payload=sync_job_payload(plan_id=request_id, folder_id=str(folder_id)),
                     priority=priority,
                     run_after=datetime.now(timezone.utc) + timedelta(seconds=delay),
                     dedupe_key=f"delta:{account_id}:{folder_id}",
@@ -847,6 +849,7 @@ def sync_folder_delta(
                         request_id=request_id,
                         totals=next_totals,
                         exhausted=result.exhausted,
+                        plan_driven=plan_driven,
                     )
                     finalized = True
                 if not use_final_session:
@@ -882,6 +885,7 @@ def sync_folder_delta(
                     request_id=request_id,
                     totals=totals,
                     exhausted=exhausted,
+                    plan_driven=plan_driven,
                 )
                 if not use_final_session:
                     work_session.commit()

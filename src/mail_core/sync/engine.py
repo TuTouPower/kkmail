@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mail_core.security.credentials import CredentialStore, get_credential_store
-from mail_core.sync.context import sync_request_payload
+from mail_core.sync.context import sync_job_payload
 from mail_core.mail.domain.enums import (
     ExecutionOrigin,
     FolderRemoteState,
@@ -45,13 +45,7 @@ from mail_core.providers.factory import build_provider
 from mail_core.providers.http import CursorInvalidError, RateLimitedError
 from mail_core.mail.domain.failures import StructuredFailure
 from mail_core.sync.checkpoints import invalidate_checkpoint_for_rebuild
-from mail_core.sync.execution import (
-    OPEN_LINK_STATES,
-    TERMINAL_TARGET_STATES,
-    bind_target,
-    fail_open_targets,
-    find_active_job,
-)
+from mail_core.sync.execution import fail_open_targets
 from mail_core.sync.jobs import enqueue_job
 from mail_core.sync.leases import (
     FencingMismatch,
@@ -75,104 +69,11 @@ def _session_factory():
 
 def _scan_context_payload(request_id: uuid.UUID | None, folder_id: uuid.UUID | str | None = None) -> dict:
     """Request/target correlation carried by phase jobs."""
-    return sync_request_payload(request_id, folder_id=str(folder_id) if folder_id is not None else None)
+    return sync_job_payload(plan_id=request_id, folder_id=folder_id)
 
 
 def _should_enqueue_discovered_folder(role: str | None, *, background: bool) -> bool:
     return not (background and role == "inbox")
-
-
-def _request_targets(session: Session, request_id: uuid.UUID | None, account_id: uuid.UUID):
-    """Sync-request targets of ``request_id`` belonging to this account."""
-    if request_id is None:
-        return []
-    from mail_core.mail.storage.models import SyncRequestTarget
-
-    return list(
-        session.scalars(
-            select(SyncRequestTarget).where(
-                SyncRequestTarget.request_id == request_id,
-                SyncRequestTarget.account_id == account_id,
-            )
-        ).all()
-    )
-
-
-def _sharing_targets(
-    session: Session,
-    *,
-    source_dedupe_key: str | None,
-    account_id: uuid.UUID,
-):
-    """Targets linked to the executing job that depend on the new phase.
-
-    A deduplicated job's payload carries a single ``request_id``, but every
-    request deduped onto that job holds a link to the same real job row. Phase
-    jobs created during execution are dependencies of all of those requests.
-    """
-    if source_dedupe_key is None:
-        return []
-    job = find_active_job(session, source_dedupe_key)
-    if job is None:
-        return []
-    from mail_core.mail.storage.models import SyncRequest, SyncRequestTarget, SyncRequestTargetJob
-
-    target_ids = list(
-        session.scalars(
-            select(SyncRequestTargetJob.target_id).where(
-                SyncRequestTargetJob.job_id == job.id,
-                SyncRequestTargetJob.status.in_(OPEN_LINK_STATES),
-            )
-        ).all()
-    )
-    if not target_ids:
-        return []
-    return list(
-        session.scalars(
-            select(SyncRequestTarget)
-            .join(SyncRequest, SyncRequest.id == SyncRequestTarget.request_id)
-            .where(
-                SyncRequestTarget.id.in_(sorted(set(target_ids))),
-                SyncRequestTarget.account_id == account_id,
-                SyncRequestTarget.state.notin_(TERMINAL_TARGET_STATES),
-                SyncRequest.state.notin_(TERMINAL_TARGET_STATES),
-            )
-        ).all()
-    )
-
-
-def _bind_phase_jobs(
-    session: Session,
-    *,
-    request_id: uuid.UUID | None,
-    account_id: uuid.UUID,
-    phase: str,
-    folder_id: uuid.UUID,
-    job,
-    source_dedupe_key: str | None = None,
-) -> None:
-    """Bind targets to a phase job created during execution.
-
-    Binds the payload request's targets plus the targets of every other
-    request sharing the executing job (see :func:`_sharing_targets`).
-    """
-    targets = _request_targets(session, request_id, account_id)
-    seen = {t.id for t in targets}
-    for target in _sharing_targets(session, source_dedupe_key=source_dedupe_key, account_id=account_id):
-        if target.id not in seen:
-            seen.add(target.id)
-            targets.append(target)
-    if not targets:
-        return
-    for target in targets:
-        bind_target(
-            session,
-            target=target,
-            job=job,
-            phase=phase,
-            folder_id=folder_id,
-            status="queued",
-        )
 
 
 def _apply_folder_attributes(
@@ -199,8 +100,12 @@ def sync_account_folders(
     lease_ttl: timedelta = timedelta(seconds=120),
     request_id: uuid.UUID | None = None,
     traffic_class: TrafficClass = TrafficClass.FOREGROUND,
+    plan_driven: bool = False,
 ) -> dict:
     """Discover remote folders, upsert local Folder rows, enqueue metadata jobs.
+
+    ``plan_driven`` discovery is just the discovery phase of a sync plan: the
+    planner owns every child target, so this pass never enqueues folder jobs.
 
     ``lease_ttl`` defaults to 120s to cover folder-list RTT; callers that hold the
     lease across multi-page metadata/delta loops must also call ``heartbeat_lease``.
@@ -224,7 +129,7 @@ def sync_account_folders(
                 job_type=JobType.SYNC_ACCOUNT_FOLDERS.value,
                 execution_origin=origin,
                 account_id=account_id,
-                payload=sync_request_payload(request_id),
+                payload=sync_job_payload(plan_id=request_id),
                 priority=60,
                 run_after=datetime.now(timezone.utc) + timedelta(seconds=5),
                 dedupe_key=f"sync:{account_id}",
@@ -262,7 +167,7 @@ def sync_account_folders(
                     job_type=JobType.SYNC_ACCOUNT_FOLDERS.value,
                     execution_origin=origin,
                     account_id=account_id,
-                    payload=sync_request_payload(request_id),
+                    payload=sync_job_payload(plan_id=request_id),
                     priority=60,
                     run_after=datetime.now(timezone.utc) + timedelta(seconds=delay),
                     dedupe_key=f"sync:{account_id}",
@@ -285,7 +190,7 @@ def sync_account_folders(
                     job_type=JobType.SYNC_ACCOUNT_FOLDERS.value,
                     execution_origin=origin,
                     account_id=account_id,
-                    payload=sync_request_payload(request_id),
+                    payload=sync_job_payload(plan_id=request_id),
                     priority=60,
                     run_after=datetime.now(timezone.utc) + timedelta(seconds=delay),
                     dedupe_key=f"sync:{account_id}",
@@ -373,7 +278,7 @@ def sync_account_folders(
                     _apply_folder_attributes(existing, rf, expected_kind=expected_kind)
                 matched_ids.add(existing.id)
                 folder_ids.append(existing.id)
-                if is_syncable_folder(existing):
+                if is_syncable_folder(existing) and not plan_driven:
                     if not _should_enqueue_discovered_folder(existing.role, background=background):
                         continue
                     cp = session.get(SyncCheckpoint, {"account_id": account_id, "folder_id": existing.id})
@@ -384,7 +289,7 @@ def sync_account_folders(
                             job_type=JobType.SYNC_FOLDER_DELTA.value,
                             execution_origin=origin,
                             account_id=account_id,
-                            payload=sync_request_payload(request_id, folder_id=str(existing.id)),
+                            payload=sync_job_payload(plan_id=request_id, folder_id=str(existing.id)),
                             # t074: within one account the inbox delta sorts
                             # strictly ahead of sibling folders (55 < 60).
                             # Priority numbers are the only guarantee — all
@@ -392,38 +297,18 @@ def sync_account_folders(
                             priority=55 if existing.role == "inbox" else 60,
                             dedupe_key=f"delta:{account_id}:{existing.id}",
                         )
-                        if request_id is not None:
-                            _bind_phase_jobs(
-                                session,
-                                request_id=request_id,
-                                account_id=account_id,
-                                phase="delta",
-                                folder_id=existing.id,
-                                job=delta_job,
-                                source_dedupe_key=f"sync:{account_id}",
-                            )
                     else:
                         metadata_job = enqueue_job(
                             session,
                             job_type=JobType.SYNC_FOLDER_METADATA.value,
                             execution_origin=origin,
                             account_id=account_id,
-                            payload={"folder_id": str(existing.id), **sync_request_payload(request_id)},
+                            payload={"folder_id": str(existing.id), **sync_job_payload(plan_id=request_id)},
                             # t074: inbox baseline first within the account
                             # (45 < 50), same rationale as the delta above.
                             priority=45 if existing.role == "inbox" else 50,
                             dedupe_key=f"metadata:{account_id}:{existing.id}",
                         )
-                        if request_id is not None:
-                            _bind_phase_jobs(
-                                session,
-                                request_id=request_id,
-                                account_id=account_id,
-                                phase="metadata",
-                                folder_id=existing.id,
-                                job=metadata_job,
-                                source_dedupe_key=f"sync:{account_id}",
-                            )
 
             # Converge all vanished folders (both container and view) uniformly.
             for existing in by_remote.values():
@@ -532,6 +417,7 @@ def sync_folder_metadata(
     request_id: uuid.UUID | None = None,
     traffic_class: TrafficClass = TrafficClass.FOREGROUND,
     priority: int = 50,
+    plan_driven: bool = False,
 ) -> dict:
     """Pull metadata pages until exhausted or max_pages; enqueue reconcile when done.
 
@@ -749,26 +635,28 @@ def sync_folder_metadata(
                 # fully succeeded (full_scan_complete was set by the last page
                 # commit). Timeout/capacity/rate-limit/parse failures never
                 # reach this block, so they can never trigger deletion
-                # reconcile (design §5.3).
-                enqueue_job(
-                    session,
-                    job_type=JobType.RECONCILE_FOLDER.value,
-                    execution_origin=origin,
-                    account_id=account_id,
-                    payload=sync_request_payload(request_id, folder_id=str(folder_id)),
-                    priority=80,
-                    dedupe_key=f"reconcile:{account_id}:{folder_id}",
-                )
-                enqueue_job(
-                    session,
-                    job_type=JobType.SYNC_FOLDER_DELTA.value,
-                    execution_origin=origin,
-                    account_id=account_id,
-                    payload=sync_request_payload(request_id, folder_id=str(folder_id)),
-                    priority=60,
-                    run_after=datetime.now(timezone.utc) + timedelta(seconds=2),
-                    dedupe_key=f"delta:{account_id}:{folder_id}",
-                )
+                # reconcile (design §5.3). A plan-driven metadata target is
+                # advanced by the planner, which admits the reconcile phase.
+                if not plan_driven:
+                    enqueue_job(
+                        session,
+                        job_type=JobType.RECONCILE_FOLDER.value,
+                        execution_origin=origin,
+                        account_id=account_id,
+                        payload=sync_job_payload(plan_id=request_id, folder_id=str(folder_id)),
+                        priority=80,
+                        dedupe_key=f"reconcile:{account_id}:{folder_id}",
+                    )
+                    enqueue_job(
+                        session,
+                        job_type=JobType.SYNC_FOLDER_DELTA.value,
+                        execution_origin=origin,
+                        account_id=account_id,
+                        payload=sync_job_payload(plan_id=request_id, folder_id=str(folder_id)),
+                        priority=60,
+                        run_after=datetime.now(timezone.utc) + timedelta(seconds=2),
+                        dedupe_key=f"delta:{account_id}:{folder_id}",
+                    )
                 enqueue_job(
                     session,
                     job_type=JobType.ARCHIVE_MIME_BATCH.value,

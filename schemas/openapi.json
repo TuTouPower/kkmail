@@ -2559,46 +2559,42 @@
         "title": "SyncBodyAcceptedOut",
         "type": "object"
       },
-      "SyncRequestOut": {
+      "SyncIntentIn": {
         "properties": {
-          "background_errors": {
-            "items": {
-              "$ref": "#/components/schemas/SyncTargetErrorOut"
-            },
-            "title": "Background Errors",
-            "type": "array"
+          "client_request_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Client Request Id",
+            "type": "string"
           },
-          "background_request_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+          "scope": {
+            "additionalProperties": true,
+            "title": "Scope",
+            "type": "object"
+          },
+          "trigger": {
+            "default": "manual",
+            "enum": [
+              "manual",
+              "focus",
+              "navigation",
+              "initialization"
             ],
-            "title": "Background Request Id"
-          },
-          "background_state": {
-            "anyOf": [
-              {
-                "enum": [
-                  "queued",
-                  "running",
-                  "complete",
-                  "failed"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Background State"
-          },
-          "completed_count": {
-            "title": "Completed Count",
-            "type": "integer"
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_request_id"
+        ],
+        "title": "SyncIntentIn",
+        "type": "object"
+      },
+      "SyncPlanOut": {
+        "properties": {
+          "client_request_id": {
+            "title": "Client Request Id",
+            "type": "string"
           },
           "created_at": {
             "title": "Created At",
@@ -2630,14 +2626,22 @@
             "title": "Id",
             "type": "string"
           },
-          "inbox_ready": {
-            "default": false,
-            "title": "Inbox Ready",
-            "type": "boolean"
+          "intent": {
+            "additionalProperties": true,
+            "title": "Intent",
+            "type": "object"
           },
           "mode": {
             "const": "delta",
             "title": "Mode",
+            "type": "string"
+          },
+          "priority_class": {
+            "enum": [
+              "foreground",
+              "maintenance"
+            ],
+            "title": "Priority Class",
             "type": "string"
           },
           "queued_count": {
@@ -2648,12 +2652,17 @@
             "title": "Running Count",
             "type": "integer"
           },
+          "satisfied_count": {
+            "title": "Satisfied Count",
+            "type": "integer"
+          },
           "state": {
             "enum": [
               "queued",
               "running",
               "complete",
-              "failed"
+              "failed",
+              "cancelled"
             ],
             "title": "State",
             "type": "string"
@@ -2661,6 +2670,13 @@
           "target_count": {
             "title": "Target Count",
             "type": "integer"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/SyncTargetOut"
+            },
+            "title": "Targets",
+            "type": "array"
           },
           "trigger": {
             "enum": [
@@ -2671,21 +2687,35 @@
             ],
             "title": "Trigger",
             "type": "string"
+          },
+          "zero_target_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zero Target Reason"
           }
         },
         "required": [
           "id",
+          "client_request_id",
           "mode",
           "trigger",
+          "priority_class",
           "state",
+          "intent",
           "target_count",
           "queued_count",
           "running_count",
-          "completed_count",
+          "satisfied_count",
           "failed_count",
           "created_at"
         ],
-        "title": "SyncRequestOut",
+        "title": "SyncPlanOut",
         "type": "object"
       },
       "SyncTargetErrorOut": {
@@ -2715,6 +2745,103 @@
           "code"
         ],
         "title": "SyncTargetErrorOut",
+        "type": "object"
+      },
+      "SyncTargetOut": {
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "folder_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Id"
+          },
+          "folder_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Role"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "priority_class": {
+            "title": "Priority Class",
+            "type": "string"
+          },
+          "safe_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Safe Message"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "account_id",
+          "folder_id",
+          "folder_role",
+          "kind",
+          "priority_class",
+          "state"
+        ],
+        "title": "SyncTargetOut",
         "type": "object"
       },
       "TranslateBody": {
@@ -3406,35 +3533,6 @@
         ]
       }
     },
-    "/api/accounts/sync-all": {
-      "post": {
-        "operationId": "api_sync_all_accounts_api_accounts_sync_all_post",
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SyncRequestOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          },
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "summary": "Api Sync All Accounts",
-        "tags": [
-          "accounts"
-        ]
-      }
-    },
     "/api/accounts/{account_id}": {
       "delete": {
         "operationId": "api_delete_account_api_accounts__account_id__delete",
@@ -3533,57 +3631,6 @@
           }
         ],
         "summary": "Api Update Account",
-        "tags": [
-          "accounts"
-        ]
-      }
-    },
-    "/api/accounts/{account_id}/sync": {
-      "post": {
-        "operationId": "api_sync_account_api_accounts__account_id__sync_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "account_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Account Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SyncRequestOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          },
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "summary": "Api Sync Account",
         "tags": [
           "accounts"
         ]
@@ -5305,76 +5352,68 @@
         ]
       }
     },
-    "/api/mail/sync/requests": {
+    "/api/mail/sync/intents": {
+      "post": {
+        "description": "The single sync entry point: one intent, one plan, one observable unit.",
+        "operationId": "api_create_sync_intent_api_mail_sync_intents_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncIntentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncPlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Api Create Sync Intent",
+        "tags": [
+          "mail"
+        ]
+      }
+    },
+    "/api/mail/sync/plans": {
       "get": {
-        "description": "Recent unfinished requests for a scope (progress recovery, design §6).",
-        "operationId": "api_list_sync_requests_api_mail_sync_requests_get",
+        "operationId": "api_list_sync_plans_api_mail_sync_plans_get",
         "parameters": [
           {
             "in": "query",
-            "name": "account_id",
+            "name": "open_only",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Account Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "group_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Group Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "folder_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Folder Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "folder_role",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Folder Role"
+              "default": true,
+              "title": "Open Only",
+              "type": "boolean"
             }
           },
           {
@@ -5394,9 +5433,9 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/SyncRequestOut"
+                    "$ref": "#/components/schemas/SyncPlanOut"
                   },
-                  "title": "Response Api List Sync Requests Api Mail Sync Requests Get",
+                  "title": "Response Api List Sync Plans Api Mail Sync Plans Get",
                   "type": "array"
                 }
               }
@@ -5422,23 +5461,23 @@
             "APIKeyCookie": []
           }
         ],
-        "summary": "Api List Sync Requests",
+        "summary": "Api List Sync Plans",
         "tags": [
           "mail"
         ]
       }
     },
-    "/api/mail/sync/requests/{request_id}": {
+    "/api/mail/sync/plans/{plan_id}": {
       "get": {
-        "operationId": "api_get_sync_request_api_mail_sync_requests__request_id__get",
+        "operationId": "api_get_sync_plan_api_mail_sync_plans__plan_id__get",
         "parameters": [
           {
             "in": "path",
-            "name": "request_id",
+            "name": "plan_id",
             "required": true,
             "schema": {
               "format": "uuid",
-              "title": "Request Id",
+              "title": "Plan Id",
               "type": "string"
             }
           }
@@ -5448,7 +5487,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SyncRequestOut"
+                  "$ref": "#/components/schemas/SyncPlanOut"
                 }
               }
             },
@@ -5473,7 +5512,7 @@
             "APIKeyCookie": []
           }
         ],
-        "summary": "Api Get Sync Request",
+        "summary": "Api Get Sync Plan",
         "tags": [
           "mail"
         ]

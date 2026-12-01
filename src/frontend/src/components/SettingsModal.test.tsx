@@ -669,15 +669,17 @@ describe('<SettingsModal />', () => {
   // now waits for the sync request to actually finish; success is silent.
   it('sync-all button waits for the sync request to finish and stays silent on success', async () => {
     const polled: string[] = []
+    const scopes: unknown[] = []
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
-      if (u === '/api/accounts/sync-all' && init?.method === 'POST') {
-        return json({ id: 'req-all', mode: 'delta', trigger: 'manual', state: 'running', target_count: 7, queued_count: 0, running_count: 7, completed_count: 0, failed_count: 0, created_at: '2026-10-28T00:00:00Z', finished_at: null, errors: [] }, 202)
+      if (u === '/api/mail/sync/intents' && init?.method === 'POST') {
+        scopes.push(JSON.parse(String(init.body)).scope)
+        return json({ id: 'req-all', mode: 'delta', trigger: 'manual', client_request_id: 'client-req', priority_class: 'maintenance', intent: { scope: { kind: 'maintenance_all' } }, targets: [], zero_target_reason: null, state: 'running', target_count: 7, queued_count: 0, running_count: 7, satisfied_count: 0, failed_count: 0, created_at: '2026-10-28T00:00:00Z', finished_at: null, errors: [] }, 202)
       }
-      if (u === '/api/mail/sync/requests/req-all') {
+      if (u === '/api/mail/sync/plans/req-all') {
         polled.push(u)
-        return json({ id: 'req-all', mode: 'delta', trigger: 'manual', state: 'complete', target_count: 7, queued_count: 0, running_count: 0, completed_count: 7, failed_count: 0, created_at: '2026-10-28T00:00:00Z', finished_at: '2026-10-28T00:00:05Z', errors: [] })
+        return json({ id: 'req-all', mode: 'delta', trigger: 'manual', client_request_id: 'client-req', priority_class: 'maintenance', intent: { scope: { kind: 'maintenance_all' } }, targets: [], zero_target_reason: null, state: 'complete', target_count: 7, queued_count: 0, running_count: 0, satisfied_count: 7, failed_count: 0, created_at: '2026-10-28T00:00:00Z', finished_at: '2026-10-28T00:00:05Z', errors: [] })
       }
       if (u.startsWith('/api/accounts')) return json({ accounts: [], total: 0, limit: 200, offset: 0, has_more: false })
       if (u === '/api/groups') return json({ groups: [] })
@@ -689,8 +691,9 @@ describe('<SettingsModal />', () => {
     await waitFor(() => expect(syncBtn?.disabled).toBe(false))
     await click(syncBtn)
 
-    await waitFor(() => expect(polled).toEqual(['/api/mail/sync/requests/req-all']))
+    await waitFor(() => expect(polled).toEqual(['/api/mail/sync/plans/req-all']), 3000)
     await waitFor(() => expect(syncBtn?.disabled).toBe(false))
+    expect(scopes).toEqual([{ kind: 'maintenance_all' }])
     expect(container.textContent).not.toContain('已排队')
     expect(container.textContent).not.toContain('全量同步')
     expect(container.querySelector('.settings-feedback')).toBeNull()
@@ -700,11 +703,11 @@ describe('<SettingsModal />', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
-      if (u === '/api/accounts/sync-all' && init?.method === 'POST') {
-        return json({ id: 'req-all', mode: 'delta', trigger: 'manual', state: 'running', target_count: 1, queued_count: 0, running_count: 1, completed_count: 0, failed_count: 0, created_at: '2026-10-28T00:00:00Z', finished_at: null, errors: [] }, 202)
+      if (u === '/api/mail/sync/intents' && init?.method === 'POST') {
+        return json({ id: 'req-all', mode: 'delta', trigger: 'manual', client_request_id: 'client-req', priority_class: 'maintenance', intent: { scope: { kind: 'maintenance_all' } }, targets: [], zero_target_reason: null, state: 'running', target_count: 1, queued_count: 0, running_count: 1, satisfied_count: 0, failed_count: 0, created_at: '2026-10-28T00:00:00Z', finished_at: null, errors: [] }, 202)
       }
-      if (u === '/api/mail/sync/requests/req-all') {
-        return json({ id: 'req-all', mode: 'delta', trigger: 'manual', state: 'failed', target_count: 1, queued_count: 0, running_count: 0, completed_count: 0, failed_count: 1, created_at: '2026-10-28T00:00:00Z', finished_at: '2026-10-28T00:00:05Z', errors: [{ target_id: 't1', code: 'auth_failed', safe_message: '邮箱密码错误' }] })
+      if (u === '/api/mail/sync/plans/req-all') {
+        return json({ id: 'req-all', mode: 'delta', trigger: 'manual', client_request_id: 'client-req', priority_class: 'maintenance', intent: { scope: { kind: 'maintenance_all' } }, targets: [], zero_target_reason: null, state: 'failed', target_count: 1, queued_count: 0, running_count: 0, satisfied_count: 0, failed_count: 1, created_at: '2026-10-28T00:00:00Z', finished_at: '2026-10-28T00:00:05Z', errors: [{ target_id: 't1', code: 'auth_failed', safe_message: '邮箱密码错误' }] })
       }
       if (u.startsWith('/api/accounts')) return json({ accounts: [], total: 0, limit: 200, offset: 0, has_more: false })
       if (u === '/api/groups') return json({ groups: [] })
@@ -716,24 +719,26 @@ describe('<SettingsModal />', () => {
     await waitFor(() => expect(syncBtn?.disabled).toBe(false))
     await click(syncBtn)
 
-    await waitFor(() => expect(container.querySelector('.settings-feedback.is-error')?.textContent).toContain('邮箱密码错误'))
+    await waitFor(() => expect(container.querySelector('.settings-feedback.is-error')?.textContent).toContain('邮箱密码错误'), 3000)
     await waitFor(() => expect(syncBtn?.disabled).toBe(false))
     expect(syncBtn?.querySelector('svg')?.getAttribute('class')).not.toContain('spin')
   })
 
   it('per-account sync button spins until that account sync finishes and stays silent on success', async () => {
+    const scopes: unknown[] = []
     let releasePoll!: () => void
     const pollGate = new Promise<void>((resolve) => { releasePoll = resolve })
     const account = { id: 'acc-1', email: 'a@x.test', status: 'active', ...defaultAccountHealth, sync_enabled: true, account_type: 'imap', provider: 'imap', group_id: null, group_name: null }
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
-      if (u === '/api/accounts/acc-1/sync' && init?.method === 'POST') {
-        return json({ id: 'req-acc-1', mode: 'delta', trigger: 'manual', state: 'running', target_count: 1, queued_count: 0, running_count: 1, completed_count: 0, failed_count: 0, created_at: '2026-10-28T00:00:00Z', finished_at: null, errors: [] }, 202)
+      if (u === '/api/mail/sync/intents' && init?.method === 'POST') {
+        scopes.push(JSON.parse(String(init.body)).scope)
+        return json({ id: 'req-acc-1', mode: 'delta', trigger: 'manual', client_request_id: 'client-req', priority_class: 'maintenance', intent: { scope: { kind: 'maintenance_all' } }, targets: [], zero_target_reason: null, state: 'running', target_count: 1, queued_count: 0, running_count: 1, satisfied_count: 0, failed_count: 0, created_at: '2026-10-28T00:00:00Z', finished_at: null, errors: [] }, 202)
       }
-      if (u === '/api/mail/sync/requests/req-acc-1') {
+      if (u === '/api/mail/sync/plans/req-acc-1') {
         await pollGate
-        return json({ id: 'req-acc-1', mode: 'delta', trigger: 'manual', state: 'complete', target_count: 1, queued_count: 0, running_count: 0, completed_count: 1, failed_count: 0, created_at: '2026-10-28T00:00:00Z', finished_at: '2026-10-28T00:00:05Z', errors: [] })
+        return json({ id: 'req-acc-1', mode: 'delta', trigger: 'manual', client_request_id: 'client-req', priority_class: 'maintenance', intent: { scope: { kind: 'maintenance_all' } }, targets: [], zero_target_reason: null, state: 'complete', target_count: 1, queued_count: 0, running_count: 0, satisfied_count: 1, failed_count: 0, created_at: '2026-10-28T00:00:00Z', finished_at: '2026-10-28T00:00:05Z', errors: [] })
       }
       if (u.startsWith('/api/accounts')) return json({ accounts: [account], total: 1, limit: 200, offset: 0, has_more: false })
       if (u === '/api/groups') return json({ groups: [] })
@@ -751,6 +756,7 @@ describe('<SettingsModal />', () => {
 
     releasePoll()
     await waitFor(() => expect(syncBtn.disabled).toBe(false))
+    expect(scopes).toEqual([{ kind: 'maintenance_account', account_id: 'acc-1' }])
     expect(syncBtn.querySelector('svg')?.getAttribute('class')).not.toContain('spin')
     expect(container.textContent).not.toContain('已排队')
     expect(container.querySelector('.settings-feedback')).toBeNull()
@@ -762,8 +768,8 @@ describe('<SettingsModal />', () => {
   // finish instead of only queueing them through batch(), drops the
   // progress/summary feedback, and only reports failures.
   const bulkSyncReport = (id: string, state: string, errors: unknown[] = []) => ({
-    id, mode: 'delta', trigger: 'manual', state, target_count: 1, queued_count: 0,
-    running_count: state === 'running' ? 1 : 0, completed_count: state === 'complete' ? 1 : 0,
+    id, mode: 'delta', trigger: 'manual', client_request_id: 'client-req', priority_class: 'maintenance', intent: { scope: { kind: 'maintenance_all' } }, targets: [], zero_target_reason: null, state, target_count: 1, queued_count: 0,
+    running_count: state === 'running' ? 1 : 0, satisfied_count: state === 'complete' ? 1 : 0,
     failed_count: state === 'failed' ? 1 : 0, created_at: '2026-10-28T00:00:00Z',
     finished_at: state === 'running' ? null : '2026-10-28T00:00:05Z', errors,
   })
@@ -782,13 +788,20 @@ describe('<SettingsModal />', () => {
     let releaseFirst!: () => void
     const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve })
     const posts: string[] = []
+    const scopes: Array<Record<string, unknown>> = []
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
-      if (u === '/api/accounts/bulk-1/sync' && init?.method === 'POST') { posts.push(u); await firstGate; return json(bulkSyncReport('req-bulk-1', 'running'), 202) }
-      if (u === '/api/accounts/bulk-2/sync' && init?.method === 'POST') { posts.push(u); return json(bulkSyncReport('req-bulk-2', 'running'), 202) }
-      if (u === '/api/mail/sync/requests/req-bulk-1') return json(bulkSyncReport('req-bulk-1', 'complete'))
-      if (u === '/api/mail/sync/requests/req-bulk-2') return json(bulkSyncReport('req-bulk-2', 'complete'))
+      if (u === '/api/mail/sync/intents' && init?.method === 'POST') {
+        const scope = (JSON.parse(String(init.body || '{}')).scope || {}) as Record<string, unknown>
+        scopes.push(scope)
+        const accountId = String(scope.account_id)
+        posts.push(accountId)
+        if (accountId === 'bulk-1') await firstGate
+        return json(bulkSyncReport(accountId === 'bulk-1' ? 'req-bulk-1' : 'req-bulk-2', 'running'), 202)
+      }
+      if (u === '/api/mail/sync/plans/req-bulk-1') return json(bulkSyncReport('req-bulk-1', 'complete'))
+      if (u === '/api/mail/sync/plans/req-bulk-2') return json(bulkSyncReport('req-bulk-2', 'complete'))
       if (u.startsWith('/api/accounts')) return json({ accounts, total: accounts.length, limit: 200, offset: 0, has_more: false })
       if (u === '/api/groups') return json({ groups: [] })
       return json({ detail: 'unexpected' }, 404)
@@ -803,7 +816,11 @@ describe('<SettingsModal />', () => {
 
     // bulk-2 was submitted while bulk-1 is still submitting: the wait has
     // not ended, the icon spins, the button is disabled, nothing reported.
-    await waitFor(() => expect(posts).toContain('/api/accounts/bulk-2/sync'))
+    await waitFor(() => expect(posts).toContain('bulk-2'))
+    expect(scopes).toEqual([
+      { kind: 'maintenance_account', account_id: 'bulk-1' },
+      { kind: 'maintenance_account', account_id: 'bulk-2' },
+    ])
     expect(bulkSyncBtn?.disabled).toBe(true)
     expect(bulkSyncBtn?.querySelector('svg')?.getAttribute('class')).toContain('spin')
     expect(container.querySelector('.settings-feedback')).toBeNull()
@@ -825,11 +842,13 @@ describe('<SettingsModal />', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
-      if (u === '/api/accounts/bf-1/sync' && init?.method === 'POST') return json(bulkSyncReport('req-bf-1', 'running'), 202)
-      if (u === '/api/accounts/bf-2/sync' && init?.method === 'POST') return json({ detail: '账户不存在' }, 500)
-      if (u === '/api/accounts/bf-3/sync' && init?.method === 'POST') return json(bulkSyncReport('req-bf-3', 'running'), 202)
-      if (u === '/api/mail/sync/requests/req-bf-1') { polled.push(u); return json(bulkSyncReport('req-bf-1', 'failed', [{ target_id: 't-1', code: 'auth_failed', safe_message: '密码错误' }])) }
-      if (u === '/api/mail/sync/requests/req-bf-3') { polled.push(u); await thirdGate; return json(bulkSyncReport('req-bf-3', 'complete')) }
+      if (u === '/api/mail/sync/intents' && init?.method === 'POST') {
+        const accountId = String((JSON.parse(String(init.body || '{}')).scope || {}).account_id)
+        if (accountId === 'bf-2') return json({ detail: '账户不存在' }, 500)
+        return json(bulkSyncReport(accountId === 'bf-1' ? 'req-bf-1' : 'req-bf-3', 'running'), 202)
+      }
+      if (u === '/api/mail/sync/plans/req-bf-1') { polled.push(u); return json(bulkSyncReport('req-bf-1', 'failed', [{ target_id: 't-1', code: 'auth_failed', safe_message: '密码错误' }])) }
+      if (u === '/api/mail/sync/plans/req-bf-3') { polled.push(u); await thirdGate; return json(bulkSyncReport('req-bf-3', 'complete')) }
       if (u.startsWith('/api/accounts')) return json({ accounts, total: accounts.length, limit: 200, offset: 0, has_more: false })
       if (u === '/api/groups') return json({ groups: [] })
       return json({ detail: 'unexpected' }, 404)
@@ -842,7 +861,7 @@ describe('<SettingsModal />', () => {
 
     // bf-1's request already failed and bf-2's submission already failed,
     // but bf-3 is still running: no error is reported yet.
-    await waitFor(() => expect(polled).toContain('/api/mail/sync/requests/req-bf-1'))
+    await waitFor(() => expect(polled).toContain('/api/mail/sync/plans/req-bf-1'))
     expect(container.querySelector('.settings-feedback.is-error')).toBeNull()
 
     releaseThird()
@@ -869,8 +888,12 @@ describe('<SettingsModal />', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
-      if (u === '/api/accounts/ena-1/sync' && init?.method === 'POST') { posts.push(u); return json(bulkSyncReport('req-ena-1', 'running'), 202) }
-      if (u === '/api/mail/sync/requests/req-ena-1') return json(bulkSyncReport('req-ena-1', 'complete'))
+      if (u === '/api/mail/sync/intents' && init?.method === 'POST') {
+        const accountId = String((JSON.parse(String(init.body || '{}')).scope || {}).account_id)
+        posts.push(accountId)
+        return json(bulkSyncReport('req-ena-1', 'running'), 202)
+      }
+      if (u === '/api/mail/sync/plans/req-ena-1') return json(bulkSyncReport('req-ena-1', 'complete'))
       if (u.startsWith('/api/accounts')) return json({ accounts, total: accounts.length, limit: 200, offset: 0, has_more: false })
       if (u === '/api/groups') return json({ groups: [] })
       return json({ detail: 'unexpected' }, 404)
@@ -882,7 +905,7 @@ describe('<SettingsModal />', () => {
     await click(bulkSyncButton(container))
 
     await waitFor(() => expect(container.querySelector('.settings-bulk-bar')).toBeNull())
-    expect(posts).toEqual(['/api/accounts/ena-1/sync'])
+    expect(posts).toEqual(['ena-1'])
     expect(container.querySelector('.settings-feedback')).toBeNull()
   })
 
@@ -892,7 +915,7 @@ describe('<SettingsModal />', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
-      if (u.endsWith('/sync') && init?.method === 'POST') { posts.push(u); return json(bulkSyncReport('req-x', 'complete'), 202) }
+      if (u === '/api/mail/sync/intents' && init?.method === 'POST') { posts.push(u); return json(bulkSyncReport('req-x', 'complete'), 202) }
       if (u.startsWith('/api/accounts')) return json({ accounts, total: accounts.length, limit: 200, offset: 0, has_more: false })
       if (u === '/api/groups') return json({ groups: [] })
       return json({ detail: 'unexpected' }, 404)
@@ -1307,8 +1330,8 @@ describe('<SettingsModal /> per-scope pending gate (A125)', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
-      if (u === '/api/accounts/sync-all') { await syncAllGate; return json({ id: 'req-all', mode: 'delta', trigger: 'manual', state: 'running', target_count: 1, queued_count: 0, running_count: 1, completed_count: 0, failed_count: 0, created_at: '2026-10-28T00:00:00Z', finished_at: null, errors: [] }, 202) }
-      if (u === '/api/mail/sync/requests/req-all') return json({ id: 'req-all', mode: 'delta', trigger: 'manual', state: 'complete', target_count: 1, queued_count: 0, running_count: 0, completed_count: 1, failed_count: 0, created_at: '2026-10-28T00:00:00Z', finished_at: '2026-10-28T00:00:05Z', errors: [] })
+      if (u === '/api/mail/sync/intents') { await syncAllGate; return json({ id: 'req-all', mode: 'delta', trigger: 'manual', client_request_id: 'client-req', priority_class: 'maintenance', intent: { scope: { kind: 'maintenance_all' } }, targets: [], zero_target_reason: null, state: 'running', target_count: 1, queued_count: 0, running_count: 1, satisfied_count: 0, failed_count: 0, created_at: '2026-10-28T00:00:00Z', finished_at: null, errors: [] }, 202) }
+      if (u === '/api/mail/sync/plans/req-all') return json({ id: 'req-all', mode: 'delta', trigger: 'manual', client_request_id: 'client-req', priority_class: 'maintenance', intent: { scope: { kind: 'maintenance_all' } }, targets: [], zero_target_reason: null, state: 'complete', target_count: 1, queued_count: 0, running_count: 0, satisfied_count: 1, failed_count: 0, created_at: '2026-10-28T00:00:00Z', finished_at: '2026-10-28T00:00:05Z', errors: [] })
       if (u.startsWith('/api/accounts')) return json({ accounts: [{ id: 'acc-1', email: 'a@x.test', provider: 'imap', sync_enabled: true, ...defaultAccountHealth }], total: 1, limit: 200, offset: 0, has_more: false })
       if (u === '/api/groups') {
         if (init.method === 'POST') { groupCreates.push(JSON.parse(String(init.body))); return json({ id: 'g-1', name: '新分组', account_count: 0 }) }

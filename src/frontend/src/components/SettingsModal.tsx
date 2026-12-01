@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Folder, Inbox, LoaderCircle, Monitor, Moon, PanelLeft, Pencil, Plus, RefreshCw, Search, Settings as SettingsIcon, Sun, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type Ref } from 'react'
-import { api, type AccountSummary, type SyncRequestOut } from '../api/client'
-import { syncFailureDetail, waitForSyncRequests } from '../api/sync'
+import { api, type AccountSummary, type SyncPlanOut } from '../api/client'
+import { syncPlanFailureDetail, waitForSyncPlan } from '../api/sync'
+import { maintenanceScope } from '../lib/viewScope'
+import { newSyncClientRequestId } from '../lib/syncClientId'
 import { fetchAccounts, fetchGroups, queryKeys, resetGroupMailQueries, resetMailListQueries } from '../api/queries'
 import { fetchAllowedSenders, removeAllowedSender } from '../api/mailCore'
 import { checkBrowserTranslation, type BrowserTranslationCheck } from '../lib/browserTranslation'
@@ -301,13 +303,13 @@ export default function SettingsPage({
    * Silent on success (same rule as the sync-preference toggles); a failed
    * request or a transport error is the only thing that surfaces feedback.
    */
-  async function awaitImmediateSync(submit: () => Promise<SyncRequestOut[]>): Promise<void> {
+  async function awaitImmediateSync(submit: () => Promise<SyncPlanOut>): Promise<void> {
     if (pendingRef.current.has('accounts')) return
     setScopePending('accounts', true)
     try {
-      const initial = await submit()
-      const { reports } = await waitForSyncRequests(initial)
-      const failure = syncFailureDetail(reports)
+      const plan = await submit()
+      const { plan: finalPlan } = await waitForSyncPlan(plan)
+      const failure = syncPlanFailureDetail(finalPlan)
       if (failure) throw new Error(failure)
       await qc.invalidateQueries({ queryKey: queryKeys.accounts })
     } catch (error) {
@@ -317,10 +319,11 @@ export default function SettingsPage({
     }
   }
 
+
   async function syncAllNow() {
     setSyncAllRunning(true)
     try {
-      await awaitImmediateSync(async () => [await api.syncAll()])
+      await awaitImmediateSync(async () => api.createSyncIntent({ client_request_id: newSyncClientRequestId(), trigger: 'manual', scope: maintenanceScope() }))
     } finally {
       setSyncAllRunning(false)
     }
@@ -329,7 +332,7 @@ export default function SettingsPage({
   async function syncAccountNow(account: AccountSummary) {
     setSyncingAccountIds((current) => new Set(current).add(account.id))
     try {
-      await awaitImmediateSync(async () => [await api.syncAccount(account.id)])
+      await awaitImmediateSync(async () => api.createSyncIntent({ client_request_id: newSyncClientRequestId(), trigger: 'manual', scope: maintenanceScope(account.id) }))
     } finally {
       setSyncingAccountIds((current) => {
         const next = new Set(current)
@@ -358,7 +361,7 @@ export default function SettingsPage({
     if (pendingRef.current.has('accounts')) return
     setBulkSyncRunning(true)
     setScopePending('accounts', true)
-    const submitted: Array<{ account: AccountSummary; report: SyncRequestOut }> = []
+    const submitted: Array<{ account: AccountSummary; plan: SyncPlanOut }> = []
     const failed: Array<{ id: string; message: string }> = []
     try {
       // Fan submissions out through the same bounded pool as batch(): one
@@ -370,8 +373,12 @@ export default function SettingsPage({
           const account = targets[nextIndex]
           nextIndex += 1
           try {
-            const report = await api.syncAccount(account.id)
-            submitted.push({ account, report })
+            const plan = await api.createSyncIntent({
+              client_request_id: newSyncClientRequestId(),
+              trigger: 'manual',
+              scope: maintenanceScope(account.id),
+            })
+            submitted.push({ account, plan })
           } catch (error) {
             failed.push({ id: account.id, message: `${account.email}：${errorMessage(error)}` })
           }
@@ -379,12 +386,13 @@ export default function SettingsPage({
       }
       await Promise.all(Array.from({ length: Math.min(BATCH_CONCURRENCY, targets.length) }, () => worker()))
       if (submitted.length) {
-        const { reports } = await waitForSyncRequests(submitted.map((item) => item.report))
-        const finalById = new Map(reports.map((report) => [report.id, report]))
-        for (const item of submitted) {
-          const final = finalById.get(item.report.id) ?? item.report
-          if (final.state === 'failed') {
-            failed.push({ id: item.account.id, message: `${item.account.email}：${syncFailureDetail([final])}` })
+        const settled = await Promise.all(
+          submitted.map(async (item) => ({ item, result: await waitForSyncPlan(item.plan) })),
+        )
+        for (const { item, result } of settled) {
+          const failure = syncPlanFailureDetail(result.plan)
+          if (failure) {
+            failed.push({ id: item.account.id, message: `${item.account.email}：${failure}` })
           }
         }
       }

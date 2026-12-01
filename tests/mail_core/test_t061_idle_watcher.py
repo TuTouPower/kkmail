@@ -997,12 +997,13 @@ def test_ac002_catchup_merges_with_claimed_delta():
             return (
                 len(jobs) == 1
                 and jobs[0].status == JobStatus.CLAIMED.value
-                and bool(jobs[0].payload.get("_followup_needed"))
+                and bool(jobs[0].payload.get("_requeue_after_complete"))
             )
 
         assert _wait_until(_merged_claimed), "catch-up did not record a claimed follow-up"
         job = _delta_jobs_snapshot(Session, acc_id, folder_id)[0]
-        assert job.payload["_queue_next"]["payload"]["folder_id"] == str(folder_id)
+        assert job.payload["folder_id"] == str(folder_id)
+        assert job.payload["_requeue_run_after"]
     finally:
         manager.stop()
 

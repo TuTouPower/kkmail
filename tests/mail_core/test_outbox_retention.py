@@ -398,11 +398,17 @@ def test_dispatcher_phase2_snapshot_interleaving_real_pg(monkeypatch):
     assert [ev["data"]["kind"] for ev in events] == ["snap-old", "snap-recent"]
 
 
-def test_ac003_open_sync_requests_preserved_beyond_24h():
-    """AC-003: open sync request targets (queued/running) protect linked jobs past 24h."""
+def test_ac003_open_sync_plans_preserved_beyond_24h():
+    """AC-003: open sync plan targets (queued/running) protect execution jobs past 24h."""
     import uuid
     from mail_core.mail.domain.enums import ExecutionOrigin, JobStatus, JobType
-    from mail_core.mail.storage.models import Account, SyncRequest, SyncRequestTarget, SyncRequestTargetJob, WorkerJob
+    from mail_core.mail.storage.models import (
+        Account,
+        SyncExecution,
+        SyncPlan,
+        SyncTarget,
+        WorkerJob,
+    )
     from mail_core.sync.jobs import prune_completed_jobs
     from mail_core.sync.retention import COMPLETED_JOB_RETENTION
 
@@ -421,38 +427,42 @@ def test_ac003_open_sync_requests_preserved_beyond_24h():
         session.add(acc)
         session.flush()
 
-        open_req = SyncRequest(
+        open_plan = SyncPlan(
             id=uuid.uuid4(),
             client_request_id=f"open-{uuid.uuid4().hex[:8]}",
             mode="delta",
             trigger="manual",
             state="running",
-            scope={},
+            intent={},
         )
-        closed_req = SyncRequest(
+        closed_plan = SyncPlan(
             id=uuid.uuid4(),
             client_request_id=f"closed-{uuid.uuid4().hex[:8]}",
             mode="delta",
             trigger="manual",
             state="complete",
-            scope={},
+            intent={},
         )
-        session.add_all([open_req, closed_req])
+        session.add_all([open_plan, closed_plan])
         session.flush()
 
-        open_target = SyncRequestTarget(
+        open_target = SyncTarget(
             id=uuid.uuid4(),
-            request_id=open_req.id,
+            plan_id=open_plan.id,
             account_id=acc.id,
             target_key=f"{acc.id}:open",
+            kind="delta",
             state="running",
+            requested_at=now,
         )
-        closed_target = SyncRequestTarget(
+        closed_target = SyncTarget(
             id=uuid.uuid4(),
-            request_id=closed_req.id,
+            plan_id=closed_plan.id,
             account_id=acc.id,
             target_key=f"{acc.id}:closed",
-            state="complete",
+            kind="delta",
+            state="satisfied",
+            requested_at=now,
         )
         session.add_all([open_target, closed_target])
         session.flush()
@@ -479,18 +489,19 @@ def test_ac003_open_sync_requests_preserved_beyond_24h():
         session.flush()
 
         session.add_all([
-            SyncRequestTargetJob(
+            SyncExecution(
                 id=uuid.uuid4(),
                 target_id=open_target.id,
                 job_id=preserved_job.id,
-                status="failed",
-                error_code="job_failed",
+                phase="delta",
+                outcome="failed",
             ),
-            SyncRequestTargetJob(
+            SyncExecution(
                 id=uuid.uuid4(),
                 target_id=closed_target.id,
                 job_id=prunable_job.id,
-                status="complete",
+                phase="delta",
+                outcome="satisfied",
             ),
         ])
         preserved_id, prunable_id = preserved_job.id, prunable_job.id

@@ -1,7 +1,7 @@
 ---
 slug: mail_sync_and_storage
 status: active
-tasks: [t001, t026, t035, t036, t037, t041, t042, t043, t051, t052, t056, t074, t075, t077, t082, t086, t087, t088, t089, t090, t091, t092, t094, t095, t096, t097, t098, t099, t100, t102, t107, t108, t109]
+tasks: [t001, t026, t035, t036, t037, t041, t042, t043, t051, t052, t056, t074, t075, t077, t082, t086, t087, t088, t089, t090, t091, t092, t094, t095, t096, t097, t098, t099, t100, t102, t107, t108, t109, t113]
 ---
 # 邮件增量同步、MIME解析与分块加密存储技术规范 (Mail Sync, Parsing & Storage Specification)
 
@@ -24,7 +24,7 @@ ______________________________________________________________________
     - 单次元数据同步任务最大拉取批次限制为 10 页（约 500 封），避免长时间霸占 Worker 队列；
     - 遇到 `TimeoutError`、`SSLEOFError` 等网络瞬态故障时采用指数退避重试，未达重试上限不污染账号为 `failed` 状态。
 - **连接健康状态机与结构化故障分类**（t087/t107）：`connectivity_state` 的 `unreachable` 仅在 5 分钟滑动窗口内累计 5 次传输失败且跨度达到 5 分钟时可达，窗口外失败开启新 streak，跨天累计不再升级；`unreachable` 由 Worker 半开只读探测复核（含暂停但凭据有效的账号），AUTH 置凭据失效，TRANSPORT 保持 `unreachable` 并推进指数复探（上限 6 小时），UNKNOWN 只留诊断，CONTROL/容量按 `retry_after` 重试，claim 以唯一 token fencing，探测不触发同步任务；任何传输成功（含 IDLE 建连成功）复位 `connected`，状态迁移通过 `account.updated` 广播；OAuth token 端点永久拒绝码（`invalid_grant` 等）在 400/200 两条路径由生产者映射为 AUTH，AUTH 终止当前任务并停止后续 token/同步请求直到凭据更新；故障分类使用异常类型、HTTP status、errno 与生产者附加的 `failure_code`/`_failure_domain`，禁止自由文本 marker 匹配，磁盘满/句柄耗尽/配置错误不得计入连接健康。
-- **Worker 任务强类型执行血缘与后台健康隔离**（t090）：`worker_jobs.execution_origin`（`foreground` / `background`，`NOT NULL` + DB `CHECK` 约束，迁移 `20261125_0006`）作为一等公民持久化执行来源；`enqueue_job` 强制显式传入 `execution_origin`（缺失/非法值立即拒绝，无默认回落前台）；定期收件箱轮询、全夹巡检（`patrol.py`）、IDLE 建连补偿与唤醒（`idle_watcher.py`）、常规批量归档、`remote_push` 目录发现兜底及后台 `SyncRequest` 显式写入 `background`，并在 `complete_job` 后继派生、`reschedule_job` 重排及 `delta`/`engine`/`remote_push` 全部延续与重建分支自动继承（去重合并时前台优先且不篡改已认领的在途后台任务）；`resolve_sync_context` 直接基于 `WorkerJob.execution_origin` 结合 `SyncRequest.scope` fail-closed 裁决隔离，停止从自由 JSON `payload["background"]` 猜测，确保后台传输故障绝不污染账号 `connectivity_state`，永久认证失败（`AUTH`）在有效结算中使凭据失效。巡检的账号级结算还受租约 fencing 约束（t102）。
+- **Worker 任务强类型执行血缘与后台健康隔离**（t090）：`worker_jobs.execution_origin`（`foreground` / `background`，`NOT NULL` + DB `CHECK` 约束，迁移 `20261125_0006`）作为一等公民持久化执行来源；`enqueue_job` 强制显式传入 `execution_origin`（缺失/非法值立即拒绝，无默认回落前台）；定期收件箱轮询、全夹巡检（`patrol.py`）、IDLE 建连补偿与唤醒（`idle_watcher.py`）、常规批量归档、`remote_push` 目录发现兜底及账号级维护计划的后台 target 均写入类型化 `execution_origin`，并在 `complete_job` 的去重唤醒后继、`reschedule_job` 重排及 `delta`/`engine`/`remote_push` 全部延续与重建分支自动继承（去重合并时前台优先且不篡改已认领的在途后台任务）；`resolve_sync_context` 直接基于 `WorkerJob.execution_origin` 类型化列裁决隔离（维护计划的 foreground 收件箱 target 仍为 foreground），停止从自由 JSON 或 plan 级分类猜测，确保后台传输故障绝不污染账号 `connectivity_state`，永久认证失败（`AUTH`）在有效结算中使凭据失效。巡检的账号级结算还受租约 fencing 约束（t102）。
 - **强类型结构化故障模型与白名单诊断投影**（t091）：`StructuredFailure`（`domain`、`error_type`、`phase`、`http_status`、`errno`、`socks_reply`、`retry_after_s`、`symbolic_code`）作为故障分类（`sync/context.classify_failure`）与诊断投影的唯一事实来源；`src/mail_core/net/` 与 Provider/HTTP/IMAP 边界在捕获点附加受控 `FailurePhase`（`dns` / `proxy_connect` / `tcp_connect` / `tls` / `auth` / `http` / `imap`），全链路传递至日志（`logging_config.py`）、`worker_jobs.last_error`（`sync/jobs.py`）与账号健康态 `last_connectivity_error`（`accounts/health.py`），并以 `errno=` / `phase=` / `status=` 白名单投影取代易遭正则误杀的 `"code=<errno>"` 文本回传与二次摘要剥离；`security/redact.py` 收窄至不可信自由文本（日志文本、栈追踪、URL query `?code=`/`?token=`、JSON 凭据、`Authorization`/`Cookie`/JWT/DSN）脱敏边界，非网络 `OSError`（如 `ENOSPC`/`EMFILE`/`EACCES`）与自由文本错误严格不归入 `TRANSPORT`。
 
 ### 2. Microsoft Graph 同步
@@ -137,13 +137,14 @@ ______________________________________________________________________
     - 文件夹发现阶段严格检查 Checkpoint 状态，对无基线或 `full_scan_complete != True` 的目录派发 `SYNC_FOLDER_METADATA` 全量扫描，确保历史邮件完整导入。
 2. **所有同步请求统一为增量模式**：
     - 生产 HTTP/应用层只产生 `mode="delta"` 请求（含文件夹发现）；不存在的 `mode="full"` 请求与 `requested_generation`/`scan_generation` 代际状态机已删除，历史 full 请求由迁移统一收敛为 delta；
-    - 设置页「立即同步」（`POST /api/accounts/sync-all`）、单账号「立即同步」（`POST /api/accounts/{id}/sync`）、邮件列表头部「立即同步」（按当前视图范围调用前两类接口）与设置页批量工具栏「立即同步」（对勾选账户逐户调用 `POST /api/accounts/{id}/sync`，跳过已暂停同步的账户）创建的 `SyncRequest` 模式严格为 `mode="delta"`；四处按钮均等待请求真正完成（轮询 `GET /api/mail/sync/requests/{id}` 至终态），同步中图标旋转、成功无提示、失败才报错；批量同步的失败在全部请求结算后一次性逐户报错，失败账户保持勾选；
+    - 唯一同步入口为 `POST /api/mail/sync/intents`：邮件列表头部按当前视图提交视图 intent（account / group / all / folder 作用域），设置页「立即同步」与新账号初始化提交维护 intent（`maintenance_account` / `maintenance_all`）；所有 intent 的 `mode` 严格为 `delta`，返回同一 `SyncPlan` 模型。前端轮询 `GET /api/mail/sync/plans/{id}` 直至 plan 终态，同步中图标旋转、成功无提示、失败才报错；批量同步的失败在全部 plan 结算后一次性逐户报错，失败账户保持勾选；不存在 `/api/accounts/{id}/sync` 或 `/api/accounts/sync-all` 专用端点；
     - 发现或遍历目录时，对已有基线（`full_scan_complete == True`）的有效文件夹仅排入轻量增量任务 `SYNC_FOLDER_DELTA`，几秒内秒级完成，杜绝日常操作误触全量扫描导致历史重扫风暴及新邮件发现被长时间阻断。
 3. **全量重扫严格限定为异常自愈**：
     - 仅在增量同步遇到远端游标彻底失效（`CursorInvalidError`）时，系统才由保护机制清空 Checkpoint 并在隔离控制下启动全量重建，禁止日常常规入口发起非必要的全量历史扫描。
-4. **同步请求完成判定由真实工作驱动（t082）**：
-    - 请求目标只关联真实存在的 WorkerJob 行：重试、认领超时回收、去重合并与历史任务清理都不改变请求的完成判定；任务被认领期间到达的新请求，在任务完成创建后继并迁移其关联后再由后继覆盖，不存在指向尚未创建执行的观察关系；
-    - 系统不产生 `execution_lost` 及「The bound sync execution no longer exists」类内部文案；只有数据确实无法推进（凭据失效、权限拒绝、账户/文件夹删除）才判请求失败，且错误文案面向用户；无任务推进时由有界收敛给出可操作的重试提示，不留永久悬挂请求。
+4. **同步完成判定由数据水位驱动（t113）**：
+    - 用户可见单位为 `SyncPlan`，计划拥有若干 `SyncTarget`；每个 target 的完成只由数据判据决定：delta 由 `sync_checkpoints.last_delta_data_settled_at` 覆盖 target 请求时刻、metadata 由 `full_scan_complete` 加 `last_reconciled_at`、discovery 由已完成的目录发现 `SyncRun` 代次；
+    - 执行尝试 `SyncExecution` 显式记录 `satisfied` / `deferred` / `continued` / `superseded` / `failed`；容量、限流、租约冲突与分页未耗尽只结束当前尝试，target 保持 open 并由 planner 排下一次执行，任何执行结束都不会单独使 target satisfied；
+    - 只有数据确实无法推进（凭据失效、账户/文件夹删除、同步停用）才判 target/plan 失败，且错误文案面向用户；无任务推进时由有界收敛给出可操作的重试提示，不留永久悬挂计划。
 
 ______________________________________________________________________
 
@@ -215,18 +216,24 @@ ______________________________________________________________________
 
 ______________________________________________________________________
 
-## 十五、 收件箱独立优先结算与后台目录发现解耦契约 (A21)
+## 十五、 同步意图/计划/目标/执行契约 (SyncIntent → SyncPlan → SyncTarget → SyncExecution, t113)
 
-1. **主请求与收件箱优先结算**：
-    - 针对账号、分组或全局视图发起的增量刷新（`mode="delta"`）且未指定单文件夹时，若目标账号已建立有效且可同步收件箱（`role="inbox"`、`kind="container"`、`selectable=True`、`remote_state="active"`），主 `SyncRequest` 目标直接解析为该收件箱文件夹，入队前台高优先级任务（已有基线为 `SYNC_FOLDER_DELTA`，无基线为 `SYNC_FOLDER_METADATA`，`priority=20`）；
-    - 主同步请求严格仅以收件箱同步任务的完成或失败作为自身进入终态（`complete` / `failed`）的判定依据，将收件箱就绪状态与列表可用性解耦出来，彻底消除等待全量次要文件夹串行排队的空转延迟。
-2. **后台全目录发现与兄弟文件夹拓扑解耦**：
-    - 伴随收件箱主请求的生成，系统自动在同事务中派发关联的后台同步请求（`SyncRequest(mode="delta", scope={"background": True, "parent_request_id": str(request_id), ...})`）；
-    - 后台请求调度账号全目录发现任务（`SYNC_ACCOUNT_FOLDERS`，`priority=60`，去重键 `sync:{aid}`），并在目录发现完成后由 Handler 进一步将非收件箱兄弟文件夹的 delta/metadata 同步任务入队并按常规优先级调度；
-    - 主请求在 `scope["background_request_id"]` 中记录后台请求 ID，实现父子状态级联追溯。
-3. **错误隔离与状态可见性**：
-    - 后台次要文件夹或目录发现中遭遇的网络瞬态超时、限流或服务商异常，严格隔离在后台请求状态（`background_state="failed"`、`background_errors`）中，绝不覆盖或推翻收件箱主请求的成功状态；
-    - API 契约扩展（`SyncRequestOut`）：扩展输出 `inbox_ready`（布尔值，主请求终态即置为 True）、`background_request_id`（关联后台请求 UUID）、`background_state`（后台请求阶段状态：`queued` / `running` / `complete` / `failed`）以及 `background_errors`（后台目标错误清单）；
-    - 前端协同：前端在收件箱主请求终态后立即解除同步按钮旋转动画并刷新收件箱列表；后台同步进度由状态栏独立轮询监听并展示，后台文件夹报错以非阻塞横幅告警，保障收件箱交互秒级响应。
-4. **新账号与收件箱失效安全回退**：
-    - 若账号为新添加账号（尚未完成初始化目录扫描）或收件箱角色失效/不可选，主请求目标自动回退为全账号目录扫描（`account:{aid}:folder:all:role:all`，`phase="folder_discovery"`），不派生解耦后台请求，保持必要完整发现完成后终态结算的安全底线。
+1. **视图同步 = 同步当前视图正在显示的数据范围**：
+    - 前端所有「立即同步」入口由同一个视图作用域解析器生成 intent；列表查询与同步共用该作用域真相。作用域覆盖 `account` / `group` / `all` / `folder` 及 `folder_role`；
+    - 所有收件箱与所有未读（全局、分组或账号级）解析为对应作用域内各启用账号的收件箱；其余角色分类解析为该作用域内该角色的全部文件夹（同角色多别名全部纳入）；文件夹视图解析为该文件夹；账号视图解析为该账号的收件箱；
+    - 未读、已标记、搜索与排序只是列表过滤，不改变同步目标；视图 intent 产生的 target 全部为 foreground，不附带兄弟文件夹后台 target；
+    - 派生只读视图、不可选结构节点、已消失文件夹与同步停用账号解析为零 target，并由 plan 的 `zero_target_reason` 给出明确状态。
+2. **账号级维护意图保留 A21 拓扑**：
+    - 设置页单账号/全局「立即同步」与新账号初始化提交维护 intent；每个 intent 只产生一个 plan：收件箱 foreground + 其余可同步文件夹 background（账号目录未知时先产生 foreground discovery target，发现完成后由 planner 扩展该 plan）；
+    - 不存在 parent/child 同步请求、`background_request_id`、`background_state` 或第二个用户可见请求；维护计划的全部 target 共享同一个 plan 身份。
+3. **planner 与准入控制**：
+    - planner 是唯一把 queued target 变成 WorkerJob 的位置；按账号 lane 单飞（同账号同一时刻只跑一个 target），不同账号可并行；foreground 先于 background；
+    - 每次 Worker tick 按当前空闲连接槽准入；group/all 与维护范围按波次展开，产生数量受全局连接预算约束，不再一次性 enqueue 账号×文件夹级 job 风暴；
+    - 去重 job 可同时承载多个 target，`SyncExecution` 逐 target 结算；target 到达已认领执行时由 planner 重新排下一次执行，不创建虚假后继绑定。
+4. **数据驱动完成与显式执行结果**：
+    - delta target 仅由 checkpoint 数据水位覆盖请求时刻而 satisfied；调度水位（`last_delta_settled_at`）用于下一轮调度，不伪造数据完成；
+    - metadata target 仅由 baseline + reconcile 完成；discovery target 仅由已完成的目录发现代次完成；
+    - 执行结果 `deferred`（容量/限流/租约）、`continued`（分页/交接到初始化）、`superseded`（失效游标/被替代）与 `failed` 都不会单独满足 target；仅当数据判据满足时 execution 记为 `satisfied`。
+5. **前端可观测性**：
+    - 同步按钮等待 plan 终态，进度来自 plan/target 状态；后台 target 未 satisfied 时 plan 不得显示 complete；
+    - 不存在 120 秒等待上限、`background_request_id` / `background_state` / 父子请求轮询或拼接文案；轮询以连续失败预算而不是 deadline 收敛。

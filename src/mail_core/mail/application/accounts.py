@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -16,7 +17,6 @@ from mail_core.accounts import (
     create_group,
     delete_account,
     delete_group,
-    enqueue_account_sync,
     get_sidebar_layout,
     get_public_settings,
     health_fields,
@@ -29,12 +29,11 @@ from mail_core.accounts import (
     update_public_settings,
 )
 from mail_core.db.session import get_session_factory
-from mail_core.mail.domain.enums import ExecutionOrigin, OutboxEventType
+from mail_core.mail.domain.enums import OutboxEventType
 from mail_core.mail.storage.models import Account, AccountGroup, OutboxEvent
 from mail_core.security.redact import safe_error
 
 log = logging.getLogger("mail_core.mail.application.accounts")
-SYNC_ALL_JOB_ID_SAMPLE_LIMIT = 100
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,17 +80,6 @@ class GroupDTO:
     sort_order: int
 
 
-@dataclass(frozen=True, slots=True)
-class SyncJobDTO:
-    job_id: str
-
-
-@dataclass(frozen=True, slots=True)
-class SyncAllDTO:
-    job_ids: list[str]
-    count: int
-
-
 @contextmanager
 def _run_in_session() -> Iterator[Any]:
     """Single transaction boundary for mutating ``*_app`` functions (A247).
@@ -111,8 +99,17 @@ def _run_in_session() -> Iterator[Any]:
 
 
 def _enqueue_initial_sync(session: Any, account_id: UUID) -> None:
+    """Start new-account initialization as one account-level maintenance plan."""
     try:
-        enqueue_account_sync(session, account_id, execution_origin=ExecutionOrigin.FOREGROUND)
+        from mail_core.mail.application.sync_plans import create_sync_plan
+
+        create_sync_plan(
+            session,
+            client_request_id=f"init_{uuid.uuid4().hex}",
+            trigger="initialization",
+            scope={"kind": "maintenance_account", "account_id": str(account_id)},
+            initial_admission_limit=1,
+        )
     except Exception as exc:
         log.warning("initial sync enqueue failed for account %s: %s", account_id, safe_error(exc))
 
@@ -325,52 +322,6 @@ def update_account_app(
 def delete_account_app(account_id: UUID) -> None:
     with _run_in_session() as session:
         delete_account(session, account_id)
-
-
-def sync_account_app(account_id: UUID) -> SyncJobDTO:
-    with _run_in_session() as session:
-        job_id = enqueue_account_sync(session, account_id, execution_origin=ExecutionOrigin.FOREGROUND)
-        return SyncJobDTO(job_id=str(job_id))
-
-
-def sync_all_accounts_app(page_size: int = 500) -> SyncAllDTO:
-    """Enqueue a sync job for every sync-enabled account, all-or-nothing.
-
-    A114: previously this paged with OFFSET and committed after every page,
-    so a mid-run failure left a prefix of accounts enqueued and concurrent
-    inserts/deletes shifted later pages. Now phase 1 collects every
-    sync-enabled account id with keyset pagination (``id`` cursor, immune
-    to offset drift) and phase 2 enqueues them all inside the same single
-    transaction — one commit on success, full rollback on any failure, so
-    callers never observe a partially enqueued sync-all.
-    """
-    page_size = max(1, page_size)
-    job_ids: list[str] = []
-    with _run_in_session() as session:
-        account_ids: list[UUID] = []
-        cursor: UUID | None = None
-        while True:
-            stmt = (
-                select(Account.id)
-                .where(Account.sync_enabled.is_(True))
-                .order_by(Account.id)
-                .limit(page_size)
-            )
-            if cursor is not None:
-                stmt = stmt.where(Account.id > cursor)
-            page = list(session.scalars(stmt).all())
-            if not page:
-                break
-            account_ids.extend(page)
-            cursor = page[-1]
-            if len(page) < page_size:
-                break
-        for account_id in account_ids:
-            job_id = enqueue_account_sync(session, account_id, execution_origin=ExecutionOrigin.FOREGROUND)
-            if len(job_ids) < SYNC_ALL_JOB_ID_SAMPLE_LIMIT:
-                job_ids.append(str(job_id))
-        log.info("sync-all enqueued %d jobs", len(account_ids))
-        return SyncAllDTO(job_ids=job_ids, count=len(account_ids))
 
 
 def list_groups_app() -> list[GroupDTO]:

@@ -703,44 +703,68 @@ def test_evaluate_result_retains_business_payload_for_followup():
 
 
 def test_complete_job_retains_business_payload_for_atomic_successor():
-    """D03: complete_job atomically creates successor with merged payload and clean metadata."""
+    """t113: a claimed non-plan wakeup leaves one executable successor with
+    the merged business payload and the requested delay."""
     import uuid
+    from types import SimpleNamespace
+
     from mail_core.mail.domain.enums import JobType
     from mail_core.mail.storage.models import WorkerJob
     from mail_core.sync.jobs import complete_job
 
-    job_id = uuid.uuid4()
+    run_after = datetime(2026, 10, 23, 10, 0, tzinfo=timezone.utc)
     job = WorkerJob(
-        job_type=JobType.SYNC_FOLDER_DELTA.value,
+        job_type=JobType.OUTBOX_DISPATCH_WAKE.value,
         account_id=uuid.uuid4(),
         status="claimed",
         payload={
             "folder_id": "f-12345",
             "account_id": "acc-999",
-            "_queue_next": {
-                "payload": {"folder_id": "f-12345", "account_id": "acc-999", "new_key": "val_new"},
-                "priority": 10,
-                "run_after": "2026-10-23T10:00:00+00:00",
-            },
+            "new_key": "val_new",
+            "_requeue_after_complete": True,
+            "_requeue_run_after": run_after.isoformat(),
         },
         priority=50,
         dedupe_key="dedupe-123",
         locked_by="test-worker",
         execution_origin="foreground",
     )
-    job.id = job_id
+    job.id = uuid.uuid4()
 
-    mock_session = MagicMock()
-    mock_session.scalar.return_value = job
+    added: list[WorkerJob] = []
 
-    successor = complete_job(mock_session, job, worker_id="test-worker")
-    assert successor is not None
+    class _Session:
+        def __init__(self):
+            self.job = job
+
+        def scalar(self, _stmt):
+            return self.job
+
+        def refresh(self, _obj):
+            return None
+
+        def flush(self):
+            return None
+
+        def add(self, obj):
+            added.append(obj)
+
+        def execute(self, *_a, **_k):
+            return SimpleNamespace(rowcount=0)
+
+        def scalars(self, *_a, **_k):
+            return SimpleNamespace(all=lambda: [])
+
+    session = _Session()
+    assert complete_job(session, job, worker_id="test-worker") is None  # type: ignore[arg-type]
+    successors = [obj for obj in added if isinstance(obj, WorkerJob)]
+    assert len(successors) == 1
+    successor = successors[0]
     assert successor.status == "pending"
     assert successor.payload == {"folder_id": "f-12345", "account_id": "acc-999", "new_key": "val_new"}
-    assert successor.priority == 10
-    assert successor.run_after == datetime(2026, 10, 23, 10, 0, tzinfo=timezone.utc)
-    assert "_queue_next" not in successor.payload
-    assert "_queue_next" not in job.payload
+    assert successor.priority == 50
+    assert successor.run_after == run_after
+    assert "_requeue_after_complete" not in successor.payload
     assert job.status == "done"
 
 

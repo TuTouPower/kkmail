@@ -11,8 +11,13 @@ from mail_core.mail.domain.enums import (
     ProviderType,
     RemoteOperationStatus,
     SyncActivity,
+    SyncExecutionOutcome,
     SyncPhase,
+    SyncPlanState,
+    SyncPriorityClass,
     SyncRunStatus,
+    SyncTargetKind,
+    SyncTargetState,
 )
 __all__ = [
     "ARCHIVE_TRANSITIONS",
@@ -28,8 +33,13 @@ __all__ = [
     "ProviderType",
     "RemoteOperationStatus",
     "SyncActivity",
+    "SyncExecutionOutcome",
     "SyncPhase",
+    "SyncPlanState",
+    "SyncPriorityClass",
     "SyncRunStatus",
+    "SyncTargetKind",
+    "SyncTargetState",
     "assert_transition",
     "can_transition",
 ]

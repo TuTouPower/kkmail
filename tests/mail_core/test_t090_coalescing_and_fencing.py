@@ -14,7 +14,7 @@ from sqlalchemy import select
 import mail_core.blobs.archive as archive_mod
 import mail_core.sync.delta as delta_mod
 from mail_core.db.session import get_session_factory
-from mail_core.mail.application.sync_requests import create_sync_request
+from mail_core.mail.application.sync_plans import create_sync_plan
 from mail_core.mail.domain.enums import (
     ConnectivityState,
     CredentialState,
@@ -34,7 +34,7 @@ from mail_core.mail.storage.models import (
     WorkerJob,
 )
 from mail_core.providers.base import DeltaPage
-from mail_core.sync.context import sync_request_payload
+from mail_core.sync.context import sync_job_payload
 from mail_core.sync.idle_policy import IdleWatcherConfig
 from mail_core.sync.idle_watcher import IdleWatcherManager
 from mail_core.sync.jobs import claim_jobs, complete_job, enqueue_job
@@ -111,50 +111,49 @@ def _execute_job_with_timeout(Session, job_id: uuid.UUID, *, worker_id: str = "w
         return ok
 
 
-def test_t090_coalescing_preserves_foreground_lineage_and_strips_settled_origin():
-    """AC-001/AC-002: fg+bg coalescing preserves fg lineage; bg->fg and complete_job strip stale lineage."""
+def test_t113_coalescing_merges_target_ids_and_keeps_foreground_lineage():
+    """fg+bg coalescing keeps fg origin, unions target ids and never forges a successor."""
     Session = get_session_factory()
     with Session() as session:
         aid1, inbox1, _ = _seed_account(session)
         aid2, _, sent2 = _seed_account(session)
-        req_fg = uuid.uuid4()
-        req_bg = uuid.uuid4()
-        parent_bg = uuid.uuid4()
+        plan_fg = uuid.uuid4()
+        plan_bg = uuid.uuid4()
+        target_a, target_b, target_c = (str(uuid.uuid4()) for _ in range(3))
 
-        # Pending fg + incoming bg: keeps foreground origin and fg lineage keys
         enqueue_job(
             session,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
             execution_origin=ExecutionOrigin.FOREGROUND,
             account_id=aid1,
-            payload=sync_request_payload(req_fg, folder_id=str(inbox1)),
+            payload=sync_job_payload(
+                plan_id=plan_fg, target_ids=[target_a], folder_id=str(inbox1)
+            ),
             priority=50,
             dedupe_key=f"delta:{aid1}:{inbox1}",
         )
-        coalesced_fg = enqueue_job(
+        coalesced = enqueue_job(
             session,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
             execution_origin=ExecutionOrigin.BACKGROUND,
             account_id=aid1,
-            payload={"folder_id": str(inbox1)},
+            payload=sync_job_payload(plan_id=plan_bg, target_ids=[target_b], folder_id=str(inbox1)),
             priority=60,
             dedupe_key=f"delta:{aid1}:{inbox1}",
         )
-        assert coalesced_fg.execution_origin == ExecutionOrigin.FOREGROUND.value
-        assert coalesced_fg.payload["request_id"] == str(req_fg)
-        assert "background" not in coalesced_fg.payload
+        assert coalesced.execution_origin == ExecutionOrigin.FOREGROUND.value
+        assert coalesced.payload["plan_id"] == str(plan_fg)
+        assert coalesced.payload["target_ids"] == [target_a, target_b]
+        assert "background" not in coalesced.payload
+        assert "request_id" not in coalesced.payload
 
-        # Pending bg + incoming fg without request_id: promotes to fg and strips stale bg lineage
+        # Pending bg promoted by an incoming fg execution of the same folder.
         enqueue_job(
             session,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
             execution_origin=ExecutionOrigin.BACKGROUND,
             account_id=aid2,
-            payload={
-                "folder_id": str(sent2),
-                "request_id": str(req_bg),
-                "parent_request_id": str(parent_bg),
-            },
+            payload=sync_job_payload(plan_id=plan_bg, target_ids=[target_b], folder_id=str(sent2)),
             priority=60,
             dedupe_key=f"delta:{aid2}:{sent2}",
         )
@@ -163,49 +162,30 @@ def test_t090_coalescing_preserves_foreground_lineage_and_strips_settled_origin(
             job_type=JobType.SYNC_FOLDER_DELTA.value,
             execution_origin=ExecutionOrigin.FOREGROUND,
             account_id=aid2,
-            payload={"folder_id": str(sent2)},
+            payload=sync_job_payload(plan_id=plan_fg, target_ids=[target_c], folder_id=str(sent2)),
             priority=40,
             dedupe_key=f"delta:{aid2}:{sent2}",
         )
         assert promoted.execution_origin == ExecutionOrigin.FOREGROUND.value
-        for stale_key in ("request_id", "parent_request_id"):
-            assert stale_key not in promoted.payload
+        assert promoted.payload["target_ids"] == [target_b, target_c]
 
-        # Claimed fg + queued bg -> complete_job successor drops settled fg lineage
-        claimed_fg = claim_jobs(session, worker_id="w-coalesce", limit=1, account_id=aid1)[0]
-        assert claimed_fg.id == coalesced_fg.id
-        enqueue_job(
+        # A claimed job that receives another target keeps one real job row:
+        # completion returns no successor; the planner re-admits the target.
+        claimed = claim_jobs(session, worker_id="w-coalesce", limit=1, account_id=aid1)[0]
+        assert claimed.id == coalesced.id
+        target_d = str(uuid.uuid4())
+        merged = enqueue_job(
             session,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
             execution_origin=ExecutionOrigin.BACKGROUND,
             account_id=aid1,
-            payload={"folder_id": str(inbox1)},
+            payload=sync_job_payload(plan_id=plan_bg, target_ids=[target_d], folder_id=str(inbox1)),
             priority=60,
             dedupe_key=f"delta:{aid1}:{inbox1}",
         )
-        successor_bg = complete_job(session, claimed_fg, worker_id="w-coalesce")
-        assert successor_bg is not None
-        assert successor_bg.execution_origin == ExecutionOrigin.BACKGROUND.value
-        for stale_key in ("request_id", "parent_request_id"):
-            assert stale_key not in successor_bg.payload
-
-        # Same-origin fg->fg queued next preserves incoming request_id
-        req_fg2 = uuid.uuid4()
-        claimed_promo = claim_jobs(session, worker_id="w-coalesce", limit=1, account_id=aid2)[0]
-        assert claimed_promo.id == promoted.id
-        enqueue_job(
-            session,
-            job_type=JobType.SYNC_FOLDER_DELTA.value,
-            execution_origin=ExecutionOrigin.FOREGROUND,
-            account_id=aid2,
-            payload=sync_request_payload(req_fg2, folder_id=str(sent2)),
-            priority=40,
-            dedupe_key=f"delta:{aid2}:{sent2}",
-        )
-        successor_fg = complete_job(session, claimed_promo, worker_id="w-coalesce")
-        assert successor_fg is not None
-        assert successor_fg.execution_origin == ExecutionOrigin.FOREGROUND.value
-        assert successor_fg.payload.get("request_id") == str(req_fg2)
+        assert merged.id == claimed.id
+        assert target_d in merged.payload["target_ids"]
+        assert complete_job(session, claimed, worker_id="w-coalesce") is None
         session.commit()
 
 
@@ -408,19 +388,18 @@ def test_t090_foreground_sync_request_failure_escalates_connectivity(monkeypatch
     Session = get_session_factory()
     with Session() as session:
         aid, inbox_id, _ = _seed_account(session)
-        req, created = create_sync_request(
+        plan, created = create_sync_plan(
             session,
             client_request_id=f"fg-health-{uuid.uuid4().hex}",
             trigger="manual",
-            scope={"account_id": str(aid)},
-            account_id=aid,
-            folder_id=inbox_id,
+            scope={"kind": "folder", "folder_id": str(inbox_id)},
+            initial_admission_limit=1,
         )
         assert created
         job = session.scalar(select(WorkerJob).where(WorkerJob.dedupe_key == f"delta:{aid}:{inbox_id}"))
         assert job is not None
         assert job.execution_origin == ExecutionOrigin.FOREGROUND.value
-        assert job.payload["request_id"] == str(req.id)
+        assert job.payload["plan_id"] == str(plan.id)
         jid = job.id
         session.commit()
 

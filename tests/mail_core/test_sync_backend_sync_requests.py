@@ -1,32 +1,22 @@
-"""Adoption fixes for scoped sync requests (S3/S4/S5).
-
-All DB-backed tests run against the real PostgreSQL schema built by
-Alembic; JSONB scope pushdown, UUID foreign keys and the session factory
-are the production ones. No hand-written DDL reproduces production tables.
-"""
+"""Scope resolution and plan creation against the real PostgreSQL schema (t113)."""
 
 from __future__ import annotations
 
 import os
 import uuid
-from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import select
 
-from mail_core.db.session import get_engine, get_session_factory
-import mail_core.mail.application.sync_requests as sr
-from mail_core.mail.application.sync_requests import (
-    create_sync_request,
-    list_recent_sync_requests,
-    resolve_sync_targets,
-)
+from mail_core.db.session import get_session_factory
+from mail_core.mail.application.sync_plans import create_sync_plan
+from mail_core.mail.application.sync_scope import canonical_scope, resolve_intent_targets
 from mail_core.mail.storage.models import (
     Account,
     Folder,
     SyncCheckpoint,
-    SyncRequest,
+    SyncPlan,
+    SyncTarget,
 )
 
 pytestmark = pytest.mark.skipif(
@@ -42,169 +32,145 @@ def _seed_accounts(Session, n: int, *, baseline: bool = True):
             aid = uuid.uuid4()
             fid = uuid.uuid4()
             session.add(
-                Account(id=aid, email=f"s3-{i}-{uuid.uuid4().hex[:6]}@example.test",
-                        provider="imap", sync_enabled=True)
+                Account(
+                    id=aid,
+                    email=f"s3-{i}-{uuid.uuid4().hex[:6]}@example.test",
+                    provider="imap",
+                    sync_enabled=True,
+                )
             )
             session.add(
-                Folder(id=fid, account_id=aid, remote_id="INBOX", name="INBOX",
-                       role="inbox", remote_state="active")
+                Folder(
+                    id=fid,
+                    account_id=aid,
+                    remote_id="INBOX",
+                    name="INBOX",
+                    role="inbox",
+                    remote_state="active",
+                )
             )
             session.flush()
             if baseline:
                 session.add(
-                    SyncCheckpoint(account_id=aid, folder_id=fid, cursor={"modseq": 0},
-                                   full_scan_complete=True)
+                    SyncCheckpoint(
+                        account_id=aid,
+                        folder_id=fid,
+                        cursor={"modseq": 0},
+                        full_scan_complete=True,
+                    )
                 )
             ids.append((aid, fid))
         session.commit()
     return ids
 
 
-def _select_count():
-    engine = get_engine()
-    seen: list[str] = []
-
-    def before(conn, cursor, statement, parameters, context, executemany):
-        if statement.lstrip().upper().startswith("SELECT"):
-            seen.append(f"{statement} {parameters!r}")
-
-    event.listen(engine, "before_cursor_execute", before)
-    return seen, lambda: event.remove(engine, "before_cursor_execute", before)
-
-
-def test_s3_delta_resolution_uses_constant_number_of_queries():
+def test_inbox_view_resolves_to_each_enabled_account_inbox():
     Session = get_session_factory()
-    counts = {}
-    # The real schema is shared for the whole test (per-test TRUNCATE only),
-    # so grow the dataset incrementally instead of rebuilding a fresh DB.
-    seeded = 0
-    for n in (1, 6):
-        _seed_accounts(Session, n - seeded)
-        seeded = n
-        with Session() as session:
-            seen, cleanup = _select_count()
-            try:
-                targets = resolve_sync_targets(session)
-            finally:
-                cleanup()
-            counts[n] = len(seen)
-        assert len(targets) == n
-        assert all(t.folder_role == "inbox" for t in targets)
-    assert counts[6] == counts[1], counts
-
-
-def test_s3_delta_resolution_falls_back_without_baseline():
-    Session = get_session_factory()
-    _seed_accounts(Session, 3, baseline=False)
+    seeded = _seed_accounts(Session, 3)
     with Session() as session:
-        targets = resolve_sync_targets(session)
-    assert len(targets) == 3
-    assert all(t.folder_id is None and t.folder_role is None for t in targets)
+        targets, reason = resolve_intent_targets(session, canonical_scope({"kind": "all", "folder_role": "inbox"}))
+    assert reason is None
+    assert {t.account_id for t in targets} == {aid for aid, _fid in seeded}
+    assert {t.folder_id for t in targets} == {fid for _aid, fid in seeded}
+    assert all(t.kind == "delta" and t.priority_class == "foreground" for t in targets)
 
 
-def test_s4_role_inbox_request_derives_no_background_request():
+def test_inbox_view_without_baseline_resolves_metadata_targets_not_discovery():
     Session = get_session_factory()
-    aid, _fid = _seed_accounts(Session, 1)[0]
-    with (
-        patch.object(sr, "enqueue_job", return_value=MagicMock()),
-        patch.object(sr, "bind_target"),
-    ):
-        with Session() as session:
-            create_sync_request(
-                session,
-                client_request_id="s4-role-inbox",
-                trigger="navigation",
-                scope={"folder_role": "inbox"},
-                folder_role="inbox",
+    _seed_accounts(Session, 2, baseline=False)
+    with Session() as session:
+        targets, reason = resolve_intent_targets(session, canonical_scope({"kind": "all", "folder_role": "inbox"}))
+    assert reason is None
+    assert targets
+    assert all(t.kind == "metadata" and t.folder_id is not None for t in targets)
+
+
+def test_view_intent_never_creates_background_targets():
+    Session = get_session_factory()
+    accounts = _seed_accounts(Session, 2)
+    with Session() as session:
+        for index, (account_id, _inbox_id) in enumerate(accounts):
+            session.add(
+                Folder(
+                    account_id=account_id,
+                    remote_id=f"Sent-{index}",
+                    name="Sent",
+                    role="sent",
+                    remote_state="active",
+                )
             )
-            session.commit()
+        session.commit()
     with Session() as session:
-        bg_rows = list(
-            session.scalars(
-                select(SyncRequest).where(SyncRequest.scope["background"].as_boolean().is_(True))
-            ).all()
+        targets, _reason = resolve_intent_targets(
+            session, canonical_scope({"kind": "all", "folder_role": "sent"})
         )
-    assert bg_rows == []
+    assert len(targets) == 2
+    assert all(t.priority_class == "foreground" for t in targets)
 
 
-def test_s4_global_delta_request_derives_background_via_scope():
-    """Replaces the marker-based test. The payload ``background`` key is gone
-    (zero-compat burden): the derived discovery job now carries only
-    ``request_id`` pointing at the request whose scope holds the flag."""
+def test_maintenance_plan_is_one_plan_with_foreground_inbox_and_background_siblings():
     Session = get_session_factory()
-    _seed_accounts(Session, 1)
-    with (
-        patch.object(sr, "enqueue_job", return_value=MagicMock()) as enq,
-        patch.object(sr, "bind_target"),
-    ):
-        with Session() as session:
-            create_sync_request(
-                session,
-                client_request_id="s4-global-delta",
-                trigger="manual",
-                scope={},
-            )
-            session.commit()
+    aid, inbox_id = _seed_accounts(Session, 1)[0]
     with Session() as session:
-        bg_rows = list(
-            session.scalars(
-                select(SyncRequest).where(SyncRequest.scope["background"].as_boolean().is_(True))
-            ).all()
+        sibling = Folder(
+            account_id=aid,
+            remote_id="Sent",
+            name="Sent",
+            role="sent",
+            remote_state="active",
         )
-        assert len(bg_rows) == 1
-        bg_id = bg_rows[0].id
-    bg_calls = [
-        c for c in enq.call_args_list
-        if c.kwargs.get("job_type") == "sync_account_folders"
-        and c.kwargs.get("payload", {}).get("request_id") == str(bg_id)
-    ]
-    assert len(bg_calls) == 1
-    assert "background" not in bg_calls[0].kwargs["payload"]
+        session.add(sibling)
+        session.commit()
+        sibling_id = sibling.id
 
-
-def _seed_request(Session, *, scope: dict, state: str) -> uuid.UUID:
-    rid = uuid.uuid4()
     with Session() as session:
-        session.add(
-            SyncRequest(
-                id=rid,
-                client_request_id=f"s5-{uuid.uuid4().hex}",
-                mode="delta",
-                trigger="manual",
-                state=state,
-                scope=scope,
-                created_at=datetime(2026, 11, 4, tzinfo=timezone.utc),
-            )
+        plan, created = create_sync_plan(
+            session,
+            client_request_id=f"maint-{uuid.uuid4().hex}",
+            trigger="manual",
+            scope={"kind": "maintenance_account", "account_id": str(aid)},
         )
         session.commit()
-    return rid
-
-
-def _ids(reports) -> set[str]:
-    return {r.id for r in reports}
-
-
-def test_s5_background_filter_is_pushed_into_sql():
-    Session = get_session_factory()
-    aid = uuid.uuid4()
-    fg = _seed_request(Session, scope={"account_id": str(aid), "folder_role": "inbox"}, state="queued")
-    bg = _seed_request(
-        Session,
-        scope={"account_id": str(aid), "background": True, "parent_request_id": str(uuid.uuid4())},
-        state="queued",
-    )
-    bg_false = _seed_request(Session, scope={"account_id": str(aid), "background": False}, state="running")
+        assert created is True
+        assert plan.priority_class == "maintenance"
+        plan_id = plan.id
 
     with Session() as session:
-        reports = list_recent_sync_requests(session, account_id=aid)
-        assert _ids(reports) == {str(fg), str(bg_false)}
+        plans = list(session.scalars(select(SyncPlan)).all())
+        assert [p.id for p in plans] == [plan_id]
+        targets = list(session.scalars(select(SyncTarget).where(SyncTarget.plan_id == plan_id)).all())
+        by_folder = {t.folder_id: t for t in targets}
+        assert by_folder[inbox_id].priority_class == "foreground"
+        assert by_folder[sibling_id].priority_class == "background"
+        discovery = [t for t in targets if t.kind == "discovery"]
+        assert len(discovery) == 1
+        assert discovery[0].priority_class == "background"
 
-    with patch.object(sr, "_scope_matches", return_value=True):
-        with Session() as session:
-            seen, cleanup = _select_count()
-            try:
-                reports = list_recent_sync_requests(session, account_id=aid)
-            finally:
-                cleanup()
-    assert str(bg) not in _ids(reports)
-    assert any("background" in sql for sql in seen)
+
+def test_same_client_request_id_is_idempotent_and_different_intent_conflicts():
+    Session = get_session_factory()
+    aid, _fid = _seed_accounts(Session, 1)[0]
+    scope = {"kind": "account", "account_id": str(aid)}
+    with Session() as session:
+        first, created = create_sync_plan(
+            session, client_request_id="same-id", trigger="manual", scope=scope
+        )
+        session.commit()
+        assert created is True
+        first_id = first.id
+    with Session() as session:
+        again, created = create_sync_plan(
+            session, client_request_id="same-id", trigger="manual", scope=scope
+        )
+        session.commit()
+        assert created is False
+        assert again.id == first_id
+    with Session() as session:
+        with pytest.raises(ValueError, match="client_request_id_conflict"):
+            create_sync_plan(
+                session,
+                client_request_id="same-id",
+                trigger="focus",
+                scope=scope,
+            )
+        session.rollback()

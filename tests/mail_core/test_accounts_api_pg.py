@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from mail_core.api.app import app
 from mail_core.db.session import get_session_factory
-from mail_core.mail.storage.models import Account, Attachment, Message
+from mail_core.mail.storage.models import Account, Attachment, Message, SyncPlan, SyncTarget
 from tests.mail_core.conftest import TEST_API_KEY
 
 pytestmark = pytest.mark.skipif(
@@ -45,14 +45,60 @@ def test_group_and_account_lifecycle():
     assert set(page) == {"accounts", "total", "limit", "offset", "has_more"}
     assert any(x["id"] == aid and x["group_id"] == gid for x in page["accounts"])
 
-    sync = c.post(f"/api/accounts/{aid}/sync")
-    assert sync.status_code == 202 and uuid.UUID(sync.json()["id"])
-    all_ = c.post("/api/accounts/sync-all")
-    assert all_.status_code == 202 and uuid.UUID(all_.json()["id"])
+    account_intent = c.post(
+        "/api/mail/sync/intents",
+        json={
+            "client_request_id": uuid.uuid4().hex,
+            "trigger": "manual",
+            "scope": {"kind": "account", "account_id": aid},
+        },
+    )
+    assert account_intent.status_code == 202 and uuid.UUID(account_intent.json()["id"])
+    all_intent = c.post(
+        "/api/mail/sync/intents",
+        json={
+            "client_request_id": uuid.uuid4().hex,
+            "trigger": "manual",
+            "scope": {"kind": "maintenance_all"},
+        },
+    )
+    assert all_intent.status_code == 202 and uuid.UUID(all_intent.json()["id"])
 
     assert c.delete(f"/api/accounts/{aid}").status_code == 204
     assert c.delete(f"/api/accounts/{aid}").status_code == 404
     assert c.delete(f"/api/groups/{gid}").status_code == 204
+
+
+def test_account_creation_starts_one_initialization_maintenance_plan():
+    from sqlalchemy import select
+
+    c = _client()
+    email = f"init-{uuid.uuid4().hex[:8]}@example.com"
+    created = c.post("/api/accounts", json={"email": email, "provider": "memory"})
+    assert created.status_code == 200, created.text
+    account_id = created.json()["id"]
+
+    Session = get_session_factory()
+    with Session() as session:
+        account = session.get(Account, uuid.UUID(account_id))
+        assert account is not None
+        plans = list(
+            session.scalars(
+                select(SyncPlan).where(
+                    SyncPlan.client_request_id.like("init_%"),
+                    SyncPlan.trigger == "initialization",
+                )
+            ).all()
+        )
+        assert len(plans) == 1
+        plan = plans[0]
+        assert plan.priority_class == "maintenance"
+        targets = list(
+            session.scalars(select(SyncTarget).where(SyncTarget.plan_id == plan.id)).all()
+        )
+        assert len(targets) == 1
+        assert targets[0].kind == "discovery"
+        assert targets[0].priority_class == "foreground"
 
 
 def test_settings_rejects_unknown_and_secret_keys():
