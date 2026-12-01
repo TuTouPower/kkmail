@@ -226,6 +226,62 @@ def validate_hostname_syntax(host: str) -> str:
     return cleaned
 
 
+def _parse_url_parts(url: str) -> SplitResult:
+    """Validate URL is a non-empty string and split it into components."""
+    if not isinstance(url, str):
+        raise NetworkSecurityError("URL must be a string")
+    trimmed = url.strip()
+    if not trimmed:
+        raise NetworkSecurityError("URL is empty")
+    try:
+        return urlsplit(trimmed)
+    except ValueError as exc:
+        raise NetworkSecurityError(f"invalid URL: {exc}") from exc
+
+
+def _validate_url_scheme_and_auth(parts: SplitResult) -> None:
+    """Ensure the URL uses http/https and carries no userinfo credentials."""
+    if parts.scheme.lower() not in ("http", "https"):
+        raise NetworkSecurityError(
+            f"Unsupported URL scheme {parts.scheme!r}; only http and https are allowed"
+        )
+    if parts.username is not None or parts.password is not None:
+        raise NetworkSecurityError("URL userinfo credentials are not allowed")
+
+
+def _validate_url_host_and_port(parts: SplitResult) -> str:
+    """Validate URL host syntax and optional TCP port range, returning cleaned host."""
+    host = parts.hostname or ""
+    if not host:
+        raise NetworkSecurityError("URL host is missing")
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise NetworkSecurityError(f"invalid URL port: {exc}") from exc
+    if port is not None and not 1 <= port <= 65535:
+        raise NetworkSecurityError(f"URL port out of range: {port}")
+    return validate_hostname_syntax(host)
+
+
+def _enforce_public_host_syntax(
+    host: str,
+    cleaned: str,
+    *,
+    policy: OutboundSecurityPolicy | None,
+    reject_private_syntax: bool,
+) -> None:
+    """Reject syntactically private/loopback targets when required by policy."""
+    if not reject_private_syntax:
+        return
+    active_policy = policy or OutboundSecurityPolicy.from_config()
+    if active_policy.allow_private_hosts:
+        return
+    if is_syntactic_private_host(cleaned, allow_cidrs=active_policy.allow_cidrs):
+        raise NetworkSecurityError(
+            f"target host {host!r} is a private or loopback address (SSRF protection)"
+        )
+
+
 def validate_http_url(
     url: str,
     *,
@@ -238,39 +294,15 @@ def validate_http_url(
     (by default) syntactically private/loopback targets. Address-level policy is
     enforced again at dial time; this function never opens a socket.
     """
-    if not isinstance(url, str):
-        raise NetworkSecurityError("URL must be a string")
-    trimmed = url.strip()
-    if not trimmed:
-        raise NetworkSecurityError("URL is empty")
-    try:
-        parts = urlsplit(trimmed)
-    except ValueError as exc:
-        raise NetworkSecurityError(f"invalid URL: {exc}") from exc
-    scheme = parts.scheme.lower()
-    if scheme not in ("http", "https"):
-        raise NetworkSecurityError(f"unsupported URL scheme {parts.scheme!r}; only http and https are allowed")
-    if parts.username is not None or parts.password is not None:
-        raise NetworkSecurityError("URL userinfo credentials are not allowed")
-    host = parts.hostname or ""
-    if not host:
-        raise NetworkSecurityError("URL host is missing")
-    try:
-        port = parts.port
-    except ValueError as exc:
-        raise NetworkSecurityError(f"invalid URL port: {exc}") from exc
-    if port is not None and not 1 <= port <= 65535:
-        raise NetworkSecurityError(f"URL port out of range: {port}")
-    cleaned = validate_hostname_syntax(host)
-    active_policy = policy or OutboundSecurityPolicy.from_config()
-    if (
-        reject_private_syntax
-        and not active_policy.allow_private_hosts
-        and is_syntactic_private_host(cleaned, allow_cidrs=active_policy.allow_cidrs)
-    ):
-        raise NetworkSecurityError(
-            f"target host {host!r} is a private or loopback address (SSRF protection)"
-        )
+    parts = _parse_url_parts(url)
+    _validate_url_scheme_and_auth(parts)
+    cleaned = _validate_url_host_and_port(parts)
+    _enforce_public_host_syntax(
+        parts.hostname or "",
+        cleaned,
+        policy=policy,
+        reject_private_syntax=reject_private_syntax,
+    )
     return parts
 
 

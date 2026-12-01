@@ -74,8 +74,11 @@ def is_safe_ip(ip_obj: Any) -> bool:
     return _net_is_safe_ip(ip_obj, allow_cidrs=OutboundSecurityPolicy.from_config().allow_cidrs)
 
 
+_STANDARD_SCHEME_PORTS: dict[str, int] = {"http": 80, "https": 443}
+
+
 def validate_remote_url(raw_url: str) -> urllib.parse.SplitResult:
-    """Validate remote URL for scheme, ports, credentials and length."""
+    """Validate remote URL for scheme, standard ports, credentials and length."""
     if not raw_url or not isinstance(raw_url, str):
         raise SSRFSecurityError("URL is required")
 
@@ -84,33 +87,16 @@ def validate_remote_url(raw_url: str) -> urllib.parse.SplitResult:
         raise SSRFSecurityError(f"URL exceeds max length of {MAX_URL_LENGTH}")
 
     try:
-        parts = urllib.parse.urlsplit(trimmed)
-    except ValueError as exc:
-        raise SSRFSecurityError(f"invalid URL: {exc}") from exc
-    scheme = parts.scheme.lower()
-    if scheme not in ("http", "https"):
-        raise SSRFSecurityError(f"Unsupported URL scheme: {parts.scheme!r}")
-
-    if parts.username or parts.password:
-        raise SSRFSecurityError("URL userinfo credentials are not allowed")
-
-    if not parts.hostname:
-        raise SSRFSecurityError("URL host is missing")
-
-    try:
-        port = parts.port
-    except ValueError as exc:
-        raise SSRFSecurityError(f"invalid URL port: {exc}") from exc
-    if port is not None:
-        if scheme == "http" and port != 80:
-            raise SSRFSecurityError(f"Non-standard HTTP port {port} is not allowed")
-        if scheme == "https" and port != 443:
-            raise SSRFSecurityError(f"Non-standard HTTPS port {port} is not allowed")
-
-    try:
-        validate_http_url(trimmed, policy=OutboundSecurityPolicy.from_config())
+        parts = validate_http_url(trimmed, policy=OutboundSecurityPolicy.from_config())
     except NetworkSecurityError as exc:
         raise SSRFSecurityError(str(exc)) from exc
+
+    scheme = parts.scheme.lower()
+    expected_port = _STANDARD_SCHEME_PORTS[scheme]
+    if parts.port is not None and parts.port != expected_port:
+        raise SSRFSecurityError(
+            f"Non-standard {scheme.upper()} port {parts.port} is not allowed"
+        )
     return parts
 
 
