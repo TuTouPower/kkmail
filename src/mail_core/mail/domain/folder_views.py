@@ -9,6 +9,11 @@ VIEW = "view"
 
 VIEW_ROLES = frozenset({FolderRole.ALL.value, FolderRole.IMPORTANT.value})
 
+GMAIL_EMAIL_DOMAINS = frozenset({"gmail.com", "googlemail.com"})
+GMAIL_IMAP_HOSTS = frozenset(
+    {"imap.gmail.com", "imap.googlemail.com", "gmail.com", "googlemail.com"}
+)
+
 # Built-in system roles eligible for 1-to-1 identity rebinding when a remote
 # server changes display language / localized path for the same logical folder.
 REBINDABLE_SYSTEM_ROLES = frozenset(
@@ -42,10 +47,35 @@ IMPORTANT_VIEW_REMOTE_IDS = frozenset(
 EXCLUDED_FROM_ALL_VIEW_ROLES = frozenset({FolderRole.TRASH.value, FolderRole.JUNK.value, "spam"})
 
 
+def gmail_config_host(config: object) -> str:
+    """Effective IMAP host from account config (``imap_host`` wins over ``host``)."""
+    if not isinstance(config, dict):
+        return ""
+    raw = config.get("imap_host")
+    if not isinstance(raw, str) or not raw.strip():
+        raw = config.get("host") or ""
+    return str(raw).strip().lower().rstrip(".")
+
+
+def is_gmail_email(email: object) -> bool:
+    value = str(email or "").strip().lower()
+    if "@" not in value:
+        return False
+    return value.rsplit("@", 1)[1].rstrip(".") in GMAIL_EMAIL_DOMAINS
+
+
+def is_gmail_config(config: object) -> bool:
+    return gmail_config_host(config) in GMAIL_IMAP_HOSTS
+
+
 def is_gmail_account(account: object) -> bool:
-    email = str(getattr(account, "email", "")).lower()
+    """Single Gmail identity boundary: exact email domain or exact IMAP host.
+
+    A host substring (``notgmail.example.com``) must never identify an account
+    as Gmail. Runtime discovery, migrations and backfill share this module.
+    """
     config = getattr(account, "config", None) or {}
-    return email.endswith(("@gmail.com", "@googlemail.com")) or "gmail" in str(config.get("imap_host", "")).lower()
+    return is_gmail_email(getattr(account, "email", "")) or is_gmail_config(config)
 
 
 def is_gmail_view(role: str, remote_id: str) -> bool:

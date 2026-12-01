@@ -6,12 +6,12 @@ kkmail 的核心领域概念与数据实体术语表。各层代码、数据迁�
 
 |概念 (English)|对应模型 / 数据库表|业务定义与生命周期说明|
 |:---|:---|:---|
-|**Account**|`accounts`|邮件账户实体。包含邮箱、提供商 (`imap`/`graph`/`memory`/`stub`，与后端 `AllowedProvider` 对齐)、关联凭据引用 (`credential_ref`)、配置项与同步状态；`config.patrol_cooldown_until` 持有巡检账号级冷却（t095，与 `connectivity_state` 正交，后台传输失败隔离不污染账号健康）。|
+|**Account**|`accounts`|邮件账户实体。包含邮箱、提供商 (`imap`/`graph`/`memory`/`stub`，与后端 `AllowedProvider` 对齐)、关联凭据引用 (`credential_ref`)、配置项与同步状态；`config.patrol_cooldown_until` 持有巡检账号级冷却（t095，与 `connectivity_state` 正交，后台传输失败隔离不污染账号健康）；`label_backfill_completed_at` 与 `label_backfill_version` 共同表达 Gmail 标签回填完成状态，版本不匹配即视为未完成并重跑（t109）。|
 |**AccountGroup**|`account_groups`|账户分组。允许用户将多个邮箱归类整理，支持颜色与聚合展示。|
 |**Folder**|`folders`|邮件文件夹/标签。通过正交三轴建模：`kind`（`container` 物理同步单元 / `view` 只读派生投影）、`selectable`（布尔，IMAP `\Noselect` 为 `false`）与 `remote_state`（`active` / `missing`）；维护标准 `role`（`inbox`, `sent`, `drafts`, `trash`, `junk`, `archive`, `all`, `flagged`, `important`, `other`）。|
 |**FolderStats**|`folder_stats`|文件夹聚合统计。维护总邮件数 (`total_count`) 与未读邮件数 (`unread_count`)，由数据库事务/对账即时维护。|
 |**Message**|`messages`|逻辑邮件主体元数据。包含账户、远端 ID、主题、发件人、收发时间、`is_read`、`is_flagged`、附件标识等。|
-|**MessageLocation**|`message_locations`|邮件与文件夹的关联位置。一封邮件可存在于多个文件夹（如 Gmail 多标签），维护对应文件夹下的 UID。|
+|**MessageLocation**|`message_locations`|邮件与文件夹的关联位置。一封邮件可存在于多个物理目录，维护对应目录下的 UID；`kind="view"` 的派生视图成员是 `X-GM-LABELS` 完整标签快照的投影，不是只增缓存：快照缺失/截断时保留，明确空快照清除，出现标签即创建。消息只有在至少一个物理容器位置存在时才保留（t109）。|
 |**MessageBody**|`message_bodies`|邮件正文解析产物。独立存储从 raw MIME 中提取出的 `text_plain` 与 `text_html`。|
 |**Attachment**|`attachments`|邮件附件实体。提取自 MIME multipart，独立关联 `blob_id`，记录文件名、MIME 类型与字节大小。|
 |**MessageBlob**|`message_blobs`|加密内容寻址二进制块。存储 raw MIME 邮件原文或独立附件 payload，通过 SHA-256 哈希去重。|

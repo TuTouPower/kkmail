@@ -17,7 +17,9 @@ def test_parse_gm_labels_handles_special_and_quoted_labels():
         "Work Stuff",
         "\\Inbox",
     )
-    assert _parse_gm_labels("1 (UID 1 FLAGS ())") == ()
+    assert _parse_gm_labels("1 (UID 1 FLAGS ())") is None
+    assert _parse_gm_labels("1 (UID 1 FLAGS () X-GM-LABELS ())") == ()
+    assert _parse_gm_labels('1 (UID 1 X-GM-LABELS (\\Important "Work Stuff"') is None
 
 
 def test_has_gm_labels_uses_capability_without_raising():
@@ -86,3 +88,34 @@ def test_fetch_metadata_page_requests_and_parses_labels():
     page = provider.fetch_metadata_page("INBOX", None)
     assert "X-GM-LABELS" in client.fetch_fields[0]
     assert page.items[0].labels == ("\\Important",)
+
+
+class _FakeDeltaClient:
+    def __init__(self, response: bytes):
+        self.response = response
+        self.fetch_fields: list[str] = []
+
+    def capability(self):
+        return "OK", [b"IMAP4rev1 X-GM-EXT-1"]
+
+    def uid(self, command, *args):
+        assert command == "FETCH"
+        self.fetch_fields.append(str(args[1]))
+        return "OK", [self.response]
+
+
+def test_old_uid_flag_fetch_requests_labels_and_carries_snapshot():
+    client = _FakeDeltaClient(
+        b'7 (UID 7 FLAGS (\\Seen) X-GM-LABELS ())'
+    )
+    provider = ImapProvider(host="h", port=993, username="u", password="p")
+    changes = provider._fetch_flags_for_uids(client, "INBOX", 5, [7])
+    assert client.fetch_fields == ["(FLAGS UID X-GM-LABELS)"]
+    assert changes[0].flags == {"is_read": True, "is_flagged": False, "labels": ()}
+
+
+def test_old_uid_flag_fetch_preserves_membership_when_labels_absent():
+    client = _FakeDeltaClient(b"7 (UID 7 FLAGS (\\Seen))")
+    provider = ImapProvider(host="h", port=993, username="u", password="p")
+    changes = provider._fetch_flags_for_uids(client, "INBOX", 5, [7])
+    assert changes[0].flags == {"is_read": True, "is_flagged": False}

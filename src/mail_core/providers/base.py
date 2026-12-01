@@ -41,8 +41,10 @@ class RemoteMessageMeta:
     cc_addresses: tuple[str, ...] = ()
     in_reply_to: str | None = None
     references: str | None = None
-    # Gmail X-GM-LABELS captured during normal metadata fetch (empty when unsupported).
-    labels: tuple[str, ...] = ()
+    # Gmail X-GM-LABELS snapshot. Tri-state: None = not supplied/truncated
+    # (preserve current membership), () = explicit empty snapshot (clear),
+    # non-empty tuple = complete snapshot (replace membership).
+    labels: tuple[str, ...] | None = None
     # None denotes a complete snapshot; partial projections name supplied fields.
     supplied_fields: frozenset[str] | None = None
 

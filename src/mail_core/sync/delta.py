@@ -50,7 +50,17 @@ from mail_core.sync.leases import (
     release_lease,
 )
 from mail_core.mail.storage.folder_stats import recompute_folder_stats
-from mail_core.sync.metadata import messages_upserted_event, upsert_messages
+from mail_core.mail.storage.message_lifecycle import (
+    delete_message_and_emit_removed,
+    has_physical_location,
+    remaining_locations,
+)
+from mail_core.sync.metadata import (
+    load_label_view_folders,
+    messages_upserted_event,
+    sync_label_view_memberships,
+    upsert_messages,
+)
 from mail_core.search.index import upsert_message_search
 from mail_core.threading.rules import assign_thread_for_message
 from mail_core.sync.retention import (
@@ -67,20 +77,23 @@ log = logging.getLogger("mail_core.sync.delta")
 
 
 def _flag_patch_values(change: DeltaChange) -> dict[str, object]:
-    # A366: a flag patch may only carry is_read / is_flagged. Arbitrary
-    # keys must be dropped here — downstream they are merged into a
-    # RemoteMessageMeta via replace(**flags), where an unknown key would
-    # raise TypeError and kill the whole delta page.
+    # A366: a flag patch may carry is_read / is_flagged plus a complete
+    # labels snapshot. Arbitrary keys must be dropped here — downstream
+    # they are merged into a RemoteMessageMeta via replace(**flags), where
+    # an unknown key would raise TypeError and kill the whole delta page.
     flags = {
         name: value
         for name, value in dict(change.flags or {}).items()
-        if name in ("is_read", "is_flagged")
+        if name in ("is_read", "is_flagged", "labels") and value is not None
     }
-    if not flags and change.meta is not None:
-        for field_name in ("is_read", "is_flagged"):
-            value = getattr(change.meta, field_name)
-            if value is not None:
-                flags[field_name] = value
+    if change.meta is not None:
+        if not flags:
+            for field_name in ("is_read", "is_flagged"):
+                value = getattr(change.meta, field_name)
+                if value is not None:
+                    flags[field_name] = value
+        if "labels" not in flags and change.meta.labels is not None:
+            flags["labels"] = change.meta.labels
     return flags
 
 
@@ -90,8 +103,9 @@ def _apply_flag_patches(
     account_id: uuid.UUID,
     folder_id: uuid.UUID,
     changes: list,
+    label_view_folders: dict[str, uuid.UUID] | None = None,
 ) -> tuple[int, list[uuid.UUID]]:
-    """Patch is_read / is_flagged only — never upsert stub meta that wipes subject/from."""
+    """Patch flags and complete label snapshots — never upsert stub meta that wipes subject/from."""
     from mail_core.sync.remote_push import get_unconverged_field_intents
 
     patches: list[tuple[str, dict]] = []
@@ -114,6 +128,19 @@ def _apply_flag_patches(
             )
         )
     }
+    label_view_map = label_view_folders or {}
+    view_locs: dict[tuple[uuid.UUID, uuid.UUID], MessageLocation] = {}
+    if label_view_map and any("labels" in flags for _rid, flags in patches):
+        view_ids = set(label_view_map.values())
+        message_ids = [message.id for message in messages.values()]
+        if message_ids:
+            for loc in session.scalars(
+                select(MessageLocation).where(
+                    MessageLocation.folder_id.in_(view_ids),
+                    MessageLocation.message_id.in_(message_ids),
+                )
+            ):
+                view_locs[(loc.message_id, loc.folder_id)] = loc
 
     touched: list[uuid.UUID] = []
     flagged = 0
@@ -122,6 +149,17 @@ def _apply_flag_patches(
         if msg is None:
             continue
         changed = False
+        labels = flags.get("labels")
+        if labels is not None and label_view_map:
+            view_added, view_removed = sync_label_view_memberships(
+                session,
+                message_id=msg.id,
+                labels=tuple(labels),
+                label_view_folders=label_view_map,
+                view_locs=view_locs,
+            )
+            if view_added or view_removed:
+                changed = True
         if "is_read" in flags:
             want = bool(flags["is_read"])
             if remote_id in intents and "is_read" in intents[remote_id]:
@@ -165,6 +203,13 @@ def apply_delta_page(
     page: DeltaPage,
 ) -> DeltaApplyResult:
     assert_fencing(session, account_id=account_id, fencing_token=fencing_token)
+    label_view_map: dict[str, uuid.UUID] = {}
+    if any(
+        (change.kind == "upsert" and change.meta is not None and change.meta.labels is not None)
+        or (change.kind == "flag" and "labels" in _flag_patch_values(change))
+        for change in page.changes
+    ):
+        label_view_map = load_label_view_folders(session, account_id)
     upserted = deleted = flagged = 0
     # Coalesce supplied fields in response order; a delete discards earlier patches.
     last_kind = {c.remote_id: c.kind for c in page.changes}
@@ -208,7 +253,13 @@ def apply_delta_page(
             merged[rid] = newer
     upserts = [DeltaChange(kind="upsert", remote_id=rid, meta=meta) for rid, meta in merged.items() if last_kind[rid] != "delete"]
     flag_changes = [DeltaChange(kind="flag", remote_id=rid, flags=flags) for rid, flags in pending_flags.items() if last_kind[rid] != "delete"]
-    outcomes = upsert_messages(session, account_id=account_id, folder_id=folder_id, metas=[c.meta for c in upserts])
+    outcomes = upsert_messages(
+        session,
+        account_id=account_id,
+        folder_id=folder_id,
+        metas=[c.meta for c in upserts],
+        label_view_folders=label_view_map,
+    )
     touched: list[uuid.UUID] = []
     message_event_ids: list[uuid.UUID] = []
     for o, change in zip(outcomes, upserts):
@@ -236,14 +287,48 @@ def apply_delta_page(
             if assignment.thread_id != previous_thread_id:
                 message_event_ids.append(o.message.id)
     flag_count, flag_touched = _apply_flag_patches(
-        session, account_id=account_id, folder_id=folder_id, changes=flag_changes
+        session,
+        account_id=account_id,
+        folder_id=folder_id,
+        changes=flag_changes,
+        label_view_folders=label_view_map,
     )
     flagged = flag_count
+    orphan_removed_folders: set[uuid.UUID] = set()
+    label_touched_remote_ids = {
+        change.remote_id
+        for change in flag_changes
+        if _flag_patch_values(change).get("labels") is not None
+    }
+    if flag_touched and label_touched_remote_ids:
+        remaining_after_flag = remaining_locations(session, flag_touched)
+        survivors: list[uuid.UUID] = []
+        for message_id in flag_touched:
+            message = session.get(Message, message_id)
+            if (
+                message is not None
+                and message.remote_id in label_touched_remote_ids
+                and not has_physical_location(remaining_after_flag.get(message_id, []))
+            ):
+                orphan_removed_folders.update(
+                    delete_message_and_emit_removed(
+                        session, account_id=account_id, message=message
+                    )
+                )
+                deleted += 1
+                flagged -= 1
+                continue
+            survivors.append(message_id)
+        flag_touched = survivors
     touched.extend(flag_touched)
     message_event_ids.extend(flag_touched)
     if message_event_ids:
         session.add(messages_upserted_event(account_id, folder_id, list(dict.fromkeys(message_event_ids))))
+    view_membership_changed = any(getattr(o, "view_membership_changed", False) for o in outcomes) or any(
+        "labels" in flags for flags in pending_flags.values()
+    )
     location_removed_count = 0
+    removed_folder_ids: set[uuid.UUID] = set(orphan_removed_folders)
     for change in page.changes:
         if change.kind in ("upsert", "flag"):
             continue
@@ -264,16 +349,13 @@ def apply_delta_page(
                 session.delete(loc)
                 session.flush()
                 location_removed_count += 1
-            remaining = session.scalar(select(MessageLocation).where(MessageLocation.message_id == msg.id))
-            if remaining is None:
-                session.add(
-                    OutboxEvent(
-                        event_type=OutboxEventType.MESSAGE_REMOVED.value,
-                        account_id=account_id,
-                        payload={"message_id": str(msg.id), "remote_id": change.remote_id},
+            remaining = remaining_locations(session, [msg.id]).get(msg.id, [])
+            if not has_physical_location(remaining):
+                removed_folder_ids.update(
+                    delete_message_and_emit_removed(
+                        session, account_id=account_id, message=msg
                     )
                 )
-                session.delete(msg)
                 deleted += 1
             elif loc is not None:
                 session.add(
@@ -283,7 +365,14 @@ def apply_delta_page(
                         payload={"folder_id": str(folder_id), "message_ids": [str(msg.id)]},
                     )
                 )
-    dirty_folder_ids = {folder_id} if (touched or deleted or location_removed_count > 0) else set()
+    dirty_folder_ids = (
+        {folder_id}
+        if (touched or deleted or location_removed_count > 0 or view_membership_changed)
+        else set()
+    )
+    dirty_folder_ids.update(removed_folder_ids)
+    if view_membership_changed:
+        dirty_folder_ids.update(label_view_map.values())
     if touched:
         shared_folders = session.scalars(
             select(MessageLocation.folder_id).where(MessageLocation.message_id.in_(touched))

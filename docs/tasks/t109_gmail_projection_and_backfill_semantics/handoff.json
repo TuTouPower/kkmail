@@ -1,0 +1,15 @@
+{
+  "tid": "t109",
+  "attempt": 1,
+  "execution_id": "1934aca85b7d42b3b412a6d9a1b0a064",
+  "status": "done",
+  "branch": "t109_gmail_projection_and_backfill_semantics",
+  "base_sha": "4846e00d7d77a0b09a0c6122b0fdaceb457760e8",
+  "spec_source_sha": "4846e00d7d77a0b09a0c6122b0fdaceb457760e8",
+  "tests": "`scripts/run-mail-core-tests.sh run`（并发会话隔离到 compose project `kkmail_test_t109`，端口 15437/1145；临时运行器补丁已恢复）最终 2514 passed, 2 skipped（`/dev/shm` 不可写、Electron OAuth 显式模式）；`test_cmd` 模板 389 passed/1 skipped、前端 661 passed + tsc/build、桌面通过、敏感扫描 0 违规",
+  "blackbox": "`npm --prefix src/frontend run test:e2e` 29 passed",
+  "review": "见 Review 处置（Round 1 important 已修，Round 2/3/4 minor 已修或撤回，Round 5 f010 撤回理由已登记，最终 review PASS）",
+  "review_scope": "421edd7f88b0e9ae",
+  "pending": [],
+  "findings": []
+}

@@ -6,7 +6,7 @@ import uuid
 from types import SimpleNamespace
 
 from mail_core.mail.domain.enums import FolderRemoteState
-from mail_core.mail.domain.folder_views import CONTAINER, VIEW
+from mail_core.mail.domain.folder_views import CONTAINER, VIEW, is_gmail_account
 from mail_core.mail.storage.models import Account, Folder
 from mail_core.providers.base import RemoteFolder
 from mail_core.sync import engine
@@ -128,3 +128,48 @@ def test_exact_virtual_labels_become_idle_views_without_jobs(monkeypatch):
         assert folder.kind == VIEW, folder.remote_id
         assert folder.remote_state == FolderRemoteState.ACTIVE.value, folder.remote_id
     assert harness.enqueued == []
+
+
+def test_gmail_identity_uses_exact_host_or_domain_not_substring():
+    assert is_gmail_account(SimpleNamespace(email="user@gmail.com", config={}))
+    assert is_gmail_account(SimpleNamespace(email="user@googlemail.com", config={}))
+    assert is_gmail_account(
+        SimpleNamespace(email="user@workspace.example", config={"host": "imap.gmail.com"})
+    )
+    assert is_gmail_account(
+        SimpleNamespace(email="user@workspace.example", config={"imap_host": "IMAP.GMAIL.COM."})
+    )
+    assert is_gmail_account(
+        SimpleNamespace(email="user@workspace.example", config={"host": " imap.gmail.com "})
+    )
+    assert not is_gmail_account(
+        SimpleNamespace(email="user@workspace.example", config={"host": "notgmail.example.com"})
+    )
+    assert not is_gmail_account(
+        SimpleNamespace(email="user@example.com", config={"imap_host": "imap.notgmail.example.com"})
+    )
+
+
+def test_host_only_gmail_account_discovers_aggregate_labels_as_views(monkeypatch):
+    account = SimpleNamespace(
+        id=uuid.uuid4(),
+        email="workspace-user@corp.example",
+        provider="imap",
+        credential_ref="ref",
+        config={"host": "imap.gmail.com"},
+        sync_enabled=True,
+        credential_state="valid",
+        connectivity_state="connected",
+        sync_activity="idle",
+    )
+    remote = [
+        RemoteFolder("[Gmail]/All Mail", "[Gmail]/All Mail", role="all", selectable=True),
+        RemoteFolder("[Gmail]/Important", "[Gmail]/Important", role="important", selectable=True),
+        RemoteFolder("INBOX", "INBOX", role="inbox", selectable=True),
+    ]
+    harness = _Harness(account, [], remote)
+    assert _run(monkeypatch, harness)["status"] == "ok"
+    by_remote = {folder.remote_id: folder for folder in harness.folders}
+    assert by_remote["[Gmail]/All Mail"].kind == VIEW
+    assert by_remote["[Gmail]/Important"].kind == VIEW
+    assert by_remote["INBOX"].kind == CONTAINER

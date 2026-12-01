@@ -79,3 +79,39 @@ def test_invalid_account_id_reports_argument_error(monkeypatch):
 
 def test_maintenance_lease_ttl_covers_slow_gmail_pages():
     assert label_backfill.LEASE_TTL >= timedelta(minutes=5)
+
+
+def test_legacy_completion_record_without_algorithm_version_reruns(monkeypatch):
+    from datetime import datetime, timezone
+
+    target = SimpleNamespace(
+        id=TARGET,
+        email="cli@gmail.com",
+        config={},
+        label_backfill_completed_at=datetime.now(timezone.utc),
+        label_backfill_version=None,
+    )
+
+    class _LegacySession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def get(self, _model, _key):
+            return target
+
+    monkeypatch.setattr(db_session, "get_session_factory", lambda: lambda: _LegacySession())
+    calls = []
+    monkeypatch.setattr(
+        label_backfill,
+        "backfill_account",
+        lambda Session, account_id, *, force=False: (
+            calls.append((account_id, force)) or BackfillResult(account_id, "completed")
+        ),
+    )
+    assert _run_label_backfill(
+        SimpleNamespace(account_id=str(TARGET), force=False), _parser()
+    ) == 0
+    assert calls == [(TARGET, False)]

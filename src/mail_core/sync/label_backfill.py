@@ -1,9 +1,11 @@
 """One-shot backfill of historical Gmail ``\\Important`` label membership.
 
-Regular incremental sync fetches flags only, so messages ingested before
-label-aware metadata FETCH never acquired their view location. This module
-replays metadata pages through the same provider/parser/upsert path as normal
-sync, but writes no checkpoints and never creates duplicate messages.
+Historical incremental sync fetched flags only, so messages ingested before
+label-aware metadata FETCH never acquired their view location. Current delta
+flag FETCH reads ``X-GM-LABELS`` again; this module remains the repair path
+for data collected before that contract. It replays metadata pages through the
+same provider/parser/upsert path as normal sync, but writes no checkpoints and
+never creates duplicate messages.
 """
 
 from __future__ import annotations
@@ -41,6 +43,16 @@ LOG = logging.getLogger("mail_core.label_backfill")
 LEASE_TTL = timedelta(minutes=30)
 OWNER_PREFIX = "label-backfill"
 FETCH_ATTEMPTS = 3
+# Increment when the membership projection algorithm changes. Completion
+# records without this exact version are treated as incomplete and rerun.
+LABEL_BACKFILL_ALGORITHM_VERSION = 1
+
+
+def is_label_backfill_complete(account: object) -> bool:
+    return (
+        getattr(account, "label_backfill_completed_at", None) is not None
+        and getattr(account, "label_backfill_version", None) == LABEL_BACKFILL_ALGORITHM_VERSION
+    )
 
 
 def _fetch_page(provider: Any, remote_id: str, cursor: dict | None) -> Any:
@@ -91,7 +103,7 @@ def backfill_account(
             return BackfillResult(account_id, "account_not_found")
         if not is_gmail_account(account):
             return BackfillResult(account_id, "skipped_not_gmail")
-        if account.label_backfill_completed_at is not None and not force:
+        if is_label_backfill_complete(account) and not force:
             return BackfillResult(account_id, "skipped_completed")
         view_id = _important_view_id(session, account_id)
         if view_id is None:
@@ -114,6 +126,10 @@ def backfill_account(
             provider = provider_factory(
                 account, store or get_credential_store(), traffic_class=traffic_class
             )
+            # A run in progress is not complete: keep the historical timestamp
+            # for audit but invalidate the algorithm version until every
+            # target folder succeeds.
+            account.label_backfill_version = None
             session.commit()
         except LeaseBusy:
             session.rollback()
@@ -158,12 +174,20 @@ def backfill_account(
                     remote_id,
                     exc,
                 )
+        if failed_folders:
+            return BackfillResult(
+                account_id,
+                "failed",
+                len(folders),
+                upserted,
+                f"failed_folders={failed_folders}",
+            )
         with session_factory() as session:
             done = session.get(Account, account_id)
             done.label_backfill_completed_at = datetime.now(timezone.utc)
+            done.label_backfill_version = LABEL_BACKFILL_ALGORITHM_VERSION
             session.commit()
-        detail = f"failed_folders={failed_folders}" if failed_folders else ""
-        return BackfillResult(account_id, "completed", len(folders), upserted, detail)
+        return BackfillResult(account_id, "completed", len(folders), upserted)
     except Exception as exc:
         LOG.warning("label backfill failed account=%s: %s", account_id, exc)
         return BackfillResult(account_id, "failed", len(folders), upserted, str(exc))

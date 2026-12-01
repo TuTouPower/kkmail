@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,8 +19,9 @@ from sqlalchemy.pool import NullPool
 
 from mail_core.db.baseline import CURRENT_HEAD_REVISION
 from mail_core.db.session import get_session_factory
+from mail_core.mail.application.queries import unified_inbox
 from mail_core.mail.application.sync_requests import create_sync_request
-from mail_core.mail.domain.enums import ExecutionOrigin, FolderRole, JobType
+from mail_core.mail.domain.enums import ExecutionOrigin, FolderRemoteState, FolderRole, JobType
 from mail_core.mail.domain.folder_views import CONTAINER, VIEW
 from mail_core.mail.storage.models import (
     Account,
@@ -36,7 +37,7 @@ from mail_core.mail.storage.models import (
 )
 from mail_core.providers.base import RemoteFolder
 from mail_core.providers.imap import ImapProvider, format_imap_remote_id, parse_imap_remote_id
-from mail_core.sync import engine, reconcile as reconcile_mod
+from mail_core.sync import acquire_lease, apply_delta_page, engine, reconcile as reconcile_mod
 
 ROOT = Path(__file__).resolve().parents[2]
 ALEMBIC_INI = str(ROOT / "src/mail_core/db/alembic.ini")
@@ -488,3 +489,257 @@ def test_ac003_rebind_patrol_delta_view_disappearance_and_revive(monkeypatch):
         all_jobs = [j for j in step3_jobs if str(all_id) in (j.dedupe_key or "") or (j.payload or {}).get("folder_id") == str(all_id)]
         assert any(j.job_type == JobType.SYNC_FOLDER_METADATA.value for j in custom_jobs)
         assert all_jobs == []
+
+
+def _t109_account_with_folders(Session):
+    session = Session()
+    account = Account(email=f"t109-{uuid.uuid4().hex[:8]}@gmail.com", provider="imap")
+    session.add(account)
+    session.flush()
+    inbox = Folder(
+        account_id=account.id,
+        remote_id="INBOX",
+        name="INBOX",
+        role="inbox",
+        kind=CONTAINER,
+        remote_state=FolderRemoteState.ACTIVE.value,
+    )
+    archive = Folder(
+        account_id=account.id,
+        remote_id="Archive",
+        name="Archive",
+        role="archive",
+        kind=CONTAINER,
+        remote_state=FolderRemoteState.ACTIVE.value,
+    )
+    important = Folder(
+        account_id=account.id,
+        remote_id="[Gmail]/Important",
+        name="Important",
+        role="important",
+        kind=VIEW,
+        remote_state=FolderRemoteState.ACTIVE.value,
+    )
+    all_mail = Folder(
+        account_id=account.id,
+        remote_id="[Gmail]/All Mail",
+        name="All Mail",
+        role="all",
+        kind=VIEW,
+        remote_state=FolderRemoteState.ACTIVE.value,
+    )
+    session.add_all([inbox, archive, important, all_mail])
+    session.flush()
+    return session, account, inbox, archive, important, all_mail
+
+
+@pytestmark_db
+def test_t109_delta_delete_removes_message_when_only_view_location_remains():
+    from mail_core.mail.storage.models import OutboxEvent
+    from mail_core.providers.base import DeltaChange, DeltaPage
+    from mail_core.sync import apply_delta_page
+
+    Session = get_session_factory()
+    session, account, inbox, _archive, important, all_mail = _t109_account_with_folders(Session)
+    with session:
+        message = Message(
+            account_id=account.id,
+            remote_id="t109-view-only",
+            subject="View only",
+            from_address="sender@example.test",
+        )
+        session.add(message)
+        session.flush()
+        session.add_all(
+            [
+                MessageLocation(message_id=message.id, folder_id=inbox.id, uid=1),
+                MessageLocation(message_id=message.id, folder_id=important.id),
+            ]
+        )
+        lease = acquire_lease(
+            session,
+            account_id=account.id,
+            owner_id="w-t109-delta",
+            ttl=timedelta(minutes=5),
+        )
+        apply_delta_page(
+            session,
+            account_id=account.id,
+            folder_id=inbox.id,
+            fencing_token=lease.fencing_token,
+            page=DeltaPage(
+                changes=[DeltaChange(kind="delete", remote_id="t109-view-only")],
+                next_cursor={"uid_next": 2},
+                exhausted=True,
+            ),
+        )
+        session.flush()
+        assert session.get(Message, message.id) is None
+        assert list(
+            session.scalars(
+                select(MessageLocation).where(MessageLocation.message_id == message.id)
+            )
+        ) == []
+        assert session.scalar(
+            select(OutboxEvent.id).where(
+                OutboxEvent.event_type == "message.removed",
+                OutboxEvent.payload["message_id"].astext == str(message.id),
+            )
+        ) is not None
+        assert unified_inbox(session, folder_id=important.id).items == []
+        assert unified_inbox(session, folder_id=all_mail.id).items == []
+
+
+@pytestmark_db
+def test_t109_delta_delete_keeps_message_with_another_physical_location():
+    from mail_core.providers.base import DeltaChange, DeltaPage
+    from mail_core.sync import apply_delta_page
+
+    Session = get_session_factory()
+    session, account, inbox, archive, important, _all_mail = _t109_account_with_folders(Session)
+    with session:
+        message = Message(
+            account_id=account.id,
+            remote_id="t109-multi-physical",
+            subject="Multi physical",
+            from_address="sender@example.test",
+        )
+        session.add(message)
+        session.flush()
+        session.add_all(
+            [
+                MessageLocation(message_id=message.id, folder_id=inbox.id, uid=1),
+                MessageLocation(message_id=message.id, folder_id=archive.id, uid=9),
+                MessageLocation(message_id=message.id, folder_id=important.id),
+            ]
+        )
+        lease = acquire_lease(
+            session,
+            account_id=account.id,
+            owner_id="w-t109-delta-keep",
+            ttl=timedelta(minutes=5),
+        )
+        apply_delta_page(
+            session,
+            account_id=account.id,
+            folder_id=inbox.id,
+            fencing_token=lease.fencing_token,
+            page=DeltaPage(
+                changes=[DeltaChange(kind="delete", remote_id="t109-multi-physical")],
+                next_cursor={"uid_next": 2},
+                exhausted=True,
+            ),
+        )
+        session.flush()
+        assert session.get(Message, message.id) is not None
+        assert session.scalar(
+            select(MessageLocation.id).where(
+                MessageLocation.message_id == message.id,
+                MessageLocation.folder_id == archive.id,
+            )
+        ) is not None
+        assert session.scalar(
+            select(MessageLocation.id).where(
+                MessageLocation.message_id == message.id,
+                MessageLocation.folder_id == important.id,
+            )
+        ) is not None
+
+
+@pytestmark_db
+def test_t109_reconcile_cleans_pre_upgrade_view_only_messages(monkeypatch):
+    from mail_core.mail.storage.models import OutboxEvent
+
+    Session = get_session_factory()
+    session, account, inbox, _archive, important, _all_mail = _t109_account_with_folders(Session)
+    with session:
+        message = Message(
+            account_id=account.id,
+            remote_id="t109-orphan",
+            subject="Orphaned view member",
+            from_address="sender@example.test",
+        )
+        session.add(message)
+        session.flush()
+        session.add(MessageLocation(message_id=message.id, folder_id=important.id))
+        session.add(
+            SyncCheckpoint(
+                account_id=account.id,
+                folder_id=inbox.id,
+                cursor={"uid_next": 5},
+                full_scan_complete=True,
+            )
+        )
+        session.commit()
+        account_id, inbox_id, message_id = account.id, inbox.id, message.id
+
+    monkeypatch.setattr(
+        reconcile_mod,
+        "build_provider",
+        lambda *_a, **_k: SimpleNamespace(reconcile=lambda _rid, _ids: []),
+    )
+    result = reconcile_mod.reconcile_folder(account_id, inbox_id, worker_id="w-t109-rec")
+    assert result["status"] == "ok"
+    assert result["deleted"] == 1
+    with Session() as session:
+        assert session.get(Message, message_id) is None
+        assert session.scalar(
+            select(OutboxEvent.id).where(
+                OutboxEvent.event_type == "message.removed",
+                OutboxEvent.payload["message_id"].astext == str(message_id),
+            )
+        ) is not None
+
+
+@pytestmark_db
+def test_t109_reconcile_delete_cleans_view_only_remainder(monkeypatch):
+    from mail_core.mail.storage.models import OutboxEvent
+
+    Session = get_session_factory()
+    session, account, inbox, _archive, important, _all_mail = _t109_account_with_folders(Session)
+    with session:
+        message = Message(
+            account_id=account.id,
+            remote_id="t109-rec-delete",
+            subject="Reconcile delete",
+            from_address="sender@example.test",
+        )
+        session.add(message)
+        session.flush()
+        session.add_all(
+            [
+                MessageLocation(message_id=message.id, folder_id=inbox.id, uid=3),
+                MessageLocation(message_id=message.id, folder_id=important.id),
+            ]
+        )
+        session.add(
+            SyncCheckpoint(
+                account_id=account.id,
+                folder_id=inbox.id,
+                cursor={"uid_next": 6},
+                full_scan_complete=True,
+            )
+        )
+        session.commit()
+        account_id, inbox_id, message_id = account.id, inbox.id, message.id
+
+    monkeypatch.setattr(
+        reconcile_mod,
+        "build_provider",
+        lambda *_a, **_k: SimpleNamespace(
+            reconcile=lambda _rid, _ids: [
+                SimpleNamespace(kind="delete", remote_id="t109-rec-delete")
+            ]
+        ),
+    )
+    result = reconcile_mod.reconcile_folder(account_id, inbox_id, worker_id="w-t109-rec2")
+    assert result["status"] == "ok"
+    assert result["deleted"] == 1
+    with Session() as session:
+        assert session.get(Message, message_id) is None
+        assert session.scalar(
+            select(OutboxEvent.id).where(
+                OutboxEvent.event_type == "message.removed",
+                OutboxEvent.payload["message_id"].astext == str(message_id),
+            )
+        ) is not None
