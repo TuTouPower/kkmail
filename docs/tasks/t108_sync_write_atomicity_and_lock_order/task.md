@@ -35,13 +35,13 @@
 
 <!-- /规范 -->
 
-- [ ] AC-001：200+ 条远程操作按分片执行时，第一分片成功、第二分片抛非瞬时异常后，第一分片的操作保持 DONE 且本地 move/trash 状态持久化；第二分片区分“已发出但结果未知”和“明确未执行”，未知项不盲目重放并进入对账，未执行项按 retry_after 延迟重试。
-- [ ] AC-002：分片过程中出现容量异常时，已成功的逐项结果不重新排队；未执行项按容量 defer；fencing 丢失后停止继续发送，过期执行者不得回写；未知操作保持 IN_PROGRESS，未执行项在安全条件下回到 PENDING，两个 Worker 场景验证新 claim 不被旧结果清除。
-- [ ] AC-003：`complete_job` 在存在 successor 与 waiting-only target 时，先锁定该 request 的全部 target（含仅等待 successor 的 target）再执行首条 link UPDATE；`fail_open_targets`、`converge_stalled_targets`、`reset_links_for_job` 走同一 `Target→Link` 顺序；双事务覆盖“关闭 target”与“完成 job”竞争。
-- [ ] AC-004：生产 HTTP/应用层只产生 delta 与文件夹发现请求；初次历史基线、游标失效重建、`full_scan_complete` 与完整扫描后 reconcile 仍可用；无 HTTP full 入口、代际运行路径与列；迁移覆盖历史 full 请求、活跃 job/payload、存量 checkpoint 的处置，downgrade 有可验证数据恢复路径；active spec 同步修订基线/重建语义。
-- [ ] AC-005：用户同步、账号初始化、恢复 sweep、远程 move 兜底四类入口统一使用 `sync:{account_id}`；旧键在途 job 有明确合并/收敛结果；并发前台请求按 t090 前台优先合并，恢复方单独发起时保持 background；`lease_busy` 带 followup 且不消耗失败预算。
-- [ ] AC-006：`sync_account_folders` / `sync_folder_metadata` 收尾写库块抛异常时，在独立事务中释放当前 lease 后原样抛出；后续任务无需等待 TTL 即可重新认领；cleanup 失败不覆盖原异常；旧 lease 所有者不释放新 lease。
-- [ ] AC-007：后端完整 PG 套件与项目门禁全量通过；门禁命令与取证口径按 `docs/blueprint/testing.md` 与本 task 测试策略执行。
+- [x] AC-001：200+ 条远程操作按分片执行时，第一分片成功、第二分片抛非瞬时异常后，第一分片的操作保持 DONE 且本地 move/trash 状态持久化；第二分片区分“已发出但结果未知”和“明确未执行”，未知项不盲目重放并进入对账，未执行项按 retry_after 延迟重试。
+- [x] AC-002：分片过程中出现容量异常时，已成功的逐项结果不重新排队；未执行项按容量 defer；fencing 丢失后停止继续发送，过期执行者不得回写；未知操作保持 IN_PROGRESS，未执行项在安全条件下回到 PENDING，两个 Worker 场景验证新 claim 不被旧结果清除。
+- [x] AC-003：`complete_job` 在存在 successor 与 waiting-only target 时，先锁定该 request 的全部 target（含仅等待 successor 的 target）再执行首条 link UPDATE；`fail_open_targets`、`converge_stalled_targets`、`reset_links_for_job` 走同一 `Target→Link` 顺序；双事务覆盖“关闭 target”与“完成 job”竞争。
+- [x] AC-004：生产 HTTP/应用层只产生 delta 与文件夹发现请求；初次历史基线、游标失效重建、`full_scan_complete` 与完整扫描后 reconcile 仍可用；无 HTTP full 入口、代际运行路径与列；迁移覆盖历史 full 请求、活跃 job/payload、存量 checkpoint 的处置，downgrade 有可验证数据恢复路径；active spec 同步修订基线/重建语义。
+- [x] AC-005：用户同步、账号初始化、恢复 sweep、远程 move 兜底四类入口统一使用 `sync:{account_id}`；旧键在途 job 有明确合并/收敛结果；并发前台请求按 t090 前台优先合并，恢复方单独发起时保持 background；`lease_busy` 带 followup 且不消耗失败预算。
+- [x] AC-006：`sync_account_folders` / `sync_folder_metadata` 收尾写库块抛异常时，在独立事务中释放当前 lease 后原样抛出；后续任务无需等待 TTL 即可重新认领；cleanup 失败不覆盖原异常；旧 lease 所有者不释放新 lease。
+- [x] AC-007：后端完整 PG 套件与项目门禁全量通过；门禁命令与取证口径按 `docs/blueprint/testing.md` 与本 task 测试策略执行。
 
 ### 可测试性声明
 

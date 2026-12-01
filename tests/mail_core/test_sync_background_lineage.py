@@ -110,7 +110,6 @@ def _create_request(Session, aid):
         req, created = create_sync_request(
             session,
             client_request_id=f"lin-{uuid.uuid4().hex}",
-            mode="delta",
             trigger="manual",
             scope={"account_id": str(aid)},
             account_id=aid,
@@ -304,8 +303,8 @@ def test_resolve_sync_context_uses_origin_and_scope_consistently(monkeypatch):
 
 def test_sync_request_payload_carries_correlation_without_marker():
     rid = uuid.uuid4()
-    payload = sync_request_payload(rid, folder_id="f", full=True, scan_generation=None)
-    assert payload == {"folder_id": "f", "full": True, "request_id": str(rid)}
+    payload = sync_request_payload(rid, folder_id="f")
+    assert payload == {"folder_id": "f", "request_id": str(rid)}
     assert "background" not in payload
     assert sync_request_payload(None, folder_id="f") == {"folder_id": "f"}
 

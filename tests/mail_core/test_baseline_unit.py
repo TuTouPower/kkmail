@@ -111,7 +111,7 @@ def test_plan_newer_than_code_for_future_dated_revision():
     a known-good backup — following that advice against a newer database
     would discard newer data.
     """
-    plan = _plan_for("20261201_0001")
+    plan = _plan_for("20261202_0001")
     assert plan.action is baseline.MigrationAction.NEWER_THAN_CODE
     assert "newer version of kkmail" in plan.message
     assert "Do NOT overwrite" in plan.message

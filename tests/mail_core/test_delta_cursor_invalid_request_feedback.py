@@ -94,7 +94,6 @@ def test_delta_cursor_invalid_keeps_request_open_until_rebuild_settles(monkeypat
             account_id=account.id,
             folder_id=folder.id,
             target_key=f"folder:{folder.id}",
-            requested_generation=uuid.uuid4(),
             state="running",
         )
         session.add(target)

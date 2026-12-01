@@ -42,6 +42,7 @@ _EXPORTS: dict[str, str] = {
     "trash_message": "mutations",
     # remote operations
     "enqueue_remote_operation": "remote_ops",
+    "mark_outcome_unknown": "remote_ops",
     "mark_remote_operation": "remote_ops",
     "reclaim_stale_in_progress": "remote_ops",
     # attachments

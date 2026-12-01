@@ -122,8 +122,8 @@ Microsoft Graph 同时提供授权码 + PKCE 和设备码流程，复用相同 `
 ## 同步模式边界治理与新账号全量隔离
 
 1. **新账号全量基线约束**：新账户首次接入必须通过 `SYNC_ACCOUNT_FOLDERS` 识别目录，对无 `full_scan_complete` Checkpoint 的文件夹触发 `SYNC_FOLDER_METADATA` 全量历史拉取，建立完整基线。
-2. **日常同步接口 100% 增量化**：`/api/accounts/sync-all` 与 `/api/accounts/{account_id}/sync` 的 `mode` 严格收敛为 `"delta"`；文件夹发现层若检测到该目录已具备基线，自动流转为 `SYNC_FOLDER_DELTA`，几秒内秒级完成，彻底杜绝日常操作误触历史全量扫描而阻断新邮件发现。
-3. **全量重扫异常自愈隔离**：全量历史重新拉取仅限远端游标失效（`CursorInvalidError`）时触发自愈重建，禁止暴露为日常常规触发路径。
+2. **所有同步请求统一为增量模式**：生产 HTTP/应用层（含文件夹发现）只产生 `mode="delta"` 请求；无入口的 `mode="full"` 请求与 `requested_generation` / `scan_generation` 代际状态机已删除（t108），历史 full 请求与活跃 job payload 由迁移 `20261201_0012` 收敛为普通 delta/discovery 执行。文件夹发现层若检测到该目录已具备基线，自动流转为 `SYNC_FOLDER_DELTA`，几秒内秒级完成，彻底杜绝日常操作误触历史全量扫描而阻断新邮件发现。
+3. **全量重扫异常自愈隔离**：全量历史重新拉取仅限远端游标失效（`CursorInvalidError`）时由 `invalidate_checkpoint_for_rebuild` 清空检查点后经 `SYNC_FOLDER_METADATA` 重建；仅当该文件夹元数据分页耗尽（`full_scan_complete=true`）后才允许入队 reconcile 删除收敛，半扫失败不触发对账。
 
 ## 账号健康状态机与 Worker 统一重试调度 (t076)
 
@@ -143,7 +143,13 @@ Microsoft Graph 同时提供授权码 + PKCE 和设备码流程，复用相同 `
 1. 同步请求目标只关联真实存在的 WorkerJob 行（`sync_request_target_jobs.job_id` 非空且外键级联）。任务重试、认领超时回收、去重合并与历史清理都不改变请求完成判定。
 2. 任务处于 CLAIMED 期间到达的新请求关联到该真实任务并标记 `needs_successor`；`complete_job` 先创建后继任务，再在同事务把等待关联迁移到后继，由后继覆盖其数据目标。不存在指向尚未创建执行的关联。
 3. `execution_lost` 状态类与「The bound sync execution no longer exists」文案彻底移除；只有数据确实无法推进（凭据失效、权限拒绝、账户/文件夹删除）才判失败，文案面向用户；无任务推进时由有界巡检收敛为可操作的重试提示，不留悬挂请求。
-4. 全量扫描的 `ScanGenerationMismatch` 防串扰机制保留，但代际只用于游标归属判定，不再承载请求完成观察。
+4. 执行中不再存在 full-scan 代际 UUID；凭据/租约 fencing、检查点水位与真实 job link 是唯一的结算权威（t108）。
+
+## 同步写路径原子性、锁序与后台发现键权威 (t108)
+
+1. **远程推送逐项结算与三态分类**：provider 批量结果按 item 落库；已成功分片保持 DONE 并同步持久化 move/trash 本地状态。批量异常按“有逐项结果 / 已发出但结果未知 / 明确未执行”分类：move/trash 未知项保持 IN_PROGRESS 并写入 `remote_outcome_unknown` 标记；`reconcile_unknown_remote_operations` 在推送租约内、宽限期后按本地同步状态消费（已反映→DONE，未变化→PENDING），回收器永不盲目重放；幂等 flag 写可安全重试；未执行尾部回到 PENDING 并按 retry_after/指数退避。容量异常是派发前控制失败，整批未执行项 defer，已成功结果不重排；fencing 丢失立即停止发送，过期执行者不得回写，也不得清除新 claim。
+2. **统一 Target→Link 锁序原语**：`lock_request_target_sets` 是请求 target 的唯一锁定实现，`complete_job`（含 waiting-only successor 迁移）、`fail_open_targets`、`converge_stalled_targets`、`reset_links_for_job`、`mark_links_running` 与 `settle_job_links` 一律按 `WorkerJob → Targets（UUID 升序）→ Links → Requests` 顺序加锁，禁止在持有 link 写锁后再取 target。
+3. **账户租约异常安全与统一发现键**：`sync_account_folders` / `sync_folder_metadata` 收尾写库块异常时回滚本事务并在独立事务释放当前 lease 后原样抛出；cleanup 失败只告警，不掩盖原异常；旧 lease 所有者无法释放新 lease。四类文件夹发现入口（用户同步、账号初始化、恢复 sweep、远程 move 兜底）统一使用 `sync:{account_id}`；`lease_busy` 入队 followup 且不消耗失败预算。迁移 `20261201_0012` 将存量 `sync-folders:` 活跃 job 合并到 `sync:` 键。
 
 ## 同步水位权威与瞬态队列生命周期 (t094)
 

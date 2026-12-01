@@ -198,7 +198,6 @@ def _seed_terminal_job_with_target(session, *, target_state: str):
         account_id=acc.id,
         folder_id=folder.id,
         target_key=f"{acc.id}:{folder.id}",
-        requested_generation=uuid.uuid4(),
         state=target_state,
     )
     session.add(target)
@@ -340,8 +339,8 @@ def test_ac002_complete_job_advances_watermark_for_settled_delta():
         assert cp.last_delta_settled_at > datetime.now(timezone.utc) - timedelta(minutes=1)
 
 
-def test_ac002_scan_generation_does_not_disable_periodic_delta():
-    """A completed baseline keeps its scan_generation; it must stay eligible."""
+def test_ac002_completed_baseline_stays_periodic_delta_eligible():
+    """A completed baseline stays eligible for periodic delta scheduling."""
     from mail_core.db.session import get_session_factory
 
     Session = get_session_factory()
@@ -352,7 +351,6 @@ def test_ac002_scan_generation_does_not_disable_periodic_delta():
                 account_id=acc.id,
                 folder_id=folder.id,
                 full_scan_complete=True,
-                scan_generation=uuid.uuid4(),
                 last_delta_settled_at=datetime.now(timezone.utc) - timedelta(hours=2),
             )
         )
@@ -467,7 +465,6 @@ def test_ac003_reclaim_preserves_failed_branch_for_running_sibling():
             account_id=acc.id,
             folder_id=folder.id,
             target_key=f"{acc.id}:{folder.id}",
-            requested_generation=uuid.uuid4(),
             state="running",
         )
         session.add(target)
@@ -563,7 +560,6 @@ def test_ac002_rebuilding_folder_not_delta_eligible():
                 account_id=acc.id,
                 folder_id=folder.id,
                 full_scan_complete=False,
-                scan_generation=uuid.uuid4(),
                 last_delta_settled_at=None,
             )
         )
@@ -613,7 +609,6 @@ def test_ac003_prune_protects_failed_target_while_parent_request_open():
             account_id=acc.id,
             folder_id=folder_a.id,
             target_key=f"a:{folder_a.id}",
-            requested_generation=uuid.uuid4(),
             state="failed",
             error_code="job_failed",
             safe_error="upstream failed",
@@ -625,7 +620,6 @@ def test_ac003_prune_protects_failed_target_while_parent_request_open():
             account_id=acc.id,
             folder_id=folder_b.id,
             target_key=f"b:{folder_b.id}",
-            requested_generation=uuid.uuid4(),
             state="running",
         )
         session.add_all([target_a, target_b])
@@ -759,7 +753,6 @@ def test_ac003_refresh_requests_preserves_terminal_targets_and_allows_retry_reop
                 account_id=acc.id,
                 folder_id=folder.id,
                 target_key=f"t:{idx}:{state}",
-                requested_generation=uuid.uuid4(),
                 state=state,
                 error_code=None if state == "complete" else f"err_{state}",
                 safe_error=None if state == "complete" else f"msg_{state}",
@@ -825,7 +818,6 @@ def test_ac003_refresh_requests_preserves_terminal_targets_and_allows_retry_reop
             account_id=acc2.id,
             folder_id=folder2.id,
             target_key=f"retry:{folder2.id}",
-            requested_generation=uuid.uuid4(),
             state="failed",
             error_code="job_failed",
             safe_error="old failure",
@@ -890,15 +882,14 @@ def _sql_literal_for_execute(value):
 
 
 def test_ac005_production_orm_queries_use_partial_indexes_under_force_generic_plan():
-    """Finding 6: real ORM SQL from prune_completed_jobs, enqueue_job,
-    find_active_job, and _inflight_full_root_generation must hit the partial
-    indexes (and avoid Seq Scan on sync_request_targets) under force_generic_plan.
+    """Finding 6: real ORM SQL from prune_completed_jobs, enqueue_job and
+    find_active_job must hit the partial indexes (and avoid Seq Scan on
+    sync_request_targets) under force_generic_plan.
     """
     from sqlalchemy import event
     from sqlalchemy.dialects import postgresql
 
     from mail_core.db.session import get_session_factory
-    from mail_core.mail.application.sync_requests import _inflight_full_root_generation
     from mail_core.sync.execution import find_active_job
     from mail_core.sync.jobs import enqueue_job
 
@@ -946,8 +937,8 @@ def test_ac005_production_orm_queries_use_partial_indexes_under_force_generic_pl
                     RETURNING id, client_request_id
                 ),
                 tgs AS (
-                    INSERT INTO sync_request_targets (id, request_id, target_key, requested_generation, state)
-                    SELECT gen_random_uuid(), reqs.id, 'k:' || reqs.client_request_id, gen_random_uuid(), 'complete'
+                    INSERT INTO sync_request_targets (id, request_id, target_key, state)
+                    SELECT gen_random_uuid(), reqs.id, 'k:' || reqs.client_request_id, 'complete'
                     FROM reqs
                     RETURNING id
                 ),
@@ -996,7 +987,6 @@ def test_ac005_production_orm_queries_use_partial_indexes_under_force_generic_pl
                     ),
                 ),
                 ("find_active", lambda: find_active_job(session, "gplan:20020")),
-                ("inflight_sync", lambda: _inflight_full_root_generation(session, acc_id)),
                 ("inbox_dedupe", lambda: schedule_periodic_inbox_sync(session, idle_held_account_ids=set())),
             ]
             for label, fn in operations:
@@ -1008,7 +998,7 @@ def test_ac005_production_orm_queries_use_partial_indexes_under_force_generic_pl
         finally:
             event.remove(session, "do_orm_execute", _capture)
 
-        assert set(captured) == {"prune", "enqueue_dedupe", "find_active", "inflight_sync", "inbox_dedupe"}
+        assert set(captured) == {"prune", "enqueue_dedupe", "find_active", "inbox_dedupe"}
 
         conn = session.connection()
         conn.exec_driver_sql("SET LOCAL plan_cache_mode = 'force_generic_plan'")
@@ -1034,7 +1024,7 @@ def test_ac005_production_orm_queries_use_partial_indexes_under_force_generic_pl
         assert "Sort" not in plans["prune"], plans["prune"]
         assert "Seq Scan" not in plans["prune"], plans["prune"]
 
-        for active_label in ("enqueue_dedupe", "find_active", "inflight_sync", "inbox_dedupe"):
+        for active_label in ("enqueue_dedupe", "find_active", "inbox_dedupe"):
             assert "ix_worker_jobs_dedupe_active" in plans[active_label], plans[active_label]
             assert "ix_worker_jobs_claim" not in plans[active_label], plans[active_label]
             assert "Seq Scan" not in plans[active_label], plans[active_label]
@@ -1660,7 +1650,6 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
                 account_id=acc.id,
                 folder_id=folder.id,
                 target_key=f"{acc.id}:{folder.id}",
-                requested_generation=uuid.uuid4(),
                 state="queued",
             )
             session.add(target)

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -23,71 +23,11 @@ from mail_core.mail.storage.models import (
     SyncCheckpoint,
     SyncRequest,
     SyncRequestTarget,
-    WorkerJob,
     syncable_folder_clauses,
 )
 from mail_core.sync.context import sync_request_payload
 from mail_core.sync.execution import bind_target
-from mail_core.sync.jobs import (
-    active_dedupe_job_predicates,
-    active_job_status_predicate,
-    enqueue_job,
-)
-
-
-def _payload_root_generation(payload: dict | None) -> uuid.UUID | None:
-    """Root scan generation carried by a job payload, if it is a full scan."""
-    payload = payload or {}
-    if not payload.get("full"):
-        # A claimed job may carry the full request only in its successor.
-        queue_next = payload.get("_queue_next") or {}
-        payload = queue_next.get("payload") or {}
-        if not payload.get("full"):
-            return None
-    raw = payload.get("scan_generation")
-    if not raw:
-        return None
-    try:
-        return uuid.UUID(str(raw))
-    except (ValueError, TypeError):
-        return None
-
-
-def _inflight_full_root_generation(session: Session, account_id: uuid.UUID) -> uuid.UUID | None:
-    """Root scan generation of an in-flight full scan for this account, if any.
-
-    The scan is in flight not only while its folder-discovery job
-    (``sync:{account_id}``) is active: after discovery completes, the
-    scan continues in per-folder metadata jobs
-    (``metadata:{account_id}:{folder_id}``) whose payloads carry the
-    same root generation. Both phases count -- otherwise a full request
-    issued during the metadata phase allocates a second root generation
-    and forces a redundant rescan with a cursor reset.
-    """
-    job = session.scalar(
-        select(WorkerJob)
-        .where(*active_dedupe_job_predicates(f"sync:{account_id}"))
-        .limit(1)
-    )
-    if job is not None:
-        generation = _payload_root_generation(job.payload)
-        if generation is not None:
-            return generation
-        # Root job is not a full scan (e.g. a delta): the in-flight full
-        # scan, if any, may still be in its metadata phase -- fall through
-        # and check the metadata jobs instead of giving up (A84).
-    metadata_jobs = session.scalars(
-        select(WorkerJob)
-        .where(WorkerJob.dedupe_key.is_not(None))
-        .where(WorkerJob.dedupe_key.like(f"metadata:{account_id}:%"))
-        .where(active_job_status_predicate())
-        .order_by(WorkerJob.created_at)
-    ).all()
-    for metadata_job in metadata_jobs:
-        generation = _payload_root_generation(metadata_job.payload)
-        if generation is not None:
-            return generation
-    return None
+from mail_core.sync.jobs import enqueue_job
 
 
 class SyncTargetErrorOut(BaseModel):
@@ -98,7 +38,7 @@ class SyncTargetErrorOut(BaseModel):
 
 class SyncRequestOut(BaseModel):
     id: str
-    mode: Literal["delta", "full"]
+    mode: Literal["delta"]
     trigger: Literal["manual", "focus", "navigation", "initialization"]
     state: Literal["queued", "running", "complete", "failed"]
     target_count: int
@@ -186,9 +126,8 @@ def resolve_sync_targets(
     folder_id: uuid.UUID | None = None,
     folder_role: str | None = None,
     limit_accounts: int | None = None,
-    mode: str = "delta",
 ) -> list[TargetCandidate]:
-    """Resolve targets while enforcing enabled status and selectable folders."""
+    """Resolve delta targets while enforcing enabled status and selectable folders."""
     acc_ids = enabled_account_ids(session, group_id=group_id)
     if account_id is not None:
         if account_id not in acc_ids:
@@ -233,7 +172,7 @@ def resolve_sync_targets(
     targets: list[TargetCandidate] = []
     inbox_by_account: dict[uuid.UUID, Folder] = {}
     checkpoint_by_folder: dict[uuid.UUID, SyncCheckpoint] = {}
-    if folder_role is None and mode == "delta" and acc_ids:
+    if folder_role is None and acc_ids:
         for f in session.scalars(
             select(Folder)
             .where(Folder.account_id.in_(acc_ids))
@@ -261,7 +200,7 @@ def resolve_sync_targets(
             for f in role_folders:
                 key = f"account:{aid}:folder:{f.id}:role:{folder_role}"
                 targets.append(TargetCandidate(account_id=aid, folder_id=f.id, folder_role=folder_role, target_key=key))
-        elif mode == "delta":
+        else:
             # A21: If an account has a known selectable inbox with a completed
             # baseline, decouple inbox sync so the primary sync request resolves
             # directly to the inbox folder. When baseline is incomplete or absent,
@@ -274,10 +213,6 @@ def resolve_sync_targets(
             else:
                 key = f"account:{aid}:folder:all:role:all"
                 targets.append(TargetCandidate(account_id=aid, folder_id=None, folder_role=None, target_key=key))
-        else:
-            # Entire account (full scan discovery)
-            key = f"account:{aid}:folder:all:role:all"
-            targets.append(TargetCandidate(account_id=aid, folder_id=None, folder_role=None, target_key=key))
 
     return targets
 
@@ -287,74 +222,45 @@ def _enqueue_candidate_job(
     *,
     request_id: uuid.UUID,
     req_origin: ExecutionOrigin,
-    mode: Literal["delta", "full"],
     cand: TargetCandidate,
     target: SyncRequestTarget,
 ) -> None:
-    if mode == "delta":
-        if cand.folder_id is not None:
-            job = enqueue_job(
-                session,
-                job_type=JobType.SYNC_FOLDER_DELTA.value,
-                execution_origin=req_origin,
-                account_id=cand.account_id,
-                payload=sync_request_payload(request_id, folder_id=str(cand.folder_id)),
-                priority=20,
-                dedupe_key=f"delta:{cand.account_id}:{cand.folder_id}",
-            )
-            phase = "delta"
-        else:
-            job = enqueue_job(
-                session,
-                job_type=JobType.SYNC_ACCOUNT_FOLDERS.value,
-                execution_origin=req_origin,
-                account_id=cand.account_id,
-                payload=sync_request_payload(request_id),
-                priority=20,
-                dedupe_key=f"sync:{cand.account_id}",
-            )
-            phase = "folder_discovery"
-        bind_target(
+    if cand.folder_id is not None:
+        job = enqueue_job(
             session,
-            target=target,
-            job=job,
-            phase=phase,
-            folder_id=cand.folder_id,
-            status="queued",
+            job_type=JobType.SYNC_FOLDER_DELTA.value,
+            execution_origin=req_origin,
+            account_id=cand.account_id,
+            payload=sync_request_payload(request_id, folder_id=str(cand.folder_id)),
+            priority=20,
+            dedupe_key=f"delta:{cand.account_id}:{cand.folder_id}",
         )
-        return
-
-    # Full scan: reuse the in-flight scan's root generation when one is already running
-    # for this account, so the new request observes the same scan instead of forcing
-    # a second cursor reset (design §5.2/§5.3).
-    root_generation = _inflight_full_root_generation(session, cand.account_id)
-    if root_generation is None:
-        root_generation = uuid.uuid4()
-    job = enqueue_job(
-        session,
-        job_type=JobType.SYNC_ACCOUNT_FOLDERS.value,
-        execution_origin=req_origin,
-        account_id=cand.account_id,
-        payload=sync_request_payload(request_id, full=True, scan_generation=str(root_generation)),
-        priority=50,
-        dedupe_key=f"sync:{cand.account_id}",
-    )
+        phase = "delta"
+    else:
+        job = enqueue_job(
+            session,
+            job_type=JobType.SYNC_ACCOUNT_FOLDERS.value,
+            execution_origin=req_origin,
+            account_id=cand.account_id,
+            payload=sync_request_payload(request_id),
+            priority=20,
+            dedupe_key=f"sync:{cand.account_id}",
+        )
+        phase = "folder_discovery"
     bind_target(
         session,
         target=target,
         job=job,
-        phase="folder_discovery",
+        phase=phase,
         folder_id=cand.folder_id,
         status="queued",
     )
-    target.requested_generation = root_generation
 
 
 def create_sync_request(
     session: Session,
     *,
     client_request_id: str,
-    mode: Literal["delta", "full"],
     trigger: Literal["manual", "focus", "navigation", "initialization"],
     scope: dict[str, Any],
     account_id: uuid.UUID | None = None,
@@ -384,7 +290,7 @@ def create_sync_request(
         select(SyncRequest).where(SyncRequest.client_request_id == client_request_id)
     )
     if existing is not None:
-        if _intent_matches(existing, mode=mode, trigger=trigger, canonical_scope=canonical_scope):
+        if _intent_matches(existing, mode="delta", trigger=trigger, canonical_scope=canonical_scope):
             return existing, False
         raise ValueError("client_request_id_conflict")
 
@@ -395,7 +301,6 @@ def create_sync_request(
         folder_id=folder_id,
         folder_role=folder_role,
         limit_accounts=limit_accounts,
-        mode=mode,
     )
 
     req_origin = (
@@ -409,7 +314,7 @@ def create_sync_request(
     req = SyncRequest(
         id=request_id,
         client_request_id=client_request_id,
-        mode=mode,
+        mode="delta",
         trigger=trigger,
         state=initial_state,
         scope=canonical_scope,
@@ -428,7 +333,6 @@ def create_sync_request(
                     account_id=cand.account_id,
                     folder_id=cand.folder_id,
                     target_key=cand.target_key,
-                    requested_generation=uuid.uuid4(),
                     state="queued",
                     created_at=now,
                 )
@@ -444,7 +348,6 @@ def create_sync_request(
                     session,
                     request_id=request_id,
                     req_origin=req_origin,
-                    mode=mode,
                     cand=cand,
                     target=target,
                 )
@@ -458,7 +361,7 @@ def create_sync_request(
                 for cand in candidates
                 if cand.folder_id is not None and cand.folder_role == "inbox"
             ]
-            if mode == "delta" and bg_account_ids and not scope.get("background") and folder_id is None and folder_role != "inbox":
+            if bg_account_ids and not scope.get("background") and folder_id is None and folder_role != "inbox":
                 bg_request_id = uuid.uuid4()
                 bg_client_req_id = f"bg_{request_id.hex}"
                 bg_scope: dict[str, Any] = {"background": True, "parent_request_id": str(request_id)}
@@ -487,7 +390,6 @@ def create_sync_request(
                         account_id=aid,
                         folder_id=None,
                         target_key=f"account:{aid}:folder:all:role:all",
-                        requested_generation=uuid.uuid4(),
                         state="queued",
                         created_at=now,
                     )
@@ -526,7 +428,7 @@ def create_sync_request(
         )
         if existing is None:
             raise
-        if _intent_matches(existing, mode=mode, trigger=trigger, canonical_scope=canonical_scope):
+        if _intent_matches(existing, mode="delta", trigger=trigger, canonical_scope=canonical_scope):
             return existing, False
         raise ValueError("client_request_id_conflict") from None
     return req, True

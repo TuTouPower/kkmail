@@ -579,8 +579,7 @@ def sync_folder_delta(
             from mail_core.sync.execution import find_active_job
 
             init_job = find_active_job(session, f"metadata:{account_id}:{folder_id}")
-            scan_in_progress = cp is not None and cp.scan_generation is not None
-            if init_job is not None or scan_in_progress:
+            if init_job is not None:
                 return {"status": "skipped", "reason": "baseline_pending", "await_initialization": True}
             return {"status": "skipped", "reason": "baseline_required", "baseline_required": True}
         try:

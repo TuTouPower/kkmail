@@ -445,7 +445,6 @@ def test_ac003_open_sync_requests_preserved_beyond_24h():
             request_id=open_req.id,
             account_id=acc.id,
             target_key=f"{acc.id}:open",
-            requested_generation=uuid.uuid4(),
             state="running",
         )
         closed_target = SyncRequestTarget(
@@ -453,7 +452,6 @@ def test_ac003_open_sync_requests_preserved_beyond_24h():
             request_id=closed_req.id,
             account_id=acc.id,
             target_key=f"{acc.id}:closed",
-            requested_generation=uuid.uuid4(),
             state="complete",
         )
         session.add_all([open_target, closed_target])

@@ -155,7 +155,7 @@ def _sync_move_locations(
             account_id=account_id,
             payload={},
             priority=50,
-            dedupe_key=f"sync-folders:{account_id}",
+            dedupe_key=f"sync:{account_id}",
         )
         return changed, affected_folder_ids
 

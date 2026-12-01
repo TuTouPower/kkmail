@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -43,7 +44,7 @@ from mail_core.providers.connection_slots import (
 from mail_core.providers.factory import build_provider
 from mail_core.providers.http import CursorInvalidError, RateLimitedError
 from mail_core.mail.domain.failures import StructuredFailure
-from mail_core.sync.checkpoints import ScanGenerationMismatch, begin_scan_generation, invalidate_checkpoint_for_rebuild
+from mail_core.sync.checkpoints import invalidate_checkpoint_for_rebuild
 from mail_core.sync.execution import (
     OPEN_LINK_STATES,
     TERMINAL_TARGET_STATES,
@@ -72,17 +73,9 @@ def _session_factory():
     return get_session_factory()
 
 
-def _scan_context_payload(
-    full: bool, scan_generation: uuid.UUID | None, request_id: uuid.UUID | None
-) -> dict:
-    """Full-scan lifecycle context carried in phase-job payloads (R08)."""
-    if not full:
-        return sync_request_payload(request_id)
-    return sync_request_payload(
-        request_id,
-        full=True,
-        scan_generation=str(scan_generation) if scan_generation is not None else None,
-    )
+def _scan_context_payload(request_id: uuid.UUID | None, folder_id: uuid.UUID | str | None = None) -> dict:
+    """Request/target correlation carried by phase jobs."""
+    return sync_request_payload(request_id, folder_id=str(folder_id) if folder_id is not None else None)
 
 
 def _should_enqueue_discovered_folder(role: str | None, *, background: bool) -> bool:
@@ -204,8 +197,6 @@ def sync_account_folders(
     execution_origin: ExecutionOrigin | str,
     store: CredentialStore | None = None,
     lease_ttl: timedelta = timedelta(seconds=120),
-    full: bool = False,
-    scan_generation: uuid.UUID | None = None,
     request_id: uuid.UUID | None = None,
     traffic_class: TrafficClass = TrafficClass.FOREGROUND,
 ) -> dict:
@@ -226,7 +217,25 @@ def sync_account_folders(
         try:
             lease = acquire_lease(session, account_id=account_id, owner_id=worker_id, ttl=lease_ttl)
         except LeaseBusy:
-            return {"status": "lease_busy"}
+            # A concurrent holder owns the account. Schedule a followup instead
+            # of reporting a failure: lease contention is not a failed attempt.
+            followup = enqueue_job(
+                session,
+                job_type=JobType.SYNC_ACCOUNT_FOLDERS.value,
+                execution_origin=origin,
+                account_id=account_id,
+                payload=sync_request_payload(request_id),
+                priority=60,
+                run_after=datetime.now(timezone.utc) + timedelta(seconds=5),
+                dedupe_key=f"sync:{account_id}",
+            )
+            followup_coalesced = followup.status == JobStatus.CLAIMED.value
+            session.commit()
+            return {
+                "status": "lease_busy",
+                "followup_scheduled": True,
+                "followup_coalesced": followup_coalesced,
+            }
         session.commit()
         fencing = lease.fencing_token
         # Detach config for network I/O
@@ -253,7 +262,7 @@ def sync_account_folders(
                     job_type=JobType.SYNC_ACCOUNT_FOLDERS.value,
                     execution_origin=origin,
                     account_id=account_id,
-                    payload=_scan_context_payload(full, scan_generation, request_id),
+                    payload=sync_request_payload(request_id),
                     priority=60,
                     run_after=datetime.now(timezone.utc) + timedelta(seconds=delay),
                     dedupe_key=f"sync:{account_id}",
@@ -276,7 +285,7 @@ def sync_account_folders(
                     job_type=JobType.SYNC_ACCOUNT_FOLDERS.value,
                     execution_origin=origin,
                     account_id=account_id,
-                    payload=_scan_context_payload(full, scan_generation, request_id),
+                    payload=sync_request_payload(request_id),
                     priority=60,
                     run_after=datetime.now(timezone.utc) + timedelta(seconds=delay),
                     dedupe_key=f"sync:{account_id}",
@@ -295,160 +304,160 @@ def sync_account_folders(
                 session.rollback()
         raise
 
-    with Session() as session:
-        try:
-            assert_fencing(session, account_id=account_id, fencing_token=fencing)
-        except FencingMismatch:
-            return {"status": "fencing_mismatch"}
+    with _lease_release_on_error(
+        Session, account_id=account_id, worker_id=worker_id, fencing_token=fencing
+    ):
+        with Session() as session:
+            try:
+                assert_fencing(session, account_id=account_id, fencing_token=fencing)
+            except FencingMismatch:
+                return {"status": "fencing_mismatch"}
 
-        run = SyncRun(
-            account_id=account_id,
-            phase=SyncPhase.FOLDER_DISCOVERY.value,
-            status=SyncRunStatus.RUNNING.value,
-            fencing_token=fencing,
-        )
-        session.add(run)
-        upserted = 0
-        folder_ids: list[uuid.UUID] = []
-        by_remote = {
-            f.remote_id: f
-            for f in session.scalars(select(Folder).where(Folder.account_id == account_id)).all()
-        }
-        remote_ids = {rf.remote_id for rf in remote_folders}
-        is_gmail = is_gmail_account(account)
-
-        # A21: Sort folders so inbox is processed and enqueued first
-        sorted_remote_folders = sorted(
-            remote_folders,
-            key=lambda rf: 0 if (getattr(rf, "role", None) == "inbox" or getattr(rf, "name", "").upper() == "INBOX") else 1,
-        )
-
-        # Match vanished system folders 1-to-1 to localized replacements before creating new rows.
-        rebind_by_remote_id = rebind_system_folders(
-            session,
-            account_id=account_id,
-            sorted_remote_folders=sorted_remote_folders,
-            by_remote=by_remote,
-            remote_ids=remote_ids,
-            is_gmail=is_gmail,
-            apply_folder_attributes=_apply_folder_attributes,
-        )
-        upserted += len(rebind_by_remote_id)
-
-        matched_ids: set[uuid.UUID] = set()
-        for rf in sorted_remote_folders:
-            # A321: virtual folders are identified ONLY by role or the
-            # exact remote_id set. A name-substring heuristic would pause
-            # user labels such as "[Gmail]/重要客户" forever.
-            expected_kind = expected_folder_kind(rf, is_gmail=is_gmail)
-            existing = by_remote.get(rf.remote_id)
-            if existing is None:
-                existing = Folder(
-                    account_id=account_id,
-                    remote_id=rf.remote_id,
-                    name=rf.name,
-                    role=rf.role,
-                    kind=expected_kind,
-                    parent_remote_id=rf.parent_remote_id,
-                    selectable=bool(rf.selectable),
-                    remote_state=FolderRemoteState.ACTIVE.value,
-                )
-                session.add(existing)
-                session.flush()
-                by_remote[rf.remote_id] = existing
-                upserted += 1
-            elif rf.remote_id not in rebind_by_remote_id:
-                _apply_folder_attributes(existing, rf, expected_kind=expected_kind)
-            matched_ids.add(existing.id)
-            folder_ids.append(existing.id)
-            if is_syncable_folder(existing):
-                if not _should_enqueue_discovered_folder(existing.role, background=background):
-                    continue
-                cp = session.get(SyncCheckpoint, {"account_id": account_id, "folder_id": existing.id})
-                baseline_ready = cp is not None and bool(cp.full_scan_complete)
-                if not full and baseline_ready:
-                    delta_job = enqueue_job(
-                        session,
-                        job_type=JobType.SYNC_FOLDER_DELTA.value,
-                        execution_origin=origin,
-                        account_id=account_id,
-                        payload=sync_request_payload(request_id, folder_id=str(existing.id)),
-                        # t074: within one account the inbox delta sorts
-                        # strictly ahead of sibling folders (55 < 60).
-                        # Priority numbers are the only guarantee — all
-                        # child jobs of this transaction share created_at.
-                        priority=55 if existing.role == "inbox" else 60,
-                        dedupe_key=f"delta:{account_id}:{existing.id}",
-                    )
-                    if request_id is not None:
-                        _bind_phase_jobs(
-                            session,
-                            request_id=request_id,
-                            account_id=account_id,
-                            phase="delta",
-                            folder_id=existing.id,
-                            job=delta_job,
-                            source_dedupe_key=f"sync:{account_id}",
-                        )
-                else:
-                    metadata_job = enqueue_job(
-                        session,
-                        job_type=JobType.SYNC_FOLDER_METADATA.value,
-                        execution_origin=origin,
-                        account_id=account_id,
-                        payload={
-                            "folder_id": str(existing.id),
-                            **_scan_context_payload(full, scan_generation, request_id),
-                        },
-                        # t074: inbox baseline first within the account
-                        # (45 < 50), same rationale as the delta above.
-                        priority=45 if existing.role == "inbox" else 50,
-                        dedupe_key=f"metadata:{account_id}:{existing.id}",
-                    )
-                    if request_id is not None:
-                        _bind_phase_jobs(
-                            session,
-                            request_id=request_id,
-                            account_id=account_id,
-                            phase="metadata",
-                            folder_id=existing.id,
-                            job=metadata_job,
-                            source_dedupe_key=f"sync:{account_id}",
-                        )
-
-        # Converge all vanished folders (both container and view) uniformly.
-        for existing in by_remote.values():
-            if (
-                existing.id not in matched_ids
-                and existing.remote_state != FolderRemoteState.MISSING.value
-            ):
-                existing.remote_state = FolderRemoteState.MISSING.value
-                fail_open_targets(
-                    session,
-                    folder_id=existing.id,
-                    error_code="folder_deleted",
-                    safe_error="Folder no longer exists on the server",
-                )
-                session.add(
-                    OutboxEvent(
-                        event_type=OutboxEventType.FOLDER_STATS_UPDATED.value,
-                        account_id=account_id,
-                        payload={"folder_id": str(existing.id)},
-                    )
-                )
-        session.add(
-            OutboxEvent(
-                event_type=OutboxEventType.SYNC_PROGRESS.value,
+            run = SyncRun(
                 account_id=account_id,
-                payload={"phase": SyncPhase.FOLDER_DISCOVERY.value, "folders": len(folder_ids)},
+                phase=SyncPhase.FOLDER_DISCOVERY.value,
+                status=SyncRunStatus.RUNNING.value,
+                fencing_token=fencing,
             )
-        )
-        run.status = SyncRunStatus.DONE.value
-        run.finished_at = datetime.now(timezone.utc)
-        run.stats = {"folders": len(folder_ids), "upserted": upserted}
-        release_lease(session, account_id=account_id, owner_id=worker_id, fencing_token=fencing)
-        session.commit()
-        return {"status": "ok", "folders": len(folder_ids), "upserted": upserted}
+            session.add(run)
+            upserted = 0
+            folder_ids: list[uuid.UUID] = []
+            by_remote = {
+                f.remote_id: f
+                for f in session.scalars(select(Folder).where(Folder.account_id == account_id)).all()
+            }
+            remote_ids = {rf.remote_id for rf in remote_folders}
+            is_gmail = is_gmail_account(account)
+
+            # A21: Sort folders so inbox is processed and enqueued first
+            sorted_remote_folders = sorted(
+                remote_folders,
+                key=lambda rf: 0 if (getattr(rf, "role", None) == "inbox" or getattr(rf, "name", "").upper() == "INBOX") else 1,
+            )
+
+            # Match vanished system folders 1-to-1 to localized replacements before creating new rows.
+            rebind_by_remote_id = rebind_system_folders(
+                session,
+                account_id=account_id,
+                sorted_remote_folders=sorted_remote_folders,
+                by_remote=by_remote,
+                remote_ids=remote_ids,
+                is_gmail=is_gmail,
+                apply_folder_attributes=_apply_folder_attributes,
+            )
+            upserted += len(rebind_by_remote_id)
+
+            matched_ids: set[uuid.UUID] = set()
+            for rf in sorted_remote_folders:
+                # A321: virtual folders are identified ONLY by role or the
+                # exact remote_id set. A name-substring heuristic would pause
+                # user labels such as "[Gmail]/重要客户" forever.
+                expected_kind = expected_folder_kind(rf, is_gmail=is_gmail)
+                existing = by_remote.get(rf.remote_id)
+                if existing is None:
+                    existing = Folder(
+                        account_id=account_id,
+                        remote_id=rf.remote_id,
+                        name=rf.name,
+                        role=rf.role,
+                        kind=expected_kind,
+                        parent_remote_id=rf.parent_remote_id,
+                        selectable=bool(rf.selectable),
+                        remote_state=FolderRemoteState.ACTIVE.value,
+                    )
+                    session.add(existing)
+                    session.flush()
+                    by_remote[rf.remote_id] = existing
+                    upserted += 1
+                elif rf.remote_id not in rebind_by_remote_id:
+                    _apply_folder_attributes(existing, rf, expected_kind=expected_kind)
+                matched_ids.add(existing.id)
+                folder_ids.append(existing.id)
+                if is_syncable_folder(existing):
+                    if not _should_enqueue_discovered_folder(existing.role, background=background):
+                        continue
+                    cp = session.get(SyncCheckpoint, {"account_id": account_id, "folder_id": existing.id})
+                    baseline_ready = cp is not None and bool(cp.full_scan_complete)
+                    if baseline_ready:
+                        delta_job = enqueue_job(
+                            session,
+                            job_type=JobType.SYNC_FOLDER_DELTA.value,
+                            execution_origin=origin,
+                            account_id=account_id,
+                            payload=sync_request_payload(request_id, folder_id=str(existing.id)),
+                            # t074: within one account the inbox delta sorts
+                            # strictly ahead of sibling folders (55 < 60).
+                            # Priority numbers are the only guarantee — all
+                            # child jobs of this transaction share created_at.
+                            priority=55 if existing.role == "inbox" else 60,
+                            dedupe_key=f"delta:{account_id}:{existing.id}",
+                        )
+                        if request_id is not None:
+                            _bind_phase_jobs(
+                                session,
+                                request_id=request_id,
+                                account_id=account_id,
+                                phase="delta",
+                                folder_id=existing.id,
+                                job=delta_job,
+                                source_dedupe_key=f"sync:{account_id}",
+                            )
+                    else:
+                        metadata_job = enqueue_job(
+                            session,
+                            job_type=JobType.SYNC_FOLDER_METADATA.value,
+                            execution_origin=origin,
+                            account_id=account_id,
+                            payload={"folder_id": str(existing.id), **sync_request_payload(request_id)},
+                            # t074: inbox baseline first within the account
+                            # (45 < 50), same rationale as the delta above.
+                            priority=45 if existing.role == "inbox" else 50,
+                            dedupe_key=f"metadata:{account_id}:{existing.id}",
+                        )
+                        if request_id is not None:
+                            _bind_phase_jobs(
+                                session,
+                                request_id=request_id,
+                                account_id=account_id,
+                                phase="metadata",
+                                folder_id=existing.id,
+                                job=metadata_job,
+                                source_dedupe_key=f"sync:{account_id}",
+                            )
+
+            # Converge all vanished folders (both container and view) uniformly.
+            for existing in by_remote.values():
+                if (
+                    existing.id not in matched_ids
+                    and existing.remote_state != FolderRemoteState.MISSING.value
+                ):
+                    existing.remote_state = FolderRemoteState.MISSING.value
+                    fail_open_targets(
+                        session,
+                        folder_id=existing.id,
+                        error_code="folder_deleted",
+                        safe_error="Folder no longer exists on the server",
+                    )
+                    session.add(
+                        OutboxEvent(
+                            event_type=OutboxEventType.FOLDER_STATS_UPDATED.value,
+                            account_id=account_id,
+                            payload={"folder_id": str(existing.id)},
+                        )
+                    )
+            session.add(
+                OutboxEvent(
+                    event_type=OutboxEventType.SYNC_PROGRESS.value,
+                    account_id=account_id,
+                    payload={"phase": SyncPhase.FOLDER_DISCOVERY.value, "folders": len(folder_ids)},
+                )
+            )
+            run.status = SyncRunStatus.DONE.value
+            run.finished_at = datetime.now(timezone.utc)
+            run.stats = {"folders": len(folder_ids), "upserted": upserted}
+            release_lease(session, account_id=account_id, owner_id=worker_id, fencing_token=fencing)
+            session.commit()
+            return {"status": "ok", "folders": len(folder_ids), "upserted": upserted}
 
 
 def _release_lease_quiet(
@@ -464,6 +473,53 @@ def _release_lease_quiet(
         session.rollback()
 
 
+def _release_lease_after_failed_write(
+    Session,
+    *,
+    account_id: uuid.UUID,
+    worker_id: str,
+    fencing_token: int,
+) -> None:
+    """Release the account lease in its own transaction after a failed write.
+
+    A failure in the final write block leaves the lease held until its TTL;
+    releasing it immediately lets the next execution pick the account up. The
+    cleanup never masks the original exception, and a lease already stolen by a
+    newer owner is left untouched (``FencingMismatch`` during release).
+    """
+    try:
+        with Session() as cleanup:
+            _release_lease_quiet(
+                cleanup,
+                account_id=account_id,
+                worker_id=worker_id,
+                fencing_token=fencing_token,
+            )
+            cleanup.commit()
+    except Exception:  # noqa: BLE001 - cleanup must not hide the original error
+        log.warning("failed to release account lease during error cleanup for %s", account_id, exc_info=True)
+
+
+@contextmanager
+def _lease_release_on_error(
+    Session,
+    *,
+    account_id: uuid.UUID,
+    worker_id: str,
+    fencing_token: int,
+):
+    try:
+        yield
+    except BaseException:
+        _release_lease_after_failed_write(
+            Session,
+            account_id=account_id,
+            worker_id=worker_id,
+            fencing_token=fencing_token,
+        )
+        raise
+
+
 def sync_folder_metadata(
     account_id: uuid.UUID,
     folder_id: uuid.UUID,
@@ -473,8 +529,6 @@ def sync_folder_metadata(
     store: CredentialStore | None = None,
     lease_ttl: timedelta = timedelta(seconds=120),
     max_pages: int = 10,
-    full: bool = False,
-    scan_generation: uuid.UUID | None = None,
     request_id: uuid.UUID | None = None,
     traffic_class: TrafficClass = TrafficClass.FOREGROUND,
     priority: int = 50,
@@ -512,7 +566,7 @@ def sync_folder_metadata(
                 job_type=JobType.SYNC_FOLDER_METADATA.value,
                 execution_origin=origin,
                 account_id=account_id,
-                payload={"folder_id": str(folder_id), **_scan_context_payload(full, scan_generation, request_id)},
+                payload=_scan_context_payload(request_id, folder_id),
                 priority=priority,
                 run_after=datetime.now(timezone.utc) + timedelta(seconds=5),
                 dedupe_key=f"metadata:{account_id}:{folder_id}",
@@ -533,25 +587,6 @@ def sync_folder_metadata(
             credential_ref=account.credential_ref,
             config=dict(account.config or {}),
         )
-        if full and scan_generation is not None:
-            # Full-scan lifecycle (R08), under the account scan lease just
-            # acquired: first entry into this generation resets the scan
-            # cursor state and stamps the checkpoint; same-generation
-            # retries continue from the stored cursor.
-            try:
-                begin_scan_generation(
-                    session,
-                    account_id=account_id,
-                    folder_id=folder_id,
-                    fencing_token=fencing,
-                    scan_generation=scan_generation,
-                )
-            except ScanGenerationMismatch:
-                # A newer full-scan generation supersedes this job's
-                # generation; the stale execution must not touch the
-                # checkpoint (same outcome as the commit-path mismatch).
-                session.rollback()
-                return {"status": "scan_generation_mismatch", "upserted": 0}
         cp = session.get(SyncCheckpoint, {"account_id": account_id, "folder_id": folder_id})
         cursor = dict(cp.cursor) if cp else {}
         if cp is not None and cp.uidvalidity is not None and "uidvalidity" not in cursor:
@@ -573,20 +608,9 @@ def sync_folder_metadata(
                         folder_id=folder_id,
                         fencing_token=fencing,
                         page=page,
-                        scan_generation=scan_generation if full else None,
                     )
                 except FencingMismatch:
                     return {"status": "fencing_mismatch", "upserted": total}
-                except ScanGenerationMismatch:
-                    # A newer full-scan generation owns this checkpoint now;
-                    # this stale execution must not touch it (design §5.3).
-                    # A85: the lease is committed and still ours (unlike the
-                    # fencing-lost case) — release it quietly instead of
-                    # leaking it until the TTL expires.
-                    session.rollback()
-                    _release_lease_quiet(session, account_id=account_id, worker_id=worker_id, fencing_token=fencing)
-                    session.commit()
-                    return {"status": "scan_generation_mismatch", "upserted": total}
                 session.add(
                     OutboxEvent(
                         event_type=OutboxEventType.SYNC_PROGRESS.value,
@@ -620,32 +644,35 @@ def sync_folder_metadata(
             if exhausted:
                 break
     except CursorInvalidError as exc:
-        with Session() as session:
-            try:
-                assert_fencing(session, account_id=account_id, fencing_token=fencing)
-                invalidate_checkpoint_for_rebuild(
-                    session, account_id=account_id, folder_id=folder_id, fencing_token=fencing
-                )
-                followup = enqueue_job(
-                    session,
-                    job_type=JobType.SYNC_FOLDER_METADATA.value,
-                    execution_origin=origin,
-                    account_id=account_id,
-                    payload={
-                        "folder_id": str(folder_id),
-                        "reason": "cursor_invalid",
-                        "detail": StructuredFailure.from_exception(exc).format(),
-                        **_scan_context_payload(full, scan_generation, request_id),
-                    },
-                    priority=40,
-                    dedupe_key=f"metadata:{account_id}:{folder_id}",
-                )
-                followup_coalesced = followup.status == JobStatus.CLAIMED.value
-                release_lease(session, account_id=account_id, owner_id=worker_id, fencing_token=fencing)
-                session.commit()
-            except FencingMismatch:
-                session.rollback()
-                return {"status": "fencing_mismatch", "upserted": total}
+        with _lease_release_on_error(
+            Session, account_id=account_id, worker_id=worker_id, fencing_token=fencing
+        ):
+            with Session() as session:
+                try:
+                    assert_fencing(session, account_id=account_id, fencing_token=fencing)
+                    invalidate_checkpoint_for_rebuild(
+                        session, account_id=account_id, folder_id=folder_id, fencing_token=fencing
+                    )
+                    followup = enqueue_job(
+                        session,
+                        job_type=JobType.SYNC_FOLDER_METADATA.value,
+                        execution_origin=origin,
+                        account_id=account_id,
+                        payload={
+                            "folder_id": str(folder_id),
+                            "reason": "cursor_invalid",
+                            "detail": StructuredFailure.from_exception(exc).format(),
+                            **_scan_context_payload(request_id, folder_id),
+                        },
+                        priority=40,
+                        dedupe_key=f"metadata:{account_id}:{folder_id}",
+                    )
+                    followup_coalesced = followup.status == JobStatus.CLAIMED.value
+                    release_lease(session, account_id=account_id, owner_id=worker_id, fencing_token=fencing)
+                    session.commit()
+                except FencingMismatch:
+                    session.rollback()
+                    return {"status": "fencing_mismatch", "upserted": total}
         return {
             "status": "cursor_invalid",
             "followup_scheduled": True,
@@ -655,20 +682,23 @@ def sync_folder_metadata(
         }
     except CAPACITY_ERRORS as exc:
         delay = float(getattr(exc, "retry_after_seconds", None) or get_capacity_retry_seconds())
-        with Session() as session:
-            followup = enqueue_job(
-                session,
-                job_type=JobType.SYNC_FOLDER_METADATA.value,
-                execution_origin=origin,
-                account_id=account_id,
-                payload={"folder_id": str(folder_id), **_scan_context_payload(full, scan_generation, request_id)},
-                priority=priority,
-                run_after=datetime.now(timezone.utc) + timedelta(seconds=delay),
-                dedupe_key=f"metadata:{account_id}:{folder_id}",
-            )
-            followup_coalesced = followup.status == JobStatus.CLAIMED.value
-            _release_lease_quiet(session, account_id=account_id, worker_id=worker_id, fencing_token=fencing)
-            session.commit()
+        with _lease_release_on_error(
+            Session, account_id=account_id, worker_id=worker_id, fencing_token=fencing
+        ):
+            with Session() as session:
+                followup = enqueue_job(
+                    session,
+                    job_type=JobType.SYNC_FOLDER_METADATA.value,
+                    execution_origin=origin,
+                    account_id=account_id,
+                    payload=_scan_context_payload(request_id, folder_id),
+                    priority=priority,
+                    run_after=datetime.now(timezone.utc) + timedelta(seconds=delay),
+                    dedupe_key=f"metadata:{account_id}:{folder_id}",
+                )
+                followup_coalesced = followup.status == JobStatus.CLAIMED.value
+                _release_lease_quiet(session, account_id=account_id, worker_id=worker_id, fencing_token=fencing)
+                session.commit()
         return {
             "status": "capacity_unavailable",
             "retry_after": delay,
@@ -680,60 +710,46 @@ def sync_folder_metadata(
     except RateLimitedError as exc:
         delay = float(exc.retry_after_seconds or 60)
         delay = max(1.0, min(delay, 86400.0))
-        with Session() as session:
-            enqueue_job(
-                session,
-                job_type=JobType.SYNC_FOLDER_METADATA.value,
-                execution_origin=origin,
-                account_id=account_id,
-                payload={"folder_id": str(folder_id), **_scan_context_payload(full, scan_generation, request_id)},
-                priority=priority,
-                run_after=datetime.now(timezone.utc) + timedelta(seconds=delay),
-                dedupe_key=f"metadata:{account_id}:{folder_id}",
-            )
-            _release_lease_quiet(session, account_id=account_id, worker_id=worker_id, fencing_token=fencing)
-            session.commit()
-        return {"status": "rate_limited", "retry_after": delay, "upserted": total, "pages": pages}
-    except Exception:
-        with Session() as session:
-            _release_lease_quiet(session, account_id=account_id, worker_id=worker_id, fencing_token=fencing)
-            session.commit()
-        raise
-
-    with Session() as session:
-        try:
-            assert_fencing(session, account_id=account_id, fencing_token=fencing)
-        except FencingMismatch:
-            return {"status": "fencing_mismatch", "upserted": total}
-        if exhausted:
-            # Reconcile is queued only now — after this folder's metadata
-            # fully succeeded (full_scan_complete was set by the last page
-            # commit). Timeout/capacity/rate-limit/parse failures never
-            # reach this block, so they can never trigger deletion
-            # reconcile (design §5.3).
-            if full and request_id is not None:
-                reconcile_job = enqueue_job(
+        with _lease_release_on_error(
+            Session, account_id=account_id, worker_id=worker_id, fencing_token=fencing
+        ):
+            with Session() as session:
+                enqueue_job(
                     session,
-                    job_type=JobType.RECONCILE_FOLDER.value,
+                    job_type=JobType.SYNC_FOLDER_METADATA.value,
                     execution_origin=origin,
                     account_id=account_id,
-                    payload={
-                        "folder_id": str(folder_id),
-                        **_scan_context_payload(full, scan_generation, request_id),
-                    },
-                    priority=80,
-                    dedupe_key=f"reconcile:{account_id}:{folder_id}",
+                    payload=_scan_context_payload(request_id, folder_id),
+                    priority=priority,
+                    run_after=datetime.now(timezone.utc) + timedelta(seconds=delay),
+                    dedupe_key=f"metadata:{account_id}:{folder_id}",
                 )
-                _bind_phase_jobs(
-                    session,
-                    request_id=request_id,
-                    account_id=account_id,
-                    phase="reconcile",
-                    folder_id=folder_id,
-                    job=reconcile_job,
-                    source_dedupe_key=f"metadata:{account_id}:{folder_id}",
-                )
-            else:
+                _release_lease_quiet(session, account_id=account_id, worker_id=worker_id, fencing_token=fencing)
+                session.commit()
+        return {"status": "rate_limited", "retry_after": delay, "upserted": total, "pages": pages}
+    except Exception:
+        with _lease_release_on_error(
+            Session, account_id=account_id, worker_id=worker_id, fencing_token=fencing
+        ):
+            with Session() as session:
+                _release_lease_quiet(session, account_id=account_id, worker_id=worker_id, fencing_token=fencing)
+                session.commit()
+        raise
+
+    with _lease_release_on_error(
+        Session, account_id=account_id, worker_id=worker_id, fencing_token=fencing
+    ):
+        with Session() as session:
+            try:
+                assert_fencing(session, account_id=account_id, fencing_token=fencing)
+            except FencingMismatch:
+                return {"status": "fencing_mismatch", "upserted": total}
+            if exhausted:
+                # Reconcile is queued only now — after this folder's metadata
+                # fully succeeded (full_scan_complete was set by the last page
+                # commit). Timeout/capacity/rate-limit/parse failures never
+                # reach this block, so they can never trigger deletion
+                # reconcile (design §5.3).
                 enqueue_job(
                     session,
                     job_type=JobType.RECONCILE_FOLDER.value,
@@ -743,44 +759,44 @@ def sync_folder_metadata(
                     priority=80,
                     dedupe_key=f"reconcile:{account_id}:{folder_id}",
                 )
-            enqueue_job(
-                session,
-                job_type=JobType.SYNC_FOLDER_DELTA.value,
-                execution_origin=origin,
-                account_id=account_id,
-                payload=sync_request_payload(request_id, folder_id=str(folder_id)),
-                priority=60,
-                run_after=datetime.now(timezone.utc) + timedelta(seconds=2),
-                dedupe_key=f"delta:{account_id}:{folder_id}",
-            )
-            enqueue_job(
-                session,
-                job_type=JobType.ARCHIVE_MIME_BATCH.value,
-                execution_origin=ExecutionOrigin.BACKGROUND,
-                account_id=account_id,
-                priority=40,
-                dedupe_key=f"archive_mime_batch:{account_id}",
-            )
-            session.add(
-                OutboxEvent(
-                    event_type=OutboxEventType.SYNC_COMPLETED.value,
+                enqueue_job(
+                    session,
+                    job_type=JobType.SYNC_FOLDER_DELTA.value,
+                    execution_origin=origin,
                     account_id=account_id,
-                    payload={"folder_id": str(folder_id), "kind": "metadata"},
+                    payload=sync_request_payload(request_id, folder_id=str(folder_id)),
+                    priority=60,
+                    run_after=datetime.now(timezone.utc) + timedelta(seconds=2),
+                    dedupe_key=f"delta:{account_id}:{folder_id}",
                 )
-            )
-        else:
-            enqueue_job(
-                session,
-                job_type=JobType.SYNC_FOLDER_METADATA.value,
-                execution_origin=origin,
-                account_id=account_id,
-                payload={"folder_id": str(folder_id), **_scan_context_payload(full, scan_generation, request_id)},
-                priority=priority,
-                dedupe_key=f"metadata:{account_id}:{folder_id}",
-            )
-        release_lease(session, account_id=account_id, owner_id=worker_id, fencing_token=fencing)
-        session.commit()
-    return {"status": "ok", "upserted": total, "exhausted": exhausted, "pages": pages}
+                enqueue_job(
+                    session,
+                    job_type=JobType.ARCHIVE_MIME_BATCH.value,
+                    execution_origin=ExecutionOrigin.BACKGROUND,
+                    account_id=account_id,
+                    priority=40,
+                    dedupe_key=f"archive_mime_batch:{account_id}",
+                )
+                session.add(
+                    OutboxEvent(
+                        event_type=OutboxEventType.SYNC_COMPLETED.value,
+                        account_id=account_id,
+                        payload={"folder_id": str(folder_id), "kind": "metadata"},
+                    )
+                )
+            else:
+                enqueue_job(
+                    session,
+                    job_type=JobType.SYNC_FOLDER_METADATA.value,
+                    execution_origin=origin,
+                    account_id=account_id,
+                    payload=_scan_context_payload(request_id, folder_id),
+                    priority=priority,
+                    dedupe_key=f"metadata:{account_id}:{folder_id}",
+                )
+            release_lease(session, account_id=account_id, owner_id=worker_id, fencing_token=fencing)
+            session.commit()
+        return {"status": "ok", "upserted": total, "exhausted": exhausted, "pages": pages}
 
 
 def local_remote_ids_for_folder(

@@ -29,10 +29,8 @@ from mail_core.mail.storage.models import (
     WorkerJob,
 )
 from mail_core.providers.base import DeltaPage, MetadataPage, RemoteFolder
-from mail_core.sync.checkpoints import ScanGenerationMismatch, commit_checkpoint
 from mail_core.sync.engine import sync_folder_metadata
 from mail_core.sync.jobs import claim_jobs, enqueue_job, fail_job
-from mail_core.sync.leases import acquire_lease
 from mail_core.worker.handlers import handle_job
 
 pytestmark = pytest.mark.skipif(
@@ -71,15 +69,18 @@ def _seed_account_folder(*, full_scan_complete: bool = True, cursor: dict | None
 
 def _create_delta_request(account_id, folder_id, client_id: str | None = None):
     Session = get_session_factory()
+    scope = {"account_id": str(account_id)}
+    kwargs = {"account_id": account_id}
+    if folder_id is not None:
+        scope["folder_id"] = str(folder_id)
+        kwargs["folder_id"] = folder_id
     with Session() as session:
         req, created = create_sync_request(
             session,
             client_request_id=client_id or f"pkgc-{uuid.uuid4().hex}",
-            mode="delta",
             trigger="manual",
-            scope={"account_id": str(account_id), "folder_id": str(folder_id)},
-            account_id=account_id,
-            folder_id=folder_id,
+            scope=scope,
+            **kwargs,
         )
         session.commit()
         assert created
@@ -331,128 +332,120 @@ def test_delta_binds_inflight_initialization_scan():
     assert _report(request_id).state == "complete"
 
 
-class _FullProvider:
-    def __init__(self):
-        self.metadata_cursors: list[dict] = []
-        self.reconciled = False
-
-    def list_folders(self):
-        return [RemoteFolder(remote_id="INBOX", name="INBOX", role="inbox")]
-
-    def fetch_metadata_page(self, _remote_id, cursor):
-        self.metadata_cursors.append(dict(cursor))
-        return MetadataPage(items=[], next_cursor={"uid_next": 2}, exhausted=True)
-
-    def reconcile(self, _remote_id, _local_ids):
-        self.reconciled = True
-        return []
-
-
-def test_full_scan_resets_cursor_and_completes_only_after_reconcile():
-    """R08 repro: preexisting uid_next=500 + full_scan_complete=True must not
-    leak into a full request — the provider starts from the reset cursor."""
-    account_id, folder_id = _seed_account_folder(full_scan_complete=True, cursor={"uid_next": 500})
-    provider = _FullProvider()
-
-    Session = get_session_factory()
-    with Session() as session:
-        req, _ = create_sync_request(
-            session,
-            client_request_id=f"pkgc-full-{uuid.uuid4().hex}",
-            mode="full",
-            trigger="manual",
-            scope={"account_id": str(account_id)},
-            account_id=account_id,
-        )
-        session.commit()
-        request_id = req.id
-        target = session.scalar(select(SyncRequestTarget).where(SyncRequestTarget.request_id == request_id))
-        root_generation = target.requested_generation
-
-    discovery_id = _claim_one(JobType.SYNC_ACCOUNT_FOLDERS.value, account_id)
-    with patch("mail_core.sync.engine.build_provider", return_value=provider):
-        assert _run_job(discovery_id) is True
-    # Discovery completing does not complete the request: metadata is bound.
-    assert _report(request_id).state in ("queued", "running")
-    assert _report(request_id).completed_count == 0
-
-    metadata_id = _claim_one(JobType.SYNC_FOLDER_METADATA.value, account_id)
-    with (
-        patch("mail_core.sync.engine.build_provider", return_value=provider),
-        patch("mail_core.sync.reconcile.build_provider", return_value=provider),
-    ):
-        assert _run_job(metadata_id) is True
-    assert provider.metadata_cursors, "metadata provider was not called"
-    assert provider.metadata_cursors[0] == {}, "full scan must start from the reset cursor, not uid_next=500"
-
-    with Session() as session:
-        cp = session.get(SyncCheckpoint, {"account_id": account_id, "folder_id": folder_id})
-        assert cp.scan_generation == root_generation
-        assert cp.full_scan_complete is True
-    # Reconcile is queued after metadata success; request still open.
-    assert _report(request_id).state in ("queued", "running")
-
-    reconcile_id = _claim_one(JobType.RECONCILE_FOLDER.value, account_id)
-    with patch("mail_core.sync.reconcile.build_provider", return_value=provider):
-        assert _run_job(reconcile_id) is True
-    assert provider.reconciled is True
-    report = _report(request_id)
-    assert report.state == "complete"
-    assert report.completed_count == 1
-
-
-def test_full_scan_same_generation_retry_continues_cursor_and_old_generation_is_rejected():
-    account_id, folder_id = _seed_account_folder(full_scan_complete=True, cursor={"uid_next": 500})
-    gen1, gen2 = uuid.uuid4(), uuid.uuid4()
+def test_baseline_metadata_resumes_empty_cursor_and_reconciles_after_exhaustion():
+    """Initial baseline scans from an empty cursor and only exhaust triggers reconcile."""
+    account_id, folder_id = _seed_account_folder(full_scan_complete=False, cursor={})
     seen: list[dict] = []
 
-    class _PagingProvider:
+    class _Provider:
         def fetch_metadata_page(self, _remote_id, cursor):
             seen.append(dict(cursor))
-            if not cursor:
-                return MetadataPage(items=[], next_cursor={"uid_next": 10}, exhausted=False)
-            return MetadataPage(items=[], next_cursor={"uid_next": 20}, exhausted=True)
+            return MetadataPage(items=[], next_cursor={"uid_next": 2}, exhausted=True)
 
-    with patch("mail_core.sync.engine.build_provider", return_value=_PagingProvider()):
+    with patch("mail_core.sync.engine.build_provider", return_value=_Provider()):
         result = sync_folder_metadata(
-            account_id, folder_id, worker_id=WORKER, store=object(),
-            full=True, scan_generation=gen1, max_pages=1,
-            execution_origin="foreground",
+            account_id, folder_id, worker_id=WORKER, store=object(), execution_origin="foreground"
         )
-        assert result["status"] == "ok"
-        # Same generation retry continues from the stored cursor (no reset).
-        result = sync_folder_metadata(
-            account_id, folder_id, worker_id=WORKER, store=object(),
-            full=True, scan_generation=gen1, max_pages=1,
-            execution_origin="foreground",
-        )
-        assert result["status"] == "ok"
-        # A new generation resets again.
-        result = sync_folder_metadata(
-            account_id, folder_id, worker_id=WORKER, store=object(),
-            full=True, scan_generation=gen2, max_pages=1,
-            execution_origin="foreground",
-        )
-        assert result["status"] == "ok"
-    assert seen[0] == {}  # gen1 first entry: reset from uid_next=500
-    assert seen[1] == {"uid_next": 10}  # gen1 retry: continues
-    assert seen[2] == {}  # gen2 first entry: reset again
+    assert result["exhausted"] is True
+    assert seen == [{"uidvalidity": 7}]
 
     Session = get_session_factory()
     with Session() as session:
         cp = session.get(SyncCheckpoint, {"account_id": account_id, "folder_id": folder_id})
-        assert cp.scan_generation == gen2
-        lease = acquire_lease(session, account_id=account_id, owner_id=WORKER)
-        with pytest.raises(ScanGenerationMismatch):
-            commit_checkpoint(
-                session,
-                account_id=account_id,
-                folder_id=folder_id,
-                fencing_token=lease.fencing_token,
-                cursor={"uid_next": 999},
-                scan_generation=gen1,
+        assert cp is not None and cp.full_scan_complete is True
+        reconcile_job = session.scalar(
+            select(WorkerJob).where(
+                WorkerJob.account_id == account_id,
+                WorkerJob.job_type == JobType.RECONCILE_FOLDER.value,
             )
-        session.rollback()
+        )
+        assert reconcile_job is not None
+
+
+def test_two_discovery_requests_share_phase_jobs_until_metadata_completes():
+    """Two account-scope requests dedupe onto one discovery job; discovery's
+    metadata phase binds both targets and neither request completes early."""
+    Session = get_session_factory()
+    with Session() as session:
+        account = Account(
+            email=f"pkgc-shared-{uuid.uuid4().hex[:8]}@example.com",
+            provider="imap",
+            sync_enabled=True,
+        )
+        session.add(account)
+        session.commit()
+        account_id = account.id
+
+    first = _create_delta_request(account_id, None)
+    second = _create_delta_request(account_id, None)
+
+    class _Provider:
+        def list_folder_catalog(self):
+            return [RemoteFolder(remote_id="INBOX", name="INBOX", role="inbox", selectable=True)]
+
+        def fetch_metadata_page(self, _remote_id, _cursor):
+            return MetadataPage(items=[], next_cursor={"uid_next": 2}, exhausted=True)
+
+    discovery_id = _claim_one(JobType.SYNC_ACCOUNT_FOLDERS.value, account_id)
+    with patch("mail_core.sync.engine.build_provider", return_value=_Provider()):
+        assert _run_job(discovery_id) is True
+    assert _report(first).state in ("queued", "running")
+    assert _report(second).state in ("queued", "running")
+
+    Session = get_session_factory()
+    with Session() as session:
+        metadata_jobs = list(
+            session.scalars(
+                select(WorkerJob).where(
+                    WorkerJob.account_id == account_id,
+                    WorkerJob.job_type == JobType.SYNC_FOLDER_METADATA.value,
+                )
+            ).all()
+        )
+        assert len(metadata_jobs) == 1
+        metadata_job_id = metadata_jobs[0].id
+        target_ids = {
+            t.id
+            for t in session.scalars(
+                select(SyncRequestTarget).where(
+                    SyncRequestTarget.request_id.in_([first, second])
+                )
+            ).all()
+        }
+        linked = {
+            link.target_id
+            for link in session.scalars(
+                select(SyncRequestTargetJob).where(
+                    SyncRequestTargetJob.job_id == metadata_job_id,
+                    SyncRequestTargetJob.phase == "metadata",
+                )
+            ).all()
+        }
+        assert linked == target_ids
+
+    metadata_id = _claim_one(JobType.SYNC_FOLDER_METADATA.value, account_id)
+    with patch("mail_core.sync.engine.build_provider", return_value=_Provider()):
+        assert _run_job(metadata_id) is True
+    assert _report(first).state == "complete"
+    assert _report(second).state == "complete"
+
+
+def test_baseline_metadata_resumes_stored_partial_cursor():
+    """A half-scanned checkpoint keeps its cursor instead of restarting from zero."""
+    account_id, folder_id = _seed_account_folder(full_scan_complete=False, cursor={"uid_next": 500})
+    seen: list[dict] = []
+
+    class _Provider:
+        def fetch_metadata_page(self, _remote_id, cursor):
+            seen.append(dict(cursor))
+            return MetadataPage(items=[], next_cursor={"uid_next": 501}, exhausted=True)
+
+    with patch("mail_core.sync.engine.build_provider", return_value=_Provider()):
+        result = sync_folder_metadata(
+            account_id, folder_id, worker_id=WORKER, store=object(), execution_origin="foreground"
+        )
+    assert result["exhausted"] is True
+    assert seen[0]["uid_next"] == 500
 
 
 def test_failed_metadata_folder_gets_no_reconcile():
@@ -465,9 +458,7 @@ def test_failed_metadata_folder_gets_no_reconcile():
     with patch("mail_core.sync.engine.build_provider", return_value=_BoomProvider()):
         with pytest.raises(RuntimeError):
             sync_folder_metadata(
-                account_id, folder_id, worker_id=WORKER, store=object(),
-                full=True, scan_generation=uuid.uuid4(),
-                execution_origin="foreground",
+                account_id, folder_id, worker_id=WORKER, store=object(), execution_origin="foreground"
             )
 
     Session = get_session_factory()

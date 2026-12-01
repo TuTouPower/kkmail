@@ -25,14 +25,13 @@ def test_worker_job_has_no_execution_generation():
     assert "execution_generation" not in WorkerJob.__table__.c
 
 
-def test_sync_checkpoint_scan_generation_is_nullable_uuid():
-    column = SyncCheckpoint.__table__.c.scan_generation
-    assert column.nullable is True
+def test_sync_checkpoint_has_no_scan_generation():
+    assert "scan_generation" not in SyncCheckpoint.__table__.c
 
 
 def test_target_link_always_points_at_a_real_job():
     assert "current_job_id" not in SyncRequestTarget.__table__.c
-    assert "requested_generation" in SyncRequestTarget.__table__.c
+    assert "requested_generation" not in SyncRequestTarget.__table__.c
     unique_sets = {
         tuple(c.name for c in constraint.columns)
         for constraint in SyncRequestTargetJob.__table__.constraints

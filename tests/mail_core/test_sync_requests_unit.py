@@ -120,7 +120,6 @@ def test_build_report_inbox_ready_only_when_inbox_targets_complete():
         account_id=account_id,
         folder_id=uuid.uuid4(),
         target_key=f"account:{account_id}:folder:123:role:inbox",
-        requested_generation=uuid.uuid4(),
         state="failed",
         error_code="sync_error",
         safe_error="Sync failed",
@@ -136,7 +135,6 @@ def test_build_report_inbox_ready_only_when_inbox_targets_complete():
         account_id=account_id,
         folder_id=uuid.uuid4(),
         target_key=f"account:{account_id}:folder:123:role:inbox",
-        requested_generation=uuid.uuid4(),
         state="complete",
     )
     report_success = _build_report(req, [success_inbox_target])

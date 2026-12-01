@@ -84,7 +84,7 @@ def test_s3_delta_resolution_uses_constant_number_of_queries():
         with Session() as session:
             seen, cleanup = _select_count()
             try:
-                targets = resolve_sync_targets(session, mode="delta")
+                targets = resolve_sync_targets(session)
             finally:
                 cleanup()
             counts[n] = len(seen)
@@ -97,7 +97,7 @@ def test_s3_delta_resolution_falls_back_without_baseline():
     Session = get_session_factory()
     _seed_accounts(Session, 3, baseline=False)
     with Session() as session:
-        targets = resolve_sync_targets(session, mode="delta")
+        targets = resolve_sync_targets(session)
     assert len(targets) == 3
     assert all(t.folder_id is None and t.folder_role is None for t in targets)
 
@@ -113,7 +113,6 @@ def test_s4_role_inbox_request_derives_no_background_request():
             create_sync_request(
                 session,
                 client_request_id="s4-role-inbox",
-                mode="delta",
                 trigger="navigation",
                 scope={"folder_role": "inbox"},
                 folder_role="inbox",
@@ -142,7 +141,6 @@ def test_s4_global_delta_request_derives_background_via_scope():
             create_sync_request(
                 session,
                 client_request_id="s4-global-delta",
-                mode="delta",
                 trigger="manual",
                 scope={},
             )
