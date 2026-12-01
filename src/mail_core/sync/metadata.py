@@ -54,7 +54,47 @@ class UpsertOutcome:
     created: bool
     changed: bool
     location_created: bool = False
+    location_removed: bool = False
+    view_membership_changed: bool = False
     read_changed: bool = False
+
+
+def sync_label_view_memberships(
+    session: Session,
+    *,
+    message_id: uuid.UUID,
+    labels: tuple[str, ...],
+    label_view_folders: dict[str, uuid.UUID],
+    view_locs: dict[tuple[uuid.UUID, uuid.UUID], MessageLocation],
+) -> tuple[bool, bool]:
+    """Replace materialized view memberships from one complete label snapshot.
+
+    ``view_locs`` is the caller-managed index of existing view locations for
+    this message. Labels absent from the snapshot remove the corresponding
+    view location; labels present create it when missing. Returns
+    ``(added, removed)`` so callers can keep stats/notifications consistent.
+    """
+    if not label_view_folders:
+        return False, False
+    present = set(labels)
+    desired = {
+        folder_id for label, folder_id in label_view_folders.items() if label in present
+    }
+    added = removed = False
+    for view_folder_id in set(label_view_folders.values()):
+        key = (message_id, view_folder_id)
+        if view_folder_id in desired:
+            if key not in view_locs:
+                view_loc = MessageLocation(message_id=message_id, folder_id=view_folder_id)
+                session.add(view_loc)
+                view_locs[key] = view_loc
+                added = True
+        else:
+            view_loc = view_locs.pop(key, None)
+            if view_loc is not None:
+                session.delete(view_loc)
+                removed = True
+    return added, removed
 
 
 def _dedupe_metas(metas: list[RemoteMessageMeta]) -> list[RemoteMessageMeta]:
@@ -153,18 +193,20 @@ def upsert_messages(
                 location_created = True
             elif meta.uid is not None and loc.uid != meta.uid:
                 loc.uid = meta.uid
-        for label in meta.labels:
-            view_folder_id = (label_view_folders or {}).get(label)
-            if view_folder_id is None:
-                continue
-            key = (msg.id, view_folder_id)
-            if key in view_locs:
-                continue
-            view_loc = MessageLocation(message_id=msg.id, folder_id=view_folder_id)
-            session.add(view_loc)
-            view_locs[key] = view_loc
-            location_created = True
-        changed = created or location_created
+        location_removed = False
+        view_membership_changed = False
+        if meta.labels is not None:
+            view_added, view_removed = sync_label_view_memberships(
+                session,
+                message_id=msg.id,
+                labels=meta.labels,
+                label_view_folders=label_view_folders or {},
+                view_locs=view_locs,
+            )
+            location_created = location_created or view_added
+            location_removed = view_removed
+            view_membership_changed = view_added or view_removed
+        changed = created or location_created or location_removed
         read_changed = False
         for field in _META_FIELDS:
             if meta.supplied_fields is not None and field not in meta.supplied_fields:
@@ -200,6 +242,8 @@ def upsert_messages(
                 created=created,
                 changed=changed,
                 location_created=location_created,
+                location_removed=location_removed,
+                view_membership_changed=view_membership_changed,
                 read_changed=read_changed,
             )
         )
@@ -216,7 +260,7 @@ def messages_upserted_event(account_id: uuid.UUID, folder_id: uuid.UUID, ids: li
     )
 
 
-def _label_view_folders(session: Session, account_id: uuid.UUID) -> dict[str, uuid.UUID]:
+def load_label_view_folders(session: Session, account_id: uuid.UUID) -> dict[str, uuid.UUID]:
     from mail_core.mail.domain.folder_views import VIEW, is_important_view
     from mail_core.mail.storage.models import active_folder_clause
 
@@ -244,7 +288,7 @@ def apply_metadata_page(
     """Network I/O must happen *before* this call. Writes + cursor share one TX."""
     assert_fencing(session, account_id=account_id, fencing_token=fencing_token)
     if label_view_folders is None:
-        label_view_folders = _label_view_folders(session, account_id)
+        label_view_folders = load_label_view_folders(session, account_id)
     items = _dedupe_metas(list(page.items))
     outcomes = upsert_messages(
         session,
@@ -257,9 +301,12 @@ def apply_metadata_page(
     touched_messages: dict[uuid.UUID, Message] = {}
     message_event_ids: list[uuid.UUID] = []
     folder_stats_dirty = False
+    view_folders_changed: set[uuid.UUID] = set()
     for o, meta in zip(outcomes, items):
-        if o.location_created:
+        if o.location_created or o.location_removed:
             folder_stats_dirty = True
+        if o.view_membership_changed:
+            view_folders_changed.update((label_view_folders or {}).values())
         if o.changed:
             touched.append(o.message.id)
             touched_messages[o.message.id] = o.message
@@ -308,6 +355,7 @@ def apply_metadata_page(
         session.add(messages_upserted_event(account_id, folder_id, list(dict.fromkeys(message_event_ids))))
 
     affected_folders = {folder_id} if folder_stats_dirty or session.get(FolderStats, folder_id) is None else set()
+    affected_folders.update(view_folders_changed)
     read_changed_ids = [o.message.id for o in outcomes if o.read_changed]
     if read_changed_ids:
         shared_folders = session.scalars(

@@ -20,7 +20,11 @@ from mail_core.mail.storage.models import (
     SyncCheckpoint,
 )
 from mail_core.providers.base import MetadataPage, RemoteMessageMeta
-from mail_core.sync.label_backfill import backfill_account
+from mail_core.sync.label_backfill import (
+    LABEL_BACKFILL_ALGORITHM_VERSION,
+    backfill_account,
+    is_label_backfill_complete,
+)
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("MAIL_CORE_DATABASE_URL"),
@@ -136,7 +140,9 @@ def test_backfill_writes_historical_label_location_and_marks_completion():
     assert result.status == "completed"
     assert result.upserted == 1
     with Session() as session:
-        assert session.get(Account, account_id).label_backfill_completed_at is not None
+        completed = session.get(Account, account_id)
+        assert completed.label_backfill_completed_at is not None
+        assert completed.label_backfill_version == LABEL_BACKFILL_ALGORITHM_VERSION
         message_id = session.scalar(select(Message.id).where(Message.account_id == account_id))
         locs = list(session.scalars(select(MessageLocation)).all())
         assert {(loc.message_id, loc.folder_id) for loc in locs} == {
@@ -192,7 +198,7 @@ def test_backfill_skips_account_without_important_view():
         assert session.get(Account, account_id).label_backfill_completed_at is None
 
 
-def test_backfill_all_folders_failing_still_completes_with_count():
+def test_backfill_all_folders_failing_is_incomplete():
     Session = get_session_factory()
     account_id, _folder_id, _view_id = _seed(Session, email=f"retry-{uuid.uuid4().hex[:8]}@gmail.com")
 
@@ -201,10 +207,12 @@ def test_backfill_all_folders_failing_still_completes_with_count():
             raise OSError("transient IMAP failure")
 
     result = backfill_account(Session, account_id, provider_factory=lambda *a, **k: _Broken())
-    assert result.status == "completed"
+    assert result.status == "failed"
     assert "failed_folders=1" in result.detail
     with Session() as session:
-        assert session.get(Account, account_id).label_backfill_completed_at is not None
+        account = session.get(Account, account_id)
+        assert account.label_backfill_completed_at is None
+        assert not is_label_backfill_complete(account)
 
 
 def test_backfill_finds_important_view_with_role_other():
@@ -223,7 +231,7 @@ def test_backfill_finds_important_view_with_role_other():
         )
 
 
-def test_backfill_skips_unselectable_folder_and_still_completes():
+def test_backfill_partial_folder_failure_is_incomplete():
     Session = get_session_factory()
     account_id, _folder_id, view_id = _seed(Session, email=f"badfolder-{uuid.uuid4().hex[:8]}@gmail.com")
     with Session() as session:
@@ -245,10 +253,12 @@ def test_backfill_skips_unselectable_folder_and_still_completes():
             return _FakeProvider(("\\Important",)).fetch_metadata_page(remote_id, cursor)
 
     result = backfill_account(Session, account_id, provider_factory=lambda *a, **k: _PartialProvider())
-    assert result.status == "completed"
+    assert result.status == "failed"
     assert "failed_folders=1" in result.detail
     with Session() as session:
-        assert session.get(Account, account_id).label_backfill_completed_at is not None
+        account = session.get(Account, account_id)
+        assert account.label_backfill_completed_at is None
+        assert not is_label_backfill_complete(account)
         assert any(
             loc.folder_id == view_id for loc in session.scalars(select(MessageLocation)).all()
         )
@@ -275,3 +285,68 @@ def test_backfill_retries_transient_fetch_failure(monkeypatch):
     result = backfill_account(Session, account_id, provider_factory=lambda *a, **k: provider)
     assert result.status == "completed"
     assert provider.calls == 2
+
+
+def test_backfill_legacy_completion_without_version_reruns_by_default():
+    Session = get_session_factory()
+    account_id, _folder_id, _view_id = _seed(Session, email=f"legacy-{uuid.uuid4().hex[:8]}@gmail.com")
+    with Session() as session:
+        account = session.get(Account, account_id)
+        account.label_backfill_completed_at = datetime.now(timezone.utc)
+        account.label_backfill_version = None
+        session.commit()
+
+    provider = _FakeProvider(("\\Important",))
+    result = backfill_account(Session, account_id, provider_factory=lambda *a, **k: provider)
+    assert result.status == "completed"
+    assert provider.calls > 0
+    with Session() as session:
+        account = session.get(Account, account_id)
+        assert account.label_backfill_version == LABEL_BACKFILL_ALGORITHM_VERSION
+    assert backfill_account(
+        Session, account_id, provider_factory=lambda *a, **k: provider
+    ).status == "skipped_completed"
+
+
+def test_backfill_partial_rerun_is_idempotent_and_finishes_failed_folder():
+    Session = get_session_factory()
+    account_id, _folder_id, _view_id = _seed(Session, email=f"idemretry-{uuid.uuid4().hex[:8]}@gmail.com")
+    with Session() as session:
+        session.add(
+            Folder(
+                account_id=account_id,
+                remote_id="Archive",
+                name="Archive",
+                role="archive",
+                kind=CONTAINER,
+            )
+        )
+        session.commit()
+
+    class _FailOneThenSucceed:
+        def __init__(self):
+            self.fail_archive = True
+
+        def fetch_metadata_page(self, remote_id, cursor):
+            if self.fail_archive and remote_id == "Archive":
+                raise OSError("transient archive failure")
+            return _FakeProvider(("\\Important",)).fetch_metadata_page(remote_id, cursor)
+
+    provider = _FailOneThenSucceed()
+    first = backfill_account(Session, account_id, provider_factory=lambda *a, **k: provider)
+    assert first.status == "failed"
+    with Session() as session:
+        assert not is_label_backfill_complete(session.get(Account, account_id))
+
+    provider.fail_archive = False
+    second = backfill_account(Session, account_id, provider_factory=lambda *a, **k: provider)
+    assert second.status == "completed"
+    with Session() as session:
+        locations = list(
+            session.scalars(
+                select(MessageLocation).join(Message, Message.id == MessageLocation.message_id)
+                .where(Message.account_id == account_id)
+            ).all()
+        )
+        assert len(locations) == len({(loc.message_id, loc.folder_id) for loc in locations}) == 3
+        assert is_label_backfill_complete(session.get(Account, account_id))

@@ -128,6 +128,9 @@ class Account(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
     label_backfill_completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    # Algorithm version of the completed backfill; NULL (and any value other
+    # than the runtime constant) means incomplete and eligible for rerun.
+    label_backfill_version: Mapped[Optional[int]] = mapped_column(Integer)
 
 
 class Folder(Base):

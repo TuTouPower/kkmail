@@ -564,17 +564,24 @@ def _fetch_flags_for_uid(c: Any, uid_str: str) -> tuple[bool, bool | None, bool 
     return False, None, None
 
 
-def _parse_gm_labels(meta_s: str) -> tuple[str, ...]:
+def _parse_gm_labels(meta_s: str) -> tuple[str, ...] | None:
+    """Parse a complete X-GM-LABELS snapshot.
+
+    Returns ``None`` when the FETCH response does not carry the extension or
+    carries a truncated/unbalanced list: callers must preserve the current
+    membership instead of treating absence as an empty snapshot.
+    """
     match = re.search(r"\bX-GM-LABELS\s*\(", meta_s, re.IGNORECASE)
     if match is None:
-        return ()
+        return None
     index = match.end()
     depth = 1
     quoted = False
     escaped = False
     buffer: list[str] = []
     labels: list[str] = []
-    while index < len(meta_s) and depth:
+    closed = False
+    while index < len(meta_s):
         char = meta_s[index]
         if quoted:
             if escaped:
@@ -597,6 +604,7 @@ def _parse_gm_labels(meta_s: str) -> tuple[str, ...]:
                 token = "".join(buffer).strip()
                 if token:
                     labels.append(token)
+                closed = True
                 break
             buffer.append(char)
         elif char.isspace():
@@ -607,6 +615,8 @@ def _parse_gm_labels(meta_s: str) -> tuple[str, ...]:
         else:
             buffer.append(char)
         index += 1
+    if not closed or quoted or depth != 0:
+        return None
     return tuple(labels)
 
 
@@ -626,7 +636,7 @@ def _parse_message_meta_from_fetch(
     uid_fallback: int,
     folder_remote_id: str,
     uidvalidity: int,
-    labels: tuple[str, ...] = (),
+    labels: tuple[str, ...] | None = None,
 ) -> RemoteMessageMeta | None:
     meta_bytes = flags_blob[0]
     header_bytes = flags_blob[1] if len(flags_blob) > 1 else b""
@@ -1152,7 +1162,7 @@ class ImapProvider:
                             else str(blob[0])
                         )
                         if include_labels
-                        else (),
+                        else None,
                     )
                     if meta is not None:
                         items.append(meta)
@@ -1244,13 +1254,15 @@ class ImapProvider:
         *,
         abort_on_missing_flags: bool = False,
     ) -> list[DeltaChange]:
-        """FETCH FLAGS for MODSEQ-changed UIDs and emit flag deltas (not discarded)."""
+        """FETCH FLAGS (and X-GM-LABELS when supported) for changed old UIDs."""
         if not uids:
             return []
         changes: list[DeltaChange] = []
         uid_spec = ",".join(str(u) for u in uids)
+        include_labels = _has_gm_labels(c)
+        fetch_fields = "(FLAGS UID X-GM-LABELS)" if include_labels else "(FLAGS UID)"
         try:
-            typ, fetched = c.uid("FETCH", uid_spec, "(FLAGS UID)")
+            typ, fetched = c.uid("FETCH", uid_spec, fetch_fields)
         except Exception as exc:
             raise _ImapFlagFetchError(f"IMAP flag FETCH failed for {folder_remote_id}") from exc
         if typ != "OK" or not fetched:
@@ -1281,13 +1293,12 @@ class ImapProvider:
                         raise _ImapFlagFetchError("IMAP flag FETCH response omitted FLAGS")
                     continue
                 rid = format_imap_remote_id(folder_remote_id, int(uidvalidity), uid)
-                changes.append(
-                    DeltaChange(
-                        kind="flag",
-                        remote_id=rid,
-                        flags={"is_read": is_read, "is_flagged": is_flagged},
-                    )
-                )
+                flags: dict[str, object] = {"is_read": is_read, "is_flagged": is_flagged}
+                if include_labels:
+                    labels = _parse_gm_labels(meta_s)
+                    if labels is not None:
+                        flags["labels"] = labels
+                changes.append(DeltaChange(kind="flag", remote_id=rid, flags=flags))
 
             if seen_uids != expected_uids:
                 raise _ImapFlagFetchError("IMAP flag FETCH returned an incomplete UID set")

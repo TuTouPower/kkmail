@@ -91,7 +91,7 @@ def _run_label_backfill(args: argparse.Namespace, parser: argparse.ArgumentParse
     from mail_core.db.session import get_session_factory
     from mail_core.mail.domain.folder_views import is_gmail_account
     from mail_core.mail.storage.models import Account
-    from mail_core.sync.label_backfill import backfill_account
+    from mail_core.sync.label_backfill import backfill_account, is_label_backfill_complete
 
     requested = None
     if args.account_id:
@@ -110,7 +110,7 @@ def _run_label_backfill(args: argparse.Namespace, parser: argparse.ArgumentParse
             for account in accounts
             if account is not None
             and is_gmail_account(account)
-            and (args.force or account.label_backfill_completed_at is None)
+            and (args.force or not is_label_backfill_complete(account))
         ]
     failures = 0
     for account in targets:

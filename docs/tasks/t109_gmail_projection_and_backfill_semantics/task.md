@@ -32,12 +32,12 @@ t086 把 Gmail 虚拟标签改为派生视图，但成员关系被建模成只�
 
 <!-- /规范 -->
 
-- [ ] AC-001：正常增量同步（不仅是一次完整 metadata 快照）中，Gmail 旧 UID 的 `\Important` 标签移除后，Important 视图列表与统计不再包含该邮件；标签未提供/截断时保留现状，明确空列表时清除，包含标签时保持/替换成员；三态均有协议 stub 到生产入口的验证，更新通知与统计同步收敛。
-- [ ] AC-002：邮件从最后一个物理目录删除后，即使仍存在 view location，本地消息被删除并发 `MESSAGE_REMOVED`；仍有另一物理位置时消息保留且视图成员按标签快照更新；reconcile 清理升级前已存在、没有新 delete 事件的 view-only 记录；Important/All Mail 不再返回该邮件。
-- [ ] AC-003：仅配置 `config["host"]="imap.gmail.com"`（无 `imap_host`）的 Gmail/Workspace 账号被识别为 Gmail；`notgmail.example.com` 等非 Gmail 负例不被误判；运行时与新增迁移使用同一域名/精确 host 边界；已有账号经迁移后目录为 view/container 语义，checkpoint、队列、已有位置/统计保持可用；历史迁移不重写。
-- [ ] AC-004：标签回填在任一目录失败时不写完成标记，返回未完成/失败状态，默认重跑继续处理；全部目录成功后才写带算法版本的完成状态；旧版本/历史错误的 Gmail 完成记录在升级后被判定为未完成并参与默认重跑，不依赖破坏性清空，也不会继续被默认跳过。
-- [ ] AC-005：回填部分完成后重跑幂等：允许重放全部目录或跳过已成功目录，但不得产生重复 `message_locations` 或重复拉取无关邮件；若选择跳过，必须持久化逐目录完成状态并在重跑后仍能补齐失败目录。
-- [ ] AC-006：后端完整 PG 套件与项目门禁全量通过；门禁命令与取证口径按 `docs/blueprint/testing.md` 与本 task 测试策略执行。
+- [x] AC-001：正常增量同步（不仅是一次完整 metadata 快照）中，Gmail 旧 UID 的 `\Important` 标签移除后，Important 视图列表与统计不再包含该邮件；标签未提供/截断时保留现状，明确空列表时清除，包含标签时保持/替换成员；三态均有协议 stub 到生产入口的验证，更新通知与统计同步收敛。
+- [x] AC-002：邮件从最后一个物理目录删除后，即使仍存在 view location，本地消息被删除并发 `MESSAGE_REMOVED`；仍有另一物理位置时消息保留且视图成员按标签快照更新；reconcile 清理升级前已存在、没有新 delete 事件的 view-only 记录；Important/All Mail 不再返回该邮件。
+- [x] AC-003：仅配置 `config["host"]="imap.gmail.com"`（无 `imap_host`）的 Gmail/Workspace 账号被识别为 Gmail；`notgmail.example.com` 等非 Gmail 负例不被误判；运行时与新增迁移使用同一域名/精确 host 边界；已有账号经迁移后目录为 view/container 语义，checkpoint、队列、已有位置/统计保持可用；历史迁移不重写。
+- [x] AC-004：标签回填在任一目录失败时不写完成标记，返回未完成/失败状态，默认重跑继续处理；全部目录成功后才写带算法版本的完成状态；旧版本/历史错误的 Gmail 完成记录在升级后被判定为未完成并参与默认重跑，不依赖破坏性清空，也不会继续被默认跳过。
+- [x] AC-005：回填部分完成后重跑幂等：允许重放全部目录或跳过已成功目录，但不得产生重复 `message_locations` 或重复拉取无关邮件；若选择跳过，必须持久化逐目录完成状态并在重跑后仍能补齐失败目录。
+- [x] AC-006：后端完整 PG 套件与项目门禁全量通过；门禁命令与取证口径按 `docs/blueprint/testing.md` 与本 task 测试策略执行。
 
 ### 可测试性声明
 

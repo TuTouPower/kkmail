@@ -50,6 +50,13 @@
     - 报头字段解码顺序：优先遵守有效 RFC 2047 charset；无声明或未知字节按严格 UTF-8 → 严格 GB18030（兼容 GBK/GB2312）→ UTF-8 有损替换（`replace`）顺序确定性回退；
     - 损坏或未知字段采用独立降级，不得阻断整页同步，不得污染相邻字段。
 
+## 四·一、 Gmail 身份与标签回填约定（t109）
+
+1. **身份单一实现**：Gmail 账号只由 `mail_core/mail/domain/folder_views.py` 的 `is_gmail_account` 判定，边界为邮箱域名 `gmail.com` / `googlemail.com` 或精确 IMAP host 白名单（`imap.gmail.com`、`imap.googlemail.com` 等）；配置 host 读取顺序与 provider 工厂一致（`imap_host` 优先，其次 `host`），禁止 `gmail` 子串匹配。运行时发现、回填与迁移共用该边界；历史迁移 `20261123_0004` / `20261126_0007` 保持冻结，新增迁移承担新语义。
+2. **标签快照三态**：`X-GM-LABELS` 快照必须区分未提供/截断（`None`，保留派生视图成员）、明确空列表（`()`，清除成员）、完整标签列表（替换成员）。旧 UID 的 delta flag 变化必须重读标签，不得只更新 `\Seen` / `\Flagged`。
+3. **物理位置权威**：派生视图位置不构成消息存活依据。最后一个物理容器位置消失时，删除残留 view 位置与消息并发出 `MESSAGE_REMOVED`；仍有其他物理容器位置时保留消息。reconcile 负责清理升级前遗留的 view-only 记录。
+4. **回填完成状态**：只有所有目标目录成功后才写 `label_backfill_completed_at` 与当前 `label_backfill_version`；任一路径失败返回未完成态并保留可重跑信息。缺失版本或版本过期的历史完成记录视为未完成，默认重跑幂等，不以清空历史标记为修复手段。
+
 ## 五、 导航 Scope 与缓存隔离规则
 
 1. **导航 Scope 隔离与列表缓存谓词规范**：

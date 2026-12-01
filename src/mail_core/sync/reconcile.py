@@ -15,6 +15,12 @@ from mail_core.security.credentials import CredentialStore, get_credential_store
 from mail_core.mail.domain.enums import OutboxEventType
 from mail_core.mail.domain.folder_views import CONTAINER, folder_sync_skip_reason
 from mail_core.mail.storage.folder_stats import recompute_folder_stats
+from mail_core.mail.storage.message_lifecycle import (
+    cleanup_view_only_messages,
+    delete_messages_and_emit_removed,
+    has_physical_location,
+    remaining_locations,
+)
 from mail_core.mail.storage.models import Account, Folder, Message, MessageLocation, OutboxEvent
 from mail_core.providers.connection_slots import (
     CAPACITY_ERRORS,
@@ -30,17 +36,19 @@ log = logging.getLogger("mail_core.sync.reconcile")
 RECONCILE_DELETE_BATCH_SIZE = 200
 
 
-def _apply_delete_batch(session: Session, *, account_id: uuid.UUID, folder_id: uuid.UUID, batch) -> int:
-    """Apply one batch of delete actions; return how many messages were deleted.
+def _apply_delete_batch(
+    session: Session, *, account_id: uuid.UUID, folder_id: uuid.UUID, batch
+) -> tuple[int, set[uuid.UUID]]:
+    """Apply one batch of delete actions.
 
     Batched (B5b): the previous loop issued a Message lookup, a location
     lookup, and a remaining-location lookup per action (~600-800 round
     trips per 200-action batch). This prefetches the batch's messages and
     folder locations with two IN queries, deletes the folder locations
-    in one flush, then determines orphans with one more IN query.
-    Semantics are unchanged: only this folder's location is removed, a
-    message is deleted (with its MESSAGE_REMOVED event) only when no
-    location remains, and events follow the original action order.
+    in one flush, then classifies remaining locations with one more IN
+    query. A message is deleted (with its MESSAGE_REMOVED event) only when
+    no physical container location remains; leftover view locations are
+    removed with it. Returns ``(deleted_count, affected_folder_ids)``.
     """
     delete_ids: list[str] = []
     seen: set[str] = set()
@@ -50,7 +58,7 @@ def _apply_delete_batch(session: Session, *, account_id: uuid.UUID, folder_id: u
         seen.add(action.remote_id)
         delete_ids.append(action.remote_id)
     if not delete_ids:
-        return 0
+        return 0, set()
     messages: dict[str, Message] = {}
     for msg in session.scalars(
         select(Message).where(
@@ -60,7 +68,7 @@ def _apply_delete_batch(session: Session, *, account_id: uuid.UUID, folder_id: u
         messages.setdefault(msg.remote_id, msg)
     ordered = [messages[rid] for rid in delete_ids if rid in messages]
     if not ordered:
-        return 0
+        return 0, set()
     message_ids = [msg.id for msg in ordered]
     folder_locations = {
         loc.message_id: loc
@@ -75,28 +83,14 @@ def _apply_delete_batch(session: Session, *, account_id: uuid.UUID, folder_id: u
         session.delete(loc)
     if folder_locations:
         session.flush()
-    remaining = {
-        mid
-        for mid in session.scalars(
-            select(MessageLocation.message_id).where(
-                MessageLocation.message_id.in_(message_ids)
-            )
-        ).all()
-    }
-    batch_deleted = 0
-    for msg in ordered:
-        if msg.id in remaining:
-            continue
-        session.add(
-            OutboxEvent(
-                event_type=OutboxEventType.MESSAGE_REMOVED.value,
-                account_id=account_id,
-                payload={"message_id": str(msg.id), "remote_id": msg.remote_id},
-            )
-        )
-        session.delete(msg)
-        batch_deleted += 1
-    return batch_deleted
+    remaining = remaining_locations(session, message_ids)
+    orphans = [
+        msg for msg in ordered if not has_physical_location(remaining.get(msg.id, []))
+    ]
+    affected_folders = delete_messages_and_emit_removed(
+        session, account_id=account_id, messages=orphans
+    )
+    return len(orphans), affected_folders
 
 
 @contextlib.contextmanager
@@ -257,19 +251,30 @@ def reconcile_folder(
                     session.rollback()
                     return {"status": "fencing_mismatch", "deleted": deleted, "actions": len(actions)}
 
-                batch_deleted = _apply_delete_batch(
+                batch_deleted, affected_folders = _apply_delete_batch(
                     session, account_id=account_id, folder_id=folder_id, batch=batch
                 )
-                total_deleted = deleted + batch_deleted
-                if batch_deleted or is_last_batch:
-                    recompute_folder_stats(session, folder_id)
-                    session.add(
-                        OutboxEvent(
-                            event_type=OutboxEventType.FOLDER_STATS_UPDATED.value,
-                            account_id=account_id,
-                            payload={"folder_id": str(folder_id), "reconcile_deleted": total_deleted},
-                        )
+                cleanup_deleted = 0
+                if is_last_batch:
+                    cleanup_deleted, cleanup_folders = cleanup_view_only_messages(
+                        session, account_id=account_id
                     )
+                    affected_folders.update(cleanup_folders)
+                total_deleted = deleted + batch_deleted + cleanup_deleted
+                if batch_deleted or cleanup_deleted or is_last_batch:
+                    affected_folders.add(folder_id)
+                    for affected_folder_id in sorted(affected_folders):
+                        recompute_folder_stats(session, affected_folder_id)
+                        session.add(
+                            OutboxEvent(
+                                event_type=OutboxEventType.FOLDER_STATS_UPDATED.value,
+                                account_id=account_id,
+                                payload={
+                                    "folder_id": str(affected_folder_id),
+                                    "reconcile_deleted": total_deleted,
+                                },
+                            )
+                        )
                 if is_last_batch:
                     release_lease(session, account_id=account_id, owner_id=worker_id, fencing_token=fencing)
                 session.commit()
