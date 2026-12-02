@@ -1,0 +1,5 @@
+# 项目 Runtime 版本（契约：$MY_FILE_ROOT/mac/environment.md §3/§5）
+# 前端与桌面端使用 npm，故不声明 pnpm。
+[tools]
+node = "26.13.0"
+python = "3.15.2"

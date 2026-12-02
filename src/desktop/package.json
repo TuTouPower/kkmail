@@ -19,7 +19,7 @@
     "pack:linux:with-pg": "node scripts/pack-linux.js --with-pg"
   },
   "devDependencies": {
-    "electron": "44.9.2",
+    "electron": "44.12.0",
     "electron-builder": "^26.15.3"
   },
   "build": {
