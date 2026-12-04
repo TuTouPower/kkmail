@@ -1,8 +1,4 @@
-"""Application layer: the only entry point HTTP routes use for mail reads and mutations.
-
-Exports are resolved lazily (PEP 562) so importing a submodule does not pull in the
-whole sync/provider graph.
-"""
+"""Application layer: the only entry point HTTP routes use for mail reads and mutations."""
 
 from __future__ import annotations
 
@@ -10,7 +6,6 @@ from importlib import import_module
 from typing import Any
 
 _EXPORTS: dict[str, str] = {
-    # queries
     "InvalidCursor": "queries",
     "MessageDetail": "queries",
     "MessageListItem": "queries",
@@ -20,6 +15,7 @@ _EXPORTS: dict[str, str] = {
     "encode_cursor": "queries",
     "get_folder_stats": "queries",
     "get_message_detail": "queries",
+    "list_folder_stats_by_accounts": "queries",
     "list_folder_stats_for_account": "queries",
     "list_messages_keyset": "queries",
     "messages_by_ids": "queries",
@@ -30,29 +26,24 @@ _EXPORTS: dict[str, str] = {
     "expand_view_folder_ids": "queries",
     "view_scope_folder_ids": "queries",
     "view_stats": "queries",
-    # search
     "SearchPage": "search",
     "search_message_ids": "search",
     "search_messages_page": "search",
-    # mutations
     "MutationResult": "mutations",
     "mark_all_messages_read": "mutations",
     "set_message_flagged": "mutations",
     "set_message_read": "mutations",
     "trash_message": "mutations",
-    # remote operations
+    "cancel_pending_ops_for_message": "remote_ops",
     "enqueue_remote_operation": "remote_ops",
     "mark_outcome_unknown": "remote_ops",
     "mark_remote_operation": "remote_ops",
     "reclaim_stale_in_progress": "remote_ops",
-    # attachments
     "AttachmentAccessError": "attachments",
     "PathTraversalRejected": "attachments",
     "load_attachment": "attachments",
-    # message details
     "get_message_detail_with_archive_status": "message_details",
     "sync_message_body": "message_details",
-    # remote images allowlists (t066)
     "InvalidSenderEmailError": "remote_images",
     "normalize_sender_email": "remote_images",
     "is_remote_images_allowed": "remote_images",
@@ -60,7 +51,6 @@ _EXPORTS: dict[str, str] = {
     "allow_sender_remote_images": "remote_images",
     "list_allowed_senders": "remote_images",
     "remove_allowed_sender": "remote_images",
-    # accounts
     "AccountDTO": "accounts",
     "AccountPageDTO": "accounts",
     "GroupDTO": "accounts",

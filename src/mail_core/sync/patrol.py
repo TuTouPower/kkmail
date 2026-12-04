@@ -1,41 +1,15 @@
-"""All-folder STATUS patrol (t061 AC-008..AC-014, adoption A14).
-
-Extends the t057 periodic scheduling idea beyond the inbox: every
-non-paused folder of every sync-enabled account is probed on a cycle
-with a cheap provider STATUS call. Only a probe whose comparable
-dimensions differ from the stored baseline enqueues a
-``SYNC_FOLDER_DELTA``; the delta job then converges the folder through
-the existing pipeline. The probe baseline and probe tracking live in
-the dedicated ``folder_patrol_status`` table, completely separated
-from the ``SyncCheckpoint.cursor`` protocol sync cursor.
-
-The patrol itself never writes message data, never triggers a full
-metadata scan, and isolates per-folder failures.
-
-Account-level runtime state (t097): the patrol cooldown and the
-half-open probe lease live in the dedicated ``account_patrol_state``
-table — never in ``Account.config``, which is user-edited settings.
-Provider build results settle per account: a build failure produces
-exactly one account-level settlement and zero folder probe records,
-while an actual folder probe settles its own folder record and, for
-account-level auth/transport faults, the account state. The half-open
-lease carries a unique token; every settlement that touches the lease
-or cooldown is fenced by that token, so a result arriving after the
-lease expired and was re-claimed cannot clear or overwrite the current
-holder's state. Transactions owned by the patrol cover only short DB
-operations: the read transaction and the half-open claim transaction
-both end before any provider build or STATUS network call.
-"""
+"""All-folder STATUS patrol with persistent per-account session reuse."""
 
 from __future__ import annotations
 
 import logging
+import threading
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
-from sqlalchemy import Integer, cast, delete, exists, func, literal, null, select, update
+from sqlalchemy import Integer, cast, exists, func, literal, null, select, update
 from sqlalchemy.dialects.postgresql import JSONB, UUID, insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -45,7 +19,6 @@ from mail_core.mail.domain.enums import ExecutionOrigin, JobType
 from mail_core.mail.domain.failures import FailureDomain
 from mail_core.mail.storage.models import (
     Account,
-    AccountPatrolState,
     Folder,
     FolderPatrolStatus,
     SyncCheckpoint,
@@ -60,189 +33,36 @@ from mail_core.sync.jobs import enqueue_job
 log = logging.getLogger("mail_core.sync.patrol")
 
 _DIMENSIONS = ("messages", "uidnext", "unseen", "highestmodseq")
-
-# t095 AC-004 introduced the account-level patrol cooldown; t097 moves it
-# (and the half-open lease) into account_patrol_state. A failed account is
-# not re-probed for PATROL_COOLDOWN_S; a half-open claim after expiry holds
-# the lease for the same span, so concurrent sweeps see exactly one holder.
 PATROL_COOLDOWN_S = 300.0
 
-
-@dataclass(frozen=True, slots=True)
-class _PatrolState:
-    cooldown_until: datetime | None
-    lease_token: str | None
-    lease_expires_at: datetime | None
+_cooldown_lock = threading.Lock()
+_account_cooldown_until: dict[uuid.UUID, datetime] = {}
 
 
-def _load_patrol_states(
-    session: Session, account_ids: set[uuid.UUID]
-) -> dict[uuid.UUID, _PatrolState]:
-    if not account_ids:
-        return {}
-    rows = session.execute(
-        select(AccountPatrolState).where(AccountPatrolState.account_id.in_(account_ids))
-    ).scalars()
-    return {
-        row.account_id: _PatrolState(
-            cooldown_until=row.cooldown_until,
-            lease_token=row.lease_token,
-            lease_expires_at=row.lease_expires_at,
-        )
-        for row in rows
-    }
+def reset_patrol_cooldowns() -> None:
+    with _cooldown_lock:
+        _account_cooldown_until.clear()
 
 
-def _claim_half_open(
-    session: Session,
-    account_id: uuid.UUID,
-    *,
-    expected: _PatrolState,
-    now: datetime,
-) -> str | None:
-    """Atomically claim the half-open lease for an expired cooldown.
-
-    Compare-and-swap on the exact state read during selection: a competing
-    claim, a fresh cooldown or a settlement landing first makes this claim
-    lose. The winner owns a unique lease token until ``lease_expires_at``;
-    after that instant another sweep may re-claim (the token rotates, which
-    is what fences the expired holder's late settlements).
-    """
-    token = uuid.uuid4().hex
-    expires = now + timedelta(seconds=PATROL_COOLDOWN_S)
-    conditions = [
-        AccountPatrolState.account_id == account_id,
-        AccountPatrolState.cooldown_until == expected.cooldown_until,
-        AccountPatrolState.cooldown_until <= now,
-    ]
-    if expected.lease_token is None:
-        conditions.append(AccountPatrolState.lease_token.is_(None))
-    else:
-        conditions.append(AccountPatrolState.lease_token == expected.lease_token)
-    stmt = (
-        update(AccountPatrolState)
-        .where(*conditions)
-        .values(
-            lease_token=token,
-            lease_expires_at=expires,
-            cooldown_until=expires,
-            updated_at=func.now(),
-        )
-        .returning(AccountPatrolState.account_id)
-        .execution_options(synchronize_session=False)
-    )
-    return token if session.scalar(stmt) is not None else None
+def _is_account_in_cooldown(account_id: uuid.UUID, now: datetime) -> bool:
+    with _cooldown_lock:
+        until = _account_cooldown_until.get(account_id)
+        if until is None:
+            return False
+        if now >= until:
+            _account_cooldown_until.pop(account_id, None)
+            return False
+        return True
 
 
-def _set_cooldown(
-    session: Session,
-    account_id: uuid.UUID,
-    now: datetime,
-    *,
-    lease_token: str | None,
-) -> bool:
-    """Persist a fresh patrol cooldown after an account-level failure.
-
-    Settlement by a lease holder requires its exact token. A missing
-    row or a different token means the old holder no longer owns the
-    outcome. An attempt that started without a lease may write a cooldown
-    when no other lease is active.
-    """
-    until = now + timedelta(seconds=PATROL_COOLDOWN_S)
-    if lease_token is not None:
-        stmt = (
-            update(AccountPatrolState)
-            .where(
-                AccountPatrolState.account_id == account_id,
-                AccountPatrolState.lease_token == lease_token,
-            )
-            .values(
-                cooldown_until=until,
-                lease_token=None,
-                lease_expires_at=None,
-                updated_at=func.now(),
-            )
-            .returning(AccountPatrolState.account_id)
-            .execution_options(synchronize_session=False)
-        )
-        return session.scalar(stmt) is not None
-    stmt = pg_insert(AccountPatrolState).values(
-        account_id=account_id,
-        cooldown_until=until,
-        lease_token=None,
-        lease_expires_at=None,
-    )
-    stmt = stmt.on_conflict_do_update(
-        index_elements=[AccountPatrolState.account_id],
-        set_={
-            "cooldown_until": until,
-            "lease_token": None,
-            "lease_expires_at": None,
-            "updated_at": func.now(),
-        },
-        where=(
-            AccountPatrolState.lease_token.is_(None)
-            | (AccountPatrolState.lease_expires_at <= now)
-        ),
-    ).returning(AccountPatrolState.account_id)
-    return session.scalar(stmt) is not None
+def _set_account_cooldown(account_id: uuid.UUID, now: datetime) -> None:
+    with _cooldown_lock:
+        _account_cooldown_until[account_id] = now + timedelta(seconds=PATROL_COOLDOWN_S)
 
 
-def _clear_cooldown(
-    session: Session,
-    account_id: uuid.UUID,
-    *,
-    lease_token: str,
-) -> None:
-    """Clear a completed healthy lease using its exact token.
-
-    A late success from an expired holder matches no row and clears
-    nothing, so the current holder's lease/cooldown survives intact.
-    """
-    stmt = (
-        delete(AccountPatrolState)
-        .where(
-            AccountPatrolState.account_id == account_id,
-            AccountPatrolState.lease_token == lease_token,
-        )
-        .execution_options(synchronize_session=False)
-    )
-    session.execute(stmt)
-
-
-def _settle_account_failure(
-    session: Session,
-    account_id: uuid.UUID,
-    *,
-    domain: FailureDomain,
-    lease_token: str | None,
-    now: datetime,
-) -> None:
-    """The single account-level settlement shared by build and probe faults.
-
-    The cooldown write decides whether this settlement owns account-level
-    side effects. An accepted auth failure invalidates the credential in
-    the same transaction. Background transport failures remain isolated
-    from ``connectivity_state``.
-    """
-    is_auth = domain == FailureDomain.AUTH
-    if is_auth:
-        # Keep account-before-patrol-state lock order for concurrent account
-        # deletion, which locks the account and cascades to its patrol state.
-        locked_account = session.scalar(
-            select(Account.id).where(Account.id == account_id).with_for_update(key_share=True)
-        )
-        if locked_account is None:
-            return
-
-    settled = _set_cooldown(
-        session,
-        account_id,
-        now,
-        lease_token=lease_token,
-    )
-    if is_auth and settled:
-        mark_credential_invalid(session, account_id)
+def _clear_account_cooldown(account_id: uuid.UUID) -> None:
+    with _cooldown_lock:
+        _account_cooldown_until.pop(account_id, None)
 
 
 @dataclass
@@ -298,23 +118,11 @@ def _snapshot_account(account: Account) -> Account:
 
 
 def changed_dimensions(baseline: FolderStatus, probe: FolderStatus) -> tuple[str, ...]:
-    """Dimensions that provably changed between two snapshots.
-
-    Only dimensions carrying a value on BOTH sides are compared, so a
-    server that omits UIDNEXT (Coremail) falls back to count-based
-    detection instead of firing on every probe.
-    """
-    changed: list[str] = []
-    for dimension in _DIMENSIONS:
-        before = getattr(baseline, dimension)
-        after = getattr(probe, dimension)
-        if before is not None and after is not None and before != after:
-            changed.append(dimension)
-    return tuple(changed)
-
-
-def _default_provider_factory(account: Account):
-    return build_provider(account)
+    return tuple(
+        dim
+        for dim in _DIMENSIONS
+        if getattr(baseline, dim) is not None and getattr(probe, dim) is not None and getattr(baseline, dim) != getattr(probe, dim)
+    )
 
 
 def _record_attempt(
@@ -326,15 +134,10 @@ def _record_attempt(
     failed: bool,
     last_status: dict[str, Any] | None = None,
 ) -> None:
-    """Advance the probe-attempt clock for success AND failure in one SQL write."""
     if had_fps:
         values: dict[str, Any] = {
             "last_probe_at": current_time,
-            "last_probe_failures": (
-                func.coalesce(FolderPatrolStatus.last_probe_failures, 0) + 1
-                if failed
-                else 0
-            ),
+            "last_probe_failures": func.coalesce(FolderPatrolStatus.last_probe_failures, 0) + 1 if failed else 0,
             "updated_at": func.now(),
         }
         if not failed and last_status is not None:
@@ -347,11 +150,7 @@ def _record_attempt(
         )
         return
 
-    status_expr = (
-        null().cast(JSONB)
-        if failed or last_status is None
-        else cast(literal(last_status, JSONB), JSONB)
-    )
+    status_expr = null().cast(JSONB) if failed or last_status is None else cast(literal(last_status, JSONB), JSONB)
     stmt = pg_insert(FolderPatrolStatus).from_select(
         ["folder_id", "last_status", "last_probe_at", "last_probe_failures"],
         select(
@@ -363,21 +162,18 @@ def _record_attempt(
     )
     conflict_set: dict[str, Any] = {
         "last_probe_at": stmt.excluded.last_probe_at,
-        "last_probe_failures": (
-            func.coalesce(FolderPatrolStatus.last_probe_failures, 0) + 1
-            if failed
-            else 0
-        ),
+        "last_probe_failures": func.coalesce(FolderPatrolStatus.last_probe_failures, 0) + 1 if failed else 0,
         "updated_at": func.now(),
     }
     if not failed and last_status is not None:
         conflict_set["last_status"] = stmt.excluded.last_status
-    session.execute(
-        stmt.on_conflict_do_update(
-            index_elements=[FolderPatrolStatus.folder_id],
-            set_=conflict_set,
-        )
-    )
+    session.execute(stmt.on_conflict_do_update(index_elements=[FolderPatrolStatus.folder_id], set_=conflict_set))
+
+
+def _default_provider_factory(account: Account) -> Any:
+    from mail_core.providers.connection_slots import TrafficClass
+
+    return build_provider(account, traffic_class=TrafficClass.BACKGROUND)
 
 
 def schedule_folder_status_patrol(
@@ -387,7 +183,6 @@ def schedule_folder_status_patrol(
     provider_factory: Callable[[Account], Any] | None = None,
     now: datetime | None = None,
 ) -> PatrolResult:
-    """Run one patrol sweep over due folders (oldest-probed first)."""
     if config is None:
         config = PatrolConfig.from_app_config(get_config())
     result = PatrolResult()
@@ -402,17 +197,14 @@ def schedule_folder_status_patrol(
         if not caller_had_tx and session.in_transaction():
             session.commit()
 
-    def _rollback_if_owned() -> None:
-        if not caller_had_tx and session.in_transaction():
-            session.rollback()
-
     def _run_short_tx(fn: Callable[[], Any]) -> Any:
         try:
-            value = fn()
+            val = fn()
             _end_tx_if_owned()
-            return value
+            return val
         except Exception:
-            _rollback_if_owned()
+            if not caller_had_tx and session.in_transaction():
+                session.rollback()
             raise
 
     rows = list(
@@ -421,70 +213,33 @@ def schedule_folder_status_patrol(
             .join(Account, Account.id == Folder.account_id)
             .outerjoin(
                 SyncCheckpoint,
-                (SyncCheckpoint.account_id == Folder.account_id)
-                & (SyncCheckpoint.folder_id == Folder.id),
+                (SyncCheckpoint.account_id == Folder.account_id) & (SyncCheckpoint.folder_id == Folder.id),
             )
-            .outerjoin(
-                FolderPatrolStatus,
-                FolderPatrolStatus.folder_id == Folder.id,
-            )
-            .where(
-                Account.sync_enabled.is_(True),
-                *syncable_folder_clauses(),
-                Folder.role != "inbox",
-            )
+            .outerjoin(FolderPatrolStatus, FolderPatrolStatus.folder_id == Folder.id)
+            .where(Account.sync_enabled.is_(True), *syncable_folder_clauses(), Folder.role != "inbox")
             .order_by(Account.id, Folder.id)
         ).all()
     )
-    states = _load_patrol_states(session, {account.id for _f, account, _c, _p in rows})
 
     due: list[tuple[float, Folder, Account, SyncCheckpoint | None, FolderPatrolStatus | None]] = []
     for folder, account, cp, fps in rows:
-        # t095 AC-004 / t097: skip the whole account while its patrol
-        # cooldown is active (one failure must not hammer every folder of
-        # the account). The cooldown lives in account_patrol_state, never
-        # in Account.config.
-        state = states.get(account.id)
-        if (
-            state is not None
-            and state.cooldown_until is not None
-            and current_time < state.cooldown_until
-        ):
+        if _is_account_in_cooldown(account.id, current_time):
             result.skipped_not_due += 1
             continue
-        last_epoch: float | None = None
-        if fps is not None and fps.last_probe_at is not None:
-            last_epoch = fps.last_probe_at.timestamp()
+        last_epoch = fps.last_probe_at.timestamp() if (fps is not None and fps.last_probe_at is not None) else None
         if last_epoch is not None and now_epoch - last_epoch < config.interval_s:
             result.skipped_not_due += 1
             continue
         due.append((last_epoch if last_epoch is not None else 0.0, folder, account, cp, fps))
 
-    # Rotation (AC-013): folders that have never been probed or whose
-    # last attempt is older than the max-unprobed bound go first; within
-    # each group, least-recently attempted first; capped per sweep.
-    def _rotation_key(
-        item: tuple[float, Folder, Account, SyncCheckpoint | None, FolderPatrolStatus | None],
-    ) -> tuple[int, float, str]:
-        last_epoch = item[0]
-        critical = last_epoch == 0.0 or (now_epoch - last_epoch) > config.max_unprobed_s
-        return (0 if critical else 1, last_epoch, str(item[1].id))
-
-    due.sort(key=_rotation_key)
+    due.sort(key=lambda item: (0 if (item[0] == 0.0 or now_epoch - item[0] > config.max_unprobed_s) else 1, item[0], str(item[1].id)))
     selected = due[: config.max_probes]
 
     account_snapshots: dict[uuid.UUID, Account] = {}
     targets: list[_ProbeTarget] = []
     for _epoch, folder, account, cp, fps in selected:
-        snapshot = account_snapshots.get(account.id)
-        if snapshot is None:
-            snapshot = _snapshot_account(account)
-            account_snapshots[account.id] = snapshot
-        baseline = (
-            FolderStatus.from_dict(fps.last_status)
-            if fps is not None and fps.last_status is not None
-            else None
-        )
+        snapshot = account_snapshots.setdefault(account.id, _snapshot_account(account))
+        baseline = FolderStatus.from_dict(fps.last_status) if (fps is not None and fps.last_status is not None) else None
         targets.append(
             _ProbeTarget(
                 folder_id=folder.id,
@@ -497,181 +252,88 @@ def schedule_folder_status_patrol(
             )
         )
 
-    # Close the read transaction before any claim, build or probe when the
-    # caller did not open a fixture transaction (t095 Finding 4 / t097 AC-005).
     _end_tx_if_owned()
-
-    # Half-open claim phase (t097 AC-003/AC-005): accounts whose cooldown
-    # expired are claimed in one short transaction, strictly before any
-    # provider build or STATUS call. Exactly one competing sweep wins each
-    # lease; losers sit this sweep out for that account.
-    leases: dict[uuid.UUID, str] = {}
-    claim_lost: set[uuid.UUID] = set()
-    claim_candidates = {
-        target.account_id
-        for target in targets
-        if (state := states.get(target.account_id)) is not None
-        and state.cooldown_until is not None
-        and state.cooldown_until <= current_time
-    }
-    if claim_candidates:
-
-        def _claims() -> None:
-            for account_id in claim_candidates:
-                token = _claim_half_open(
-                    session,
-                    account_id,
-                    expected=states[account_id],
-                    now=current_time,
-                )
-                if token is None:
-                    claim_lost.add(account_id)
-                else:
-                    leases[account_id] = token
-
-        _run_short_tx(_claims)
-    if claim_lost:
-        targets = [t for t in targets if t.account_id not in claim_lost]
 
     providers: dict[uuid.UUID, Any] = {}
     short_circuited: set[uuid.UUID] = set()
-    last_leased_folders = {
-        target.account_id: target.folder_id for target in targets if target.account_id in leases
-    }
-    successful_leases: set[uuid.UUID] = set()
 
-    def _complete_lease_probe(target: _ProbeTarget, *, succeeded: bool) -> None:
-        account_id = target.account_id
-        token = leases.get(account_id)
-        if token is None or account_id in short_circuited:
-            return
-        if succeeded:
-            successful_leases.add(account_id)
-        # Keep the generation identifiable until the account's final selected
-        # probe. An earlier success cannot grant a later failure a new lease.
-        if target.folder_id == last_leased_folders[account_id] and account_id in successful_leases:
-            _clear_cooldown(session, account_id, lease_token=token)
+    def _settle_account_fault(account_id: uuid.UUID, domain: FailureDomain) -> None:
+        _set_account_cooldown(account_id, current_time)
+        if domain == FailureDomain.AUTH:
+            def _mark_auth() -> None:
+                if session.scalar(select(Account.id).where(Account.id == account_id).with_for_update(key_share=True)) is not None:
+                    mark_credential_invalid(session, account_id)
 
-    def _persist_probe_failure(
-        target: _ProbeTarget,
-        *,
-        exc: Exception | None = None,
-    ) -> None:
-        """Settle one ACTUAL probe: its own folder record, plus the account
-        settlement only for account-level auth/transport faults."""
+            _run_short_tx(_mark_auth)
 
-        def _write() -> None:
-            if exc is not None:
+    try:
+        for target in targets:
+            if target.account_id in short_circuited:
+                continue
+            provider = providers.get(target.account_id)
+            if provider is None:
+                try:
+                    provider = factory(target.account_snapshot)
+                    if hasattr(provider, "open_session"):
+                        try:
+                            provider.open_session()
+                        except Exception:
+                            if hasattr(provider, "close_session"):
+                                try:
+                                    provider.close_session()
+                                except Exception:
+                                    pass
+                            raise
+                except Exception as exc:
+                    log.warning("patrol provider build/open failed for account %s: %s", target.account_id, safe_error(exc))
+                    _settle_account_fault(target.account_id, classify_failure(exc).domain)
+                    short_circuited.add(target.account_id)
+                    result.failed += 1
+                    continue
+                providers[target.account_id] = provider
+
+            try:
+                status = provider.probe_folder_status(target.folder_remote_id)
+            except Exception as exc:
+                log.warning("patrol probe failed for folder %s: %s", target.folder_id, safe_error(exc))
                 domain = classify_failure(exc).domain
                 if domain in (FailureDomain.TRANSPORT, FailureDomain.AUTH):
-                    _settle_account_failure(
-                        session,
-                        target.account_id,
-                        domain=domain,
-                        lease_token=leases.get(target.account_id),
-                        now=current_time,
-                    )
+                    _settle_account_fault(target.account_id, domain)
                     short_circuited.add(target.account_id)
-            _complete_lease_probe(target, succeeded=False)
-            _record_attempt(
-                session,
-                target.folder_id,
-                had_fps=target.had_fps,
-                current_time=current_time,
-                failed=True,
-            )
-
-        _run_short_tx(_write)
-        result.failed += 1
-
-    for target in targets:
-        if target.account_id in short_circuited:
-            continue
-
-        provider = providers.get(target.account_id)
-        if provider is None:
-            try:
-                provider = factory(target.account_snapshot)
-            except Exception as exc:  # credential/config errors isolate per account
-                log.warning(
-                    "patrol provider build failed for account %s: %s",
-                    target.account_id,
-                    safe_error(exc),
-                )
-
-                def _settle_build_failure(
-                    account_id: uuid.UUID = target.account_id,
-                    domain: FailureDomain = classify_failure(exc).domain,
-                ) -> None:
-                    _settle_account_failure(
-                        session,
-                        account_id,
-                        domain=domain,
-                        lease_token=leases.get(account_id),
-                        now=current_time,
-                    )
-
-                # t097 AC-001: a build failure settles ONCE at account level
-                # — no folder probe record for any folder of the account,
-                # no STATUS call — and the account is done for this sweep.
-                _run_short_tx(_settle_build_failure)
-                short_circuited.add(target.account_id)
+                _run_short_tx(lambda t=target: _record_attempt(session, t.folder_id, had_fps=t.had_fps, current_time=current_time, failed=True))
                 result.failed += 1
                 continue
-            providers[target.account_id] = provider
 
-        try:
-            status = provider.probe_folder_status(target.folder_remote_id)
-        except Exception as exc:
-            log.warning(
-                "patrol probe failed for folder %s of account %s: %s",
-                target.folder_id,
-                target.account_id,
-                safe_error(exc),
-            )
-            _persist_probe_failure(target, exc=exc)
-            continue
+            if status is None:
+                _run_short_tx(lambda t=target: _record_attempt(session, t.folder_id, had_fps=t.had_fps, current_time=current_time, failed=True))
+                result.failed += 1
+                continue
 
-        if status is None:
-            _persist_probe_failure(target)
-            continue
+            result.probed += 1
+            _clear_account_cooldown(target.account_id)
+            is_changed = target.baseline is not None and target.baseline_ready and bool(changed_dimensions(target.baseline, status))
 
-        result.probed += 1
-        is_changed = (
-            target.baseline is not None
-            and target.baseline_ready
-            and bool(changed_dimensions(target.baseline, status))
-        )
+            def _persist_ok(t: _ProbeTarget = target, st: FolderStatus = status, chg: bool = is_changed) -> None:
+                _record_attempt(session, t.folder_id, had_fps=t.had_fps, current_time=current_time, failed=False, last_status=st.to_dict())
+                if chg:
+                    enqueue_job(
+                        session,
+                        job_type=JobType.SYNC_FOLDER_DELTA.value,
+                        execution_origin=ExecutionOrigin.BACKGROUND,
+                        account_id=t.account_id,
+                        payload={"folder_id": str(t.folder_id)},
+                        priority=75,
+                        dedupe_key=f"delta:{t.account_id}:{t.folder_id}",
+                    )
+                    result.changed += 1
 
-        def _persist_success(
-            target: _ProbeTarget = target,
-            status: FolderStatus = status,
-            is_changed: bool = is_changed,
-        ) -> None:
-            _complete_lease_probe(target, succeeded=True)
-            _record_attempt(
-                session,
-                target.folder_id,
-                had_fps=target.had_fps,
-                current_time=current_time,
-                failed=False,
-                last_status=status.to_dict(),
-            )
-            if is_changed:
-                # No-baseline folders only record state (AC-012): the delta
-                # pipeline owns convergence, and baseline establishment
-                # stays with account discovery / manual sync.
-                enqueue_job(
-                    session,
-                    job_type=JobType.SYNC_FOLDER_DELTA.value,
-                    execution_origin=ExecutionOrigin.BACKGROUND,
-                    account_id=target.account_id,
-                    payload={"folder_id": str(target.folder_id)},
-                    priority=75,
-                    dedupe_key=f"delta:{target.account_id}:{target.folder_id}",
-                )
-                result.changed += 1
-
-        _run_short_tx(_persist_success)
+            _run_short_tx(_persist_ok)
+    finally:
+        for p in providers.values():
+            if hasattr(p, "close_session"):
+                try:
+                    p.close_session()
+                except Exception:
+                    pass
 
     return result

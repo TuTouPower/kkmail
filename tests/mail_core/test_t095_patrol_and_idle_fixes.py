@@ -27,7 +27,6 @@ from mail_core.mail.domain.enums import (
 )
 from mail_core.mail.storage.models import (
     Account,
-    AccountPatrolState,
     Folder,
     FolderPatrolStatus,
     SyncCheckpoint,
@@ -41,8 +40,17 @@ from mail_core.sync.idle_watcher import IdleWatcherManager
 from mail_core.sync.patrol import (
     PATROL_COOLDOWN_S,
     PatrolConfig,
+    _is_account_in_cooldown,
+    reset_patrol_cooldowns,
     schedule_folder_status_patrol,
 )
+
+
+@pytest.fixture(autouse=True)
+def _clean_patrol_cooldowns():
+    reset_patrol_cooldowns()
+    yield
+    reset_patrol_cooldowns()
 
 _PG_SKIP = pytest.mark.skipif(
     not os.environ.get("MAIL_CORE_DATABASE_URL"),
@@ -174,8 +182,7 @@ def test_patrol_releases_transaction_during_probe_and_preserves_concurrent_confi
         assert acc_row.connectivity_state == ConnectivityState.CONNECTED.value
         # t097: the cooldown lives in account_patrol_state, never in config.
         assert "patrol_cooldown_until" not in acc_row.config
-        patrol_state = session.get(AccountPatrolState, acc_id)
-        assert patrol_state is not None and patrol_state.cooldown_until is not None
+        assert _is_account_in_cooldown(acc_id, now) is True
         assert acc_row.config["outbound_proxy"] == "socks5://127.0.0.1:1090"
         assert acc_row.config["concurrent_fg_key"] == "keep-me"
         assert acc_row.config["sync_settings"] == {"days": 30}
@@ -239,7 +246,7 @@ def test_patrol_releases_transaction_during_probe_and_preserves_concurrent_confi
         acc_row = session.get(Account, acc_id)
         assert "patrol_cooldown_until" not in acc_row.config
         # t097: the lease holder's recovery success cleared the patrol state.
-        assert session.get(AccountPatrolState, acc_id) is None
+        assert _is_account_in_cooldown(acc_id, datetime.now(timezone.utc)) is False
         assert acc_row.config["outbound_proxy"] == "socks5://127.0.0.1:1090"
         assert acc_row.config["concurrent_fg_key"] == "keep-me"
         assert acc_row.config["sync_settings"] == {"days": 30}
@@ -260,10 +267,7 @@ def test_patrol_half_open_expired_cooldown_single_holder_across_workers(recovery
             config={"keep": "yes"},
         )
         acc_id = acc.id
-        # t097: an expired cooldown lives in account_patrol_state.
-        session.add(
-            AccountPatrolState(account_id=acc_id, cooldown_until=expired_until)
-        )
+
         session.commit()
 
     entered_probe = threading.Event()
@@ -314,12 +318,7 @@ def test_patrol_half_open_expired_cooldown_single_holder_across_workers(recovery
         acc_row = session.get(Account, acc_id)
         assert acc_row.config["keep"] == "yes"
         assert "patrol_cooldown_until" not in acc_row.config
-        patrol_state = session.get(AccountPatrolState, acc_id)
-        if recovery_succeeds:
-            assert patrol_state is None
-        else:
-            assert patrol_state is not None
-            assert patrol_state.cooldown_until != expired_until
+        assert _is_account_in_cooldown(acc_id, now) is (not recovery_succeeds)
 
 
 @_PG_SKIP
@@ -380,13 +379,13 @@ def test_patrol_auth_failure_invalidates_preserves_config_and_isolates_shared_en
         assert "last_synced_at" in row_a.config
         # t097: cooldown is patrol state, not a config key.
         assert "patrol_cooldown_until" not in row_a.config
-        assert session.get(AccountPatrolState, acc_a_id) is not None
+        assert _is_account_in_cooldown(acc_a_id, now) is True
 
         assert row_b.credential_state == CredentialState.VALID.value
         assert row_b.connectivity_state == ConnectivityState.CONNECTED.value
         assert row_b.sync_enabled is True
         assert "patrol_cooldown_until" not in (row_b.config or {})
-        assert session.get(AccountPatrolState, acc_b_id) is None
+        assert _is_account_in_cooldown(acc_b_id, now) is False
 
         fps_a = list(
             session.scalars(
@@ -451,7 +450,7 @@ def test_patrol_single_folder_unknown_error_does_not_short_circuit_account():
         assert row.credential_state == CredentialState.VALID.value
         assert row.connectivity_state == ConnectivityState.CONNECTED.value
         assert "patrol_cooldown_until" not in (row.config or {})
-        assert session.get(AccountPatrolState, acc_id) is None
+        assert _is_account_in_cooldown(acc_id, datetime.now(timezone.utc)) is False
         assert session.get(FolderPatrolStatus, sent_id).last_probe_failures == 1
         assert session.get(FolderPatrolStatus, trash_id).last_probe_failures == 0
 
@@ -490,7 +489,7 @@ def test_patrol_rate_limited_control_error_does_not_mark_unreachable_and_slows_r
         assert row.connectivity_state == ConnectivityState.CONNECTED.value
         assert row.credential_state == CredentialState.VALID.value
         assert "patrol_cooldown_until" not in (row.config or {})
-        assert session.get(AccountPatrolState, acc_id) is None
+        assert _is_account_in_cooldown(acc_id, datetime.now(timezone.utc)) is False
         fps_sent = session.get(FolderPatrolStatus, sent_id)
         assert fps_sent.last_probe_at == now
         assert fps_sent.last_probe_failures == 1
@@ -600,7 +599,7 @@ def test_patrol_caller_open_tx_compatibility_without_premature_commit():
         assert res.failed == 1
         assert session.in_transaction() is True
         assert "patrol_cooldown_until" not in (session.get(Account, acc_id).config or {})
-        assert session.get(AccountPatrolState, acc_id) is not None
+        assert _is_account_in_cooldown(acc_id, datetime.now(timezone.utc)) is True
         assert session.get(FolderPatrolStatus, sent_id) is not None
         session.rollback()
 

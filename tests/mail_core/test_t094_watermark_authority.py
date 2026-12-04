@@ -18,7 +18,6 @@ from mail_core.mail.domain.enums import ExecutionOrigin, FolderRemoteState, JobS
 from mail_core.mail.storage.models import (
     Folder,
     SyncCheckpoint,
-    SyncExecution,
     SyncPlan,
     SyncTarget,
     WorkerJob,
@@ -215,15 +214,8 @@ def _seed_terminal_job_with_target(session, *, target_state: str):
     )
     session.add(job)
     session.flush()
-    session.add(
-        SyncExecution(
-            id=uuid.uuid4(),
-            target_id=target.id,
-            job_id=job.id,
-            phase="delta",
-            outcome="failed",
-        )
-    )
+    target.job_id = job.id
+    target.phase = 'delta'
     session.flush()
     return job.id
 
@@ -492,8 +484,8 @@ def test_ac003_reclaim_preserves_failed_branch_for_running_sibling():
         )
         session.add_all([failed_job, running_job])
         session.flush()
-        session.add(SyncExecution(id=uuid.uuid4(), target_id=target.id, job_id=failed_job.id, phase="delta", outcome="failed"))
-        session.add(SyncExecution(id=uuid.uuid4(), target_id=target.id, job_id=running_job.id, phase="delta", outcome="running"))
+        target.job_id = running_job.id
+        target.phase = 'delta'
         session.commit()
         failed_id, running_id = failed_job.id, running_job.id
         plan_id, target_id = plan.id, target.id
@@ -663,31 +655,10 @@ def test_ac003_prune_protects_failed_target_while_plan_open():
         )
         session.add_all([failed_job, done_job, claimed_job])
         session.flush()
-        session.add_all(
-            [
-                SyncExecution(
-                    id=uuid.uuid4(),
-                    target_id=target_a.id,
-                    job_id=failed_job.id,
-                    phase="delta",
-                    outcome="failed",
-                ),
-                SyncExecution(
-                    id=uuid.uuid4(),
-                    target_id=target_a.id,
-                    job_id=done_job.id,
-                    phase="delta",
-                    outcome="satisfied",
-                ),
-                SyncExecution(
-                    id=uuid.uuid4(),
-                    target_id=target_b.id,
-                    job_id=claimed_job.id,
-                    phase="delta",
-                    outcome="running",
-                ),
-            ]
-        )
+        target_a.job_id = failed_job.id
+        target_a.phase = 'delta'
+        target_b.job_id = claimed_job.id
+        target_b.phase = 'delta'
         session.commit()
         plan_id = plan.id
         target_a_id, target_b_id = target_a.id, target_b.id
@@ -810,34 +781,27 @@ def test_ac005_production_orm_queries_use_partial_indexes_under_force_generic_pl
                     FROM generate_series(1, 5000) AS n
                     RETURNING id, client_request_id
                 ),
-                tgs AS (
-                    INSERT INTO sync_targets (id, plan_id, target_key, kind, state, requested_at)
-                    SELECT gen_random_uuid(), plans.id, 'k:' || plans.client_request_id,
-                           'delta', 'satisfied', now()
-                    FROM plans
-                    RETURNING id
-                ),
                 sample_jobs AS (
                     SELECT id, row_number() OVER () AS rn
                     FROM worker_jobs
                     WHERE status IN ('done', 'failed')
                     LIMIT 5000
                 ),
-                numbered_tgs AS (
-                    SELECT id, row_number() OVER () AS rn
-                    FROM tgs
+                numbered_plans AS (
+                    SELECT id, client_request_id, row_number() OVER () AS rn
+                    FROM plans
                 )
-                INSERT INTO sync_executions (id, target_id, job_id, phase, outcome)
-                SELECT gen_random_uuid(), numbered_tgs.id, sample_jobs.id, 'delta', 'satisfied'
-                FROM numbered_tgs
-                JOIN sample_jobs ON sample_jobs.rn = numbered_tgs.rn
+                INSERT INTO sync_targets (id, plan_id, target_key, kind, state, job_id, phase, requested_at)
+                SELECT gen_random_uuid(), numbered_plans.id, 'k:' || numbered_plans.client_request_id,
+                       'delta', 'satisfied', sample_jobs.id, 'delta', now()
+                FROM numbered_plans
+                JOIN sample_jobs ON sample_jobs.rn = numbered_plans.rn
                 """
             )
         )
         session.execute(text("ANALYZE worker_jobs"))
         session.execute(text("ANALYZE sync_plans"))
         session.execute(text("ANALYZE sync_targets"))
-        session.execute(text("ANALYZE sync_executions"))
 
         captured: dict[str, object] = {}
         current_label = {"name": ""}
@@ -1543,15 +1507,8 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
                 },
                 dedupe_key=f"delta:{acc.id}:{folder.id}",
             )
-            session.add(
-                SyncExecution(
-                    id=uuid.uuid4(),
-                    target_id=target.id,
-                    job_id=job.id,
-                    phase="delta",
-                    outcome="queued",
-                )
-            )
+            target.job_id = job.id
+            target.phase = 'delta'
             session.commit()
             return acc.id, folder.id, req.id, target.id, job.id
 

@@ -1,9 +1,4 @@
-"""t113: real handle/complete/fail paths settle plan targets by data state.
-
-The review repro behind this matrix: a completed WorkerJob must settle the
-user-visible plan, but only through the target data criterion — a successful
-handler run alone never satisfies a target.
-"""
+"""Real handle/complete/fail paths settle plan targets by data state (folded onto SyncTarget)."""
 
 from __future__ import annotations
 
@@ -22,12 +17,11 @@ from mail_core.mail.storage.models import (
     Folder,
     OutboxEvent,
     SyncCheckpoint,
-    SyncExecution,
     SyncPlan,
     SyncTarget,
     WorkerJob,
 )
-from mail_core.providers.base import DeltaPage, RemoteFolder
+from mail_core.providers.base import DeltaPage
 from mail_core.sync.jobs import claim_jobs, fail_job
 from mail_core.worker.handlers import handle_job
 
@@ -42,11 +36,7 @@ WORKER = "w-t113"
 def _seed_account_folder(*, full_scan_complete: bool = True, cursor: dict | None = None):
     Session = get_session_factory()
     with Session() as session:
-        account = Account(
-            email=f"t113-{uuid.uuid4().hex[:8]}@example.com",
-            provider="imap",
-            sync_enabled=True,
-        )
+        account = Account(email=f"t113-{uuid.uuid4().hex[:8]}@example.com", provider="imap", sync_enabled=True)
         session.add(account)
         session.flush()
         folder = Folder(account_id=account.id, remote_id="INBOX", name="INBOX", role="inbox")
@@ -91,13 +81,7 @@ def _report(plan_id):
 def _claim_one(job_type: str, account_id: uuid.UUID) -> uuid.UUID:
     Session = get_session_factory()
     with Session() as session:
-        jobs = claim_jobs(
-            session,
-            worker_id=WORKER,
-            limit=1,
-            job_types=[job_type],
-            account_id=account_id,
-        )
+        jobs = claim_jobs(session, worker_id=WORKER, limit=1, job_types=[job_type], account_id=account_id)
         assert jobs
         job_id = jobs[0].id
         session.commit()
@@ -122,18 +106,10 @@ class _DeltaProvider:
 
 
 class _PageProvider:
-    def __init__(self):
-        self.pages = 0
-
     def fetch_metadata_page(self, _remote_id, _cursor):
         from mail_core.providers.base import MetadataPage
 
-        self.pages += 1
-        return MetadataPage(
-            items=[],
-            next_cursor={"uid_next": 502},
-            exhausted=True,
-        )
+        return MetadataPage(items=[], next_cursor={"uid_next": 502}, exhausted=True)
 
 
 def test_plan_completes_only_after_delta_watermark_lands():
@@ -157,20 +133,10 @@ def test_plan_completes_only_after_delta_watermark_lands():
 
     Session = get_session_factory()
     with Session() as session:
-        execution = session.scalar(
-            select(SyncExecution).where(SyncExecution.job_id == job_id)
-        )
-        assert execution is not None
-        assert execution.outcome == "satisfied"
-        events = list(
-            session.scalars(
-                select(OutboxEvent).where(OutboxEvent.event_type == "sync.plan_updated")
-            ).all()
-        )
-        assert any(
-            e.payload.get("plan_id") == str(plan_id) and e.payload.get("state") == "complete"
-            for e in events
-        )
+        target = session.scalar(select(SyncTarget).where(SyncTarget.plan_id == plan_id))
+        assert target is not None and target.state == "satisfied" and target.job_id is None
+        events = list(session.scalars(select(OutboxEvent).where(OutboxEvent.event_type == "sync.plan_updated")).all())
+        assert any(e.payload.get("plan_id") == str(plan_id) and e.payload.get("state") == "complete" for e in events)
 
 
 def test_shared_deduplicated_job_serves_two_plans():
@@ -180,18 +146,10 @@ def test_shared_deduplicated_job_serves_two_plans():
 
     Session = get_session_factory()
     with Session() as session:
-        jobs = list(
-            session.scalars(
-                select(WorkerJob).where(WorkerJob.job_type == JobType.SYNC_FOLDER_DELTA.value)
-            )
-        )
+        jobs = list(session.scalars(select(WorkerJob).where(WorkerJob.job_type == JobType.SYNC_FOLDER_DELTA.value)))
         assert len(jobs) == 1
         target_ids = set(jobs[0].payload.get("target_ids") or [])
-        targets = list(
-            session.scalars(
-                select(SyncTarget).where(SyncTarget.plan_id.in_([first, second]))
-            )
-        )
+        targets = list(session.scalars(select(SyncTarget).where(SyncTarget.plan_id.in_([first, second]))))
         assert {str(t.id) for t in targets} == target_ids
 
     job_id = _claim_one(JobType.SYNC_FOLDER_DELTA.value, account_id)
@@ -236,32 +194,13 @@ def test_transient_failure_defers_and_planner_reschedules():
     report = _report(plan_id)
     assert report.state in ("queued", "running")
     assert report.failed_count == 0
-    Session = get_session_factory()
     with Session() as session:
-        execution = session.scalar(
-            select(SyncExecution)
-            .where(SyncExecution.job_id == job_id)
-            .order_by(SyncExecution.created_at.desc())
-        )
-        assert execution is not None and execution.outcome == "deferred"
         target = session.scalar(select(SyncTarget).where(SyncTarget.plan_id == plan_id))
-        assert target is not None and target.state == "queued"
+        assert target is not None and target.state == "queued" and target.job_id is None
 
-    # The same job row is retried after backoff; claiming it opens a new
-    # execution and plenty of time later the data-driven completion applies.
-    from datetime import timedelta
-
-    Session = get_session_factory()
     with Session() as session:
         due = datetime.now(timezone.utc) + timedelta(seconds=5)
-        claimed = claim_jobs(
-            session,
-            worker_id=WORKER,
-            limit=1,
-            job_types=[JobType.SYNC_FOLDER_DELTA.value],
-            account_id=account_id,
-            now=due,
-        )
+        claimed = claim_jobs(session, worker_id=WORKER, limit=1, job_types=[JobType.SYNC_FOLDER_DELTA.value], account_id=account_id, now=due)
         assert claimed and claimed[0].id == job_id
         session.commit()
     with pytest.MonkeyPatch.context() as mp:
@@ -273,15 +212,13 @@ def test_transient_failure_defers_and_planner_reschedules():
 def test_metadata_target_requires_baseline_and_reconcile():
     account_id, folder_id = _seed_account_folder(full_scan_complete=False)
     plan_id = _create_folder_plan(account_id, folder_id)
-    report = _report(plan_id)
-    assert report.targets[0].kind == "metadata"
+    assert _report(plan_id).targets[0].kind == "metadata"
 
     job_id = _claim_one(JobType.SYNC_FOLDER_METADATA.value, account_id)
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr("mail_core.sync.engine.build_provider", lambda *a, **k: _PageProvider())
         assert _run_job(job_id) is True
 
-    # Baseline is complete, but the target stays open until reconcile lands.
     report = _report(plan_id)
     assert report.state in ("queued", "running")
     assert report.satisfied_count == 0
@@ -296,7 +233,6 @@ def test_metadata_target_requires_baseline_and_reconcile():
     from mail_core.sync.execution import refresh_plans
     from mail_core.sync.planner import evaluate_open_targets
 
-    Session = get_session_factory()
     with Session() as session:
         satisfied = evaluate_open_targets(session)
         assert sum(satisfied.values()) >= 1
@@ -309,14 +245,7 @@ def _seed_outcome_case(account_id, folder_id, tag: str):
     Session = get_session_factory()
     now = datetime.now(timezone.utc)
     with Session() as session:
-        plan = SyncPlan(
-            client_request_id=f"outcome-{tag}-{uuid.uuid4().hex}",
-            mode="delta",
-            trigger="manual",
-            priority_class="foreground",
-            state="running",
-            intent={},
-        )
+        plan = SyncPlan(client_request_id=f"outcome-{tag}-{uuid.uuid4().hex}", mode="delta", trigger="manual", priority_class="foreground", state="running", intent={})
         session.add(plan)
         session.flush()
         target = SyncTarget(
@@ -342,48 +271,34 @@ def _seed_outcome_case(account_id, folder_id, tag: str):
         )
         session.add(job)
         session.flush()
-        execution = SyncExecution(
-            target_id=target.id,
-            job_id=job.id,
-            phase="delta",
-            outcome="running",
-            created_at=now,
-        )
-        session.add(execution)
+        target.job_id = job.id
+        target.phase = "delta"
         session.commit()
-        return plan.id, target.id, job.id, execution.id
+        return plan.id, target.id, job.id
 
 
-def test_execution_outcomes_are_persisted_and_never_fake_satisfaction():
+def test_execution_outcomes_never_fake_satisfaction():
     from mail_core.sync.execution import settle_job_executions
     from mail_core.sync.planner import evaluate_open_targets
 
     account_id, folder_id = _seed_account_folder()
-    for tag, outcome in (
-        ("deferred", "deferred"),
-        ("continued", "continued"),
-        ("superseded", "superseded"),
-        ("failed", "failed"),
-    ):
-        plan_id, target_id, job_id, execution_id = _seed_outcome_case(account_id, folder_id, tag)
+    for tag, outcome in (("deferred", "deferred"), ("continued", "continued"), ("superseded", "superseded"), ("failed", "failed")):
+        plan_id, target_id, job_id = _seed_outcome_case(account_id, folder_id, tag)
         Session = get_session_factory()
         with Session() as session:
             job = session.get(WorkerJob, job_id)
             settle_job_executions(session, job, outcome=outcome)
             session.commit()
         with Session() as session:
-            assert session.get(SyncExecution, execution_id).outcome == outcome
             target = session.get(SyncTarget, target_id)
             plan = session.get(SyncPlan, plan_id)
+            assert target.job_id is None
             if outcome == "failed":
-                assert target.state == "failed"
-                assert plan.state == "failed"
+                assert target.state == "failed" and plan.state == "failed"
             else:
-                assert target.state == "queued"
-                assert plan.state in ("queued", "running")
+                assert target.state == "queued" and plan.state in ("queued", "running")
 
-    # satisfied is only produced by the data criterion, never passed in.
-    plan_id, target_id, job_id, execution_id = _seed_outcome_case(account_id, folder_id, "satisfied")
+    plan_id, target_id, job_id = _seed_outcome_case(account_id, folder_id, "satisfied")
     Session = get_session_factory()
     with Session() as session:
         target = session.get(SyncTarget, target_id)
@@ -395,10 +310,9 @@ def test_execution_outcomes_are_persisted_and_never_fake_satisfaction():
         settle_job_executions(session, job, outcome="continued")
         session.commit()
     with Session() as session:
-        assert session.get(SyncExecution, execution_id).outcome == "satisfied"
         assert session.get(SyncTarget, target_id).state == "satisfied"
         assert session.get(SyncPlan, plan_id).state == "complete"
-        evaluate_open_targets(session)  # idempotent; no extra rows
+        evaluate_open_targets(session)
 
 
 def test_converge_only_fails_blocked_targets_and_account_deletion_settles_plan():
@@ -409,34 +323,17 @@ def test_converge_only_fails_blocked_targets_and_account_deletion_settles_plan()
     Session = get_session_factory()
     now = datetime.now(timezone.utc)
     with Session() as session:
-        plan = SyncPlan(
-            client_request_id=f"converge-{uuid.uuid4().hex}",
-            mode="delta",
-            trigger="manual",
-            priority_class="foreground",
-            state="queued",
-            intent={},
-        )
+        plan = SyncPlan(client_request_id=f"converge-{uuid.uuid4().hex}", mode="delta", trigger="manual", priority_class="foreground", state="queued", intent={})
         session.add(plan)
         session.flush()
         targets = []
         for index in range(2):
-            target = SyncTarget(
-                plan_id=plan.id,
-                account_id=account_id,
-                folder_id=folder_id,
-                target_key=f"converge:{index}",
-                kind="delta",
-                priority_class="foreground",
-                state="queued",
-                requested_at=now,
-            )
+            target = SyncTarget(plan_id=plan.id, account_id=account_id, folder_id=folder_id, target_key=f"converge:{index}", kind="delta", priority_class="foreground", state="queued", requested_at=now)
             session.add(target)
             targets.append(target)
         session.commit()
         plan_id, target_ids = plan.id, [t.id for t in targets]
 
-    # Waiting for a lane/wave is not stalled: no execution and no blocker.
     with Session() as session:
         assert converge_stalled_targets(session) == 0
         session.commit()
@@ -444,10 +341,8 @@ def test_converge_only_fails_blocked_targets_and_account_deletion_settles_plan()
         assert all(session.get(SyncTarget, tid).state == "queued" for tid in target_ids)
         assert session.get(SyncPlan, plan_id).state == "queued"
 
-    # An account blocker converges every open target and fails the plan.
     with Session() as session:
-        account = session.get(Account, account_id)
-        account.sync_enabled = False
+        session.get(Account, account_id).sync_enabled = False
         session.commit()
     with Session() as session:
         assert converge_stalled_targets(session) >= 2
@@ -456,30 +351,12 @@ def test_converge_only_fails_blocked_targets_and_account_deletion_settles_plan()
         assert all(session.get(SyncTarget, tid).state == "failed" for tid in target_ids)
         assert session.get(SyncPlan, plan_id).state == "failed"
 
-    # Account deletion settles still-open targets before the row disappears.
     account2, folder2 = _seed_account_folder()
-    Session = get_session_factory()
     with Session() as session:
-        plan = SyncPlan(
-            client_request_id=f"del-{uuid.uuid4().hex}",
-            mode="delta",
-            trigger="manual",
-            priority_class="foreground",
-            state="running",
-            intent={},
-        )
+        plan = SyncPlan(client_request_id=f"del-{uuid.uuid4().hex}", mode="delta", trigger="manual", priority_class="foreground", state="running", intent={})
         session.add(plan)
         session.flush()
-        target = SyncTarget(
-            plan_id=plan.id,
-            account_id=account2,
-            folder_id=folder2,
-            target_key="del:target",
-            kind="delta",
-            priority_class="foreground",
-            state="running",
-            requested_at=now,
-        )
+        target = SyncTarget(plan_id=plan.id, account_id=account2, folder_id=folder2, target_key="del:target", kind="delta", priority_class="foreground", state="running", requested_at=now)
         session.add(target)
         session.commit()
         plan_id, target_id = plan.id, target.id
@@ -492,23 +369,19 @@ def test_converge_only_fails_blocked_targets_and_account_deletion_settles_plan()
         assert session.get(SyncPlan, plan_id).state == "failed"
 
 
-def test_settlement_locks_targets_before_executions():
+def test_settlement_locks_targets_before_plans():
     from sqlalchemy import event
 
     from mail_core.db.session import get_engine
     from mail_core.sync.execution import settle_job_executions
 
     account_id, folder_id = _seed_account_folder()
-    _plan_id, _target_id, job_id, _execution_id = _seed_outcome_case(
-        account_id, folder_id, "lock-order"
-    )
+    _plan_id, _target_id, job_id = _seed_outcome_case(account_id, folder_id, "lock-order")
     engine = get_engine()
     statements: list[str] = []
 
     def _capture(conn, cursor, statement, parameters, context, executemany):
-        if "FOR UPDATE" in statement and (
-            "sync_targets" in statement or "sync_executions" in statement
-        ):
+        if "FOR UPDATE" in statement and ("sync_targets" in statement or "sync_plans" in statement):
             statements.append(statement)
 
     event.listen(engine, "before_cursor_execute", _capture)
@@ -521,19 +394,15 @@ def test_settlement_locks_targets_before_executions():
     finally:
         event.remove(engine, "before_cursor_execute", _capture)
     target_pos = next(i for i, s in enumerate(statements) if "sync_targets" in s)
-    execution_pos = next(i for i, s in enumerate(statements) if "sync_executions" in s)
-    assert target_pos < execution_pos, statements
+    plan_pos = next(i for i, s in enumerate(statements) if "sync_plans" in s)
+    assert target_pos < plan_pos, statements
 
 
 def test_admission_blocker_and_criterion_paths_converge_plan_in_same_transaction():
-    from mail_core.mail.application.sync_plans import create_sync_plan
-
-    # Blocker: invalid credential at initial admission must fail the plan.
     account_id, folder_id = _seed_account_folder()
     Session = get_session_factory()
     with Session() as session:
-        account = session.get(Account, account_id)
-        account.credential_state = "invalid"
+        session.get(Account, account_id).credential_state = "invalid"
         session.commit()
     with Session() as session:
         plan, _ = create_sync_plan(
@@ -544,16 +413,12 @@ def test_admission_blocker_and_criterion_paths_converge_plan_in_same_transaction
             initial_admission_limit=8,
         )
         session.commit()
-        assert plan.state == "failed"
-        assert plan.finished_at is not None
+        assert plan.state == "failed" and plan.finished_at is not None
     with Session() as session:
         target = session.scalar(select(SyncTarget).where(SyncTarget.plan_id == plan.id))
-        assert target is not None
-        assert target.state == "failed" and target.error_code == "credential_invalid"
+        assert target is not None and target.state == "failed" and target.error_code == "credential_invalid"
 
-    # Criterion already met at initial admission: satisfy and complete.
     account_id, folder_id = _seed_account_folder()
-    Session = get_session_factory()
     with Session() as session:
         cp = session.get(SyncCheckpoint, {"account_id": account_id, "folder_id": folder_id})
         cp.last_delta_data_settled_at = datetime.now(timezone.utc) + timedelta(hours=1)

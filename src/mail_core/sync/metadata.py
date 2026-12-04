@@ -21,18 +21,10 @@ from mail_core.mail.storage.models import (
     OutboxEvent,
 )
 from mail_core.providers.base import MetadataPage, RemoteMessageMeta
+from mail_core.search.index import upsert_message_search_batch
 from mail_core.sync.checkpoints import commit_checkpoint
 from mail_core.sync.leases import assert_fencing
-from mail_core.search.index import upsert_message_search_batch
 from mail_core.threading.rules import assign_thread_for_message
-
-
-@dataclass(frozen=True, slots=True)
-class MetadataApplyResult:
-    upserted: int
-    exhausted: bool
-    cursor: dict
-
 
 _META_FIELDS = (
     "subject",
@@ -46,6 +38,13 @@ _META_FIELDS = (
     "snippet",
     "size_bytes",
 )
+
+
+@dataclass(frozen=True, slots=True)
+class MetadataApplyResult:
+    upserted: int
+    exhausted: bool
+    cursor: dict
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,51 +66,34 @@ def sync_label_view_memberships(
     label_view_folders: dict[str, uuid.UUID],
     view_locs: dict[tuple[uuid.UUID, uuid.UUID], MessageLocation],
 ) -> tuple[bool, bool]:
-    """Replace materialized view memberships from one complete label snapshot.
-
-    ``view_locs`` is the caller-managed index of existing view locations for
-    this message. Labels absent from the snapshot remove the corresponding
-    view location; labels present create it when missing. Returns
-    ``(added, removed)`` so callers can keep stats/notifications consistent.
-    """
     if not label_view_folders:
         return False, False
     present = set(labels)
-    desired = {
-        folder_id for label, folder_id in label_view_folders.items() if label in present
-    }
+    desired = {fid for label, fid in label_view_folders.items() if label in present}
     added = removed = False
-    for view_folder_id in set(label_view_folders.values()):
-        key = (message_id, view_folder_id)
-        if view_folder_id in desired:
+    for view_fid in set(label_view_folders.values()):
+        key = (message_id, view_fid)
+        if view_fid in desired:
             if key not in view_locs:
-                view_loc = MessageLocation(message_id=message_id, folder_id=view_folder_id)
-                session.add(view_loc)
-                view_locs[key] = view_loc
+                vloc = MessageLocation(message_id=message_id, folder_id=view_fid)
+                session.add(vloc)
+                view_locs[key] = vloc
                 added = True
         else:
-            view_loc = view_locs.pop(key, None)
-            if view_loc is not None:
-                session.delete(view_loc)
+            vloc = view_locs.pop(key, None)
+            if vloc is not None:
+                session.delete(vloc)
                 removed = True
     return added, removed
 
 
 def _dedupe_metas(metas: list[RemoteMessageMeta]) -> list[RemoteMessageMeta]:
-    """First occurrence wins for a repeated remote_id within one page (A146).
-
-    Providers occasionally repeat a remote_id in a single page; feeding the
-    duplicate through the upsert would create a second MessageLocation for
-    the same (message, folder) and hit the unique constraint, poisoning
-    the whole page transaction.
-    """
     seen: set[str] = set()
     out: list[RemoteMessageMeta] = []
     for meta in metas:
-        if meta.remote_id in seen:
-            continue
-        seen.add(meta.remote_id)
-        out.append(meta)
+        if meta.remote_id not in seen:
+            seen.add(meta.remote_id)
+            out.append(meta)
     return out
 
 
@@ -122,21 +104,15 @@ def upsert_messages(
     folder_id: uuid.UUID,
     metas: list[RemoteMessageMeta],
     label_view_folders: dict[str, uuid.UUID] | None = None,
+    pre_fetch_settled_revisions: dict[str, int] | None = None,
 ) -> list[UpsertOutcome]:
-    """Upsert a page of remote metadata with two batched lookups.
-
-    Rows whose metadata did not change are left untouched (no UPDATE), so callers can
-    skip search/thread/outbox work for them.
-    """
     metas = _dedupe_metas(list(metas))
     if not metas:
         return []
     remote_ids = [m.remote_id for m in metas]
     existing = {
         m.remote_id: m
-        for m in session.scalars(
-            select(Message).where(Message.account_id == account_id, Message.remote_id.in_(remote_ids))
-        )
+        for m in session.scalars(select(Message).where(Message.account_id == account_id, Message.remote_id.in_(remote_ids)))
     }
     locs: dict[uuid.UUID, MessageLocation] = {}
     if existing:
@@ -160,27 +136,26 @@ def upsert_messages(
             )
         ):
             view_locs[(loc.message_id, loc.folder_id)] = loc
+
     from mail_core.sync.remote_push import get_unconverged_field_intents
 
-    intents = get_unconverged_field_intents(session, account_id, remote_ids, now=now)
+    intents_kwargs: dict = {"now": now}
+    if pre_fetch_settled_revisions is not None:
+        intents_kwargs["pre_fetch_settled_revisions"] = pre_fetch_settled_revisions
+        intents_kwargs["existing_messages"] = existing
+    intents = get_unconverged_field_intents(session, account_id, remote_ids, **intents_kwargs)
+
     out: list[UpsertOutcome] = []
     for meta in metas:
         msg = existing.get(meta.remote_id)
         created = msg is None
         location_created = False
         if created:
-            msg = Message(
-                id=uuid.uuid4(),
-                account_id=account_id,
-                remote_id=meta.remote_id,
-                sort_time=meta.sort_time,
-            )
+            msg = Message(id=uuid.uuid4(), account_id=account_id, remote_id=meta.remote_id, sort_time=meta.sort_time)
             session.add(msg)
             session.add(MessageArchiveState(message_id=msg.id, state=ArchiveState.METADATA_SYNCED.value))
             new_loc = MessageLocation(message_id=msg.id, folder_id=folder_id, uid=meta.uid)
             session.add(new_loc)
-            # Register the just-created location so any later reference to
-            # this message in the same page reuses it (A146).
             locs[msg.id] = new_loc
             existing[meta.remote_id] = msg
             location_created = True
@@ -193,40 +168,37 @@ def upsert_messages(
                 location_created = True
             elif meta.uid is not None and loc.uid != meta.uid:
                 loc.uid = meta.uid
-        location_removed = False
-        view_membership_changed = False
+
+        location_removed = view_membership_changed = False
         if meta.labels is not None:
-            view_added, view_removed = sync_label_view_memberships(
+            v_add, v_rem = sync_label_view_memberships(
                 session,
                 message_id=msg.id,
                 labels=meta.labels,
                 label_view_folders=label_view_folders or {},
                 view_locs=view_locs,
             )
-            location_created = location_created or view_added
-            location_removed = view_removed
-            view_membership_changed = view_added or view_removed
+            location_created = location_created or v_add
+            location_removed = v_rem
+            view_membership_changed = v_add or v_rem
+
         changed = created or location_created or location_removed
         read_changed = False
         for field in _META_FIELDS:
             if meta.supplied_fields is not None and field not in meta.supplied_fields:
                 continue
             value = getattr(meta, field)
-            if field == "sort_time" and value is None:
+            if field in ("sort_time", "is_read", "is_flagged", "has_attachments") and value is None:
                 continue
-            if field in ("is_read", "is_flagged", "has_attachments") and value is None:
-                continue
-            if (
-                field in ("is_read", "is_flagged")
-                and meta.remote_id in intents
-                and field in intents[meta.remote_id]
-            ):
+            if field in ("is_read", "is_flagged") and meta.remote_id in intents and field in intents[meta.remote_id]:
                 value = intents[meta.remote_id][field]
             if getattr(msg, field) != value:
                 if field == "is_read":
                     read_changed = True
                 setattr(msg, field, value)
                 changed = True
+        if msg.snippet and getattr(msg, "preview_text", None) is None:
+            msg.preview_text = " ".join(str(msg.snippet).split())[:180]
         for field in ("to_addresses", "cc_addresses"):
             if meta.supplied_fields is not None and field not in meta.supplied_fields:
                 continue
@@ -252,7 +224,6 @@ def upsert_messages(
 
 
 def messages_upserted_event(account_id: uuid.UUID, folder_id: uuid.UUID, ids: list[uuid.UUID]) -> OutboxEvent:
-    """One outbox event per page (not per message)."""
     return OutboxEvent(
         event_type=OutboxEventType.MESSAGE_UPSERTED.value,
         account_id=account_id,
@@ -264,15 +235,13 @@ def load_label_view_folders(session: Session, account_id: uuid.UUID) -> dict[str
     from mail_core.mail.domain.folder_views import VIEW, is_important_view
     from mail_core.mail.storage.models import active_folder_clause
 
-    mapping: dict[str, uuid.UUID] = {}
-    for folder in session.scalars(
-        select(Folder)
-        .where(Folder.account_id == account_id, Folder.kind == VIEW, active_folder_clause())
-        .order_by(Folder.id.asc())
-    ):
-        if is_important_view(folder):
-            mapping["\\Important"] = folder.id
-    return mapping
+    return {
+        "\\Important": folder.id
+        for folder in session.scalars(
+            select(Folder).where(Folder.account_id == account_id, Folder.kind == VIEW, active_folder_clause()).order_by(Folder.id.asc())
+        )
+        if is_important_view(folder)
+    }
 
 
 def apply_metadata_page(
@@ -283,8 +252,8 @@ def apply_metadata_page(
     fencing_token: int,
     page: MetadataPage,
     label_view_folders: dict[str, uuid.UUID] | None = None,
+    pre_fetch_settled_revisions: dict[str, int] | None = None,
 ) -> MetadataApplyResult:
-    """Network I/O must happen *before* this call. Writes + cursor share one TX."""
     assert_fencing(session, account_id=account_id, fencing_token=fencing_token)
     if label_view_folders is None:
         label_view_folders = load_label_view_folders(session, account_id)
@@ -295,8 +264,8 @@ def apply_metadata_page(
         folder_id=folder_id,
         metas=items,
         label_view_folders=label_view_folders,
+        pre_fetch_settled_revisions=pre_fetch_settled_revisions,
     )
-    touched: list[uuid.UUID] = []
     touched_messages: dict[uuid.UUID, Message] = {}
     message_event_ids: list[uuid.UUID] = []
     folder_stats_dirty = False
@@ -307,18 +276,10 @@ def apply_metadata_page(
         if o.view_membership_changed:
             view_folders_changed.update((label_view_folders or {}).values())
         if o.changed:
-            touched.append(o.message.id)
             touched_messages[o.message.id] = o.message
             message_event_ids.append(o.message.id)
-        # Thread headers are not stored locally, so an unchanged outcome may
-        # still need re-evaluation after its parent arrives in a later scan.
-        if (
-            meta.provider_thread_key
-            or meta.in_reply_to
-            or meta.references
-            or (o.created and meta.internet_message_id)
-        ):
-            previous_thread_id = o.message.thread_id
+        if meta.provider_thread_key or meta.in_reply_to or meta.references or (o.created and meta.internet_message_id):
+            prev_tid = o.message.thread_id
             assignment = assign_thread_for_message(
                 session,
                 message=o.message,
@@ -326,17 +287,16 @@ def apply_metadata_page(
                 references=meta.references,
                 provider_thread_key=meta.provider_thread_key,
             )
-            if assignment.thread_id != previous_thread_id:
+            if assignment.thread_id != prev_tid:
                 message_event_ids.append(o.message.id)
-    if touched:
-        # body_text=None → prefer MessageBody.text_plain; never clobber FTS with snippet.
+    if touched_messages:
         upsert_message_search_batch(session, messages=list(touched_messages.values()))
         folder_stats_dirty = True
 
     new_recipients: set[str] = set()
     for o in outcomes:
         if o.created or o.changed:
-            for item in (getattr(o.message, "to_addresses", None) or []):
+            for item in getattr(o.message, "to_addresses", None) or []:
                 if isinstance(item, str) and item.strip():
                     new_recipients.add(item.strip())
                 elif isinstance(item, dict) and item.get("address"):
@@ -357,11 +317,9 @@ def apply_metadata_page(
     affected_folders.update(view_folders_changed)
     read_changed_ids = [o.message.id for o in outcomes if o.read_changed]
     if read_changed_ids:
-        shared_folders = session.scalars(
-            select(MessageLocation.folder_id).where(MessageLocation.message_id.in_(read_changed_ids))
-        ).all()
-        affected_folders.update(shared_folders)
-
+        affected_folders.update(
+            session.scalars(select(MessageLocation.folder_id).where(MessageLocation.message_id.in_(read_changed_ids))).all()
+        )
     if affected_folders:
         session.flush()
         for fid in sorted(affected_folders):

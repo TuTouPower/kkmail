@@ -1,26 +1,20 @@
-"""Desired-state remote_operations queue (architecture §9). Local-first."""
+"""Desired-state remote_operations queue with algebraic coalescing & causal revision fencing."""
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import case, or_, select
+from sqlalchemy import case, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from mail_core.mail.domain.enums import OutboxEventType, RemoteOperationStatus
 from mail_core.mail.domain.failures import StructuredFailure
-from mail_core.mail.storage.models import OutboxEvent, RemoteOperation
+from mail_core.mail.storage.models import Message, OutboxEvent, RemoteOperation
 from mail_core.security.redact import redact
 
-#: Persisted marker for an operation whose remote side effect may or may not
-#: have landed (batch raised after dispatch). Such a row stays IN_PROGRESS for
-#: reconciliation and must never be replayed blindly (t108).
 OUTCOME_UNKNOWN_MARKER = "remote_outcome_unknown"
-
-#: Operation types that are safe to replay after an unknown outcome: applying
-#: the same desired flag value twice is idempotent, unlike move/trash.
 IDEMPOTENT_REPLAY_OP_TYPES = frozenset({"mark_read", "set_flag", "set_read", "read", "flag", "star", "flagged"})
 
 
@@ -29,17 +23,38 @@ def mark_outcome_unknown(
     op: RemoteOperation,
     error: StructuredFailure | str | None = None,
 ) -> None:
-    """Keep an operation IN_PROGRESS and stamp the unknown-outcome marker.
-
-    The claim already counted this attempt, so this deliberately does not go
-    through ``mark_remote_operation(IN_PROGRESS)`` (which would increment it a
-    second time).
-    """
     detail = error.format() if isinstance(error, StructuredFailure) else str(error or "")
     op.status = RemoteOperationStatus.IN_PROGRESS.value
     op.last_error = (f"{OUTCOME_UNKNOWN_MARKER}: {detail}".strip() if detail else OUTCOME_UNKNOWN_MARKER)[:2000]
     op.updated_at = datetime.now(timezone.utc)
     session.flush()
+
+
+def cancel_pending_ops_for_message(
+    session: Session,
+    *,
+    account_id: uuid.UUID,
+    remote_id: str,
+) -> int:
+    """Algebraically collapse queued read/flag ops when a message is trashed locally."""
+    if not hasattr(session, "execute"):
+        return 0
+    res = session.execute(
+        update(RemoteOperation)
+        .where(
+            RemoteOperation.account_id == account_id,
+            RemoteOperation.entity_key.in_((f"msg:{remote_id}:read", f"msg:{remote_id}:flag")),
+            RemoteOperation.status == RemoteOperationStatus.PENDING.value,
+        )
+        .values(
+            status=RemoteOperationStatus.DONE.value,
+            next_attempt_at=None,
+            last_error="coalesced_into_trash",
+            updated_at=datetime.now(timezone.utc),
+        )
+    )
+    rc = getattr(res, "rowcount", 0)
+    return rc if isinstance(rc, int) and rc > 0 else 0
 
 
 def _ensure_operation_owner(
@@ -62,18 +77,12 @@ def _coalesce_existing(
     op_type: str,
     desired_state: dict,
 ) -> RemoteOperation:
-    _ensure_operation_owner(
-        existing,
-        account_id=account_id,
-        entity_key=entity_key,
-        op_type=op_type,
-    )
+    _ensure_operation_owner(existing, account_id=account_id, entity_key=entity_key, op_type=op_type)
     now = datetime.now(timezone.utc)
     if existing.status == RemoteOperationStatus.DONE.value:
         existing.created_at = now
     new_desired = dict(desired_state)
-    current_rev = int((existing.desired_state or {}).get("revision") or 0)
-    new_desired["revision"] = current_rev + 1
+    new_desired["revision"] = int((existing.desired_state or {}).get("revision") or 0) + 1
     existing.desired_state = new_desired
     existing.status = RemoteOperationStatus.PENDING.value
     existing.next_attempt_at = None
@@ -104,14 +113,6 @@ def enqueue_remote_operation(
     desired_state: dict,
     idempotency_key: str | None = None,
 ) -> RemoteOperation:
-    """Enqueue or upsert by ``idempotency_key`` / pending ``entity_key`` (desired-state).
-
-    Concurrent inserts with the same key are coalesced via a savepoint: the loser
-    of the UNIQUE race reloads the winner and refreshes desired_state.
-
-    Pending ops for the same ``entity_key`` (e.g. read True then False) collapse
-    into one row so the worker pushes the latest desired_state only.
-    """
     if idempotency_key:
         existing = session.scalar(
             select(RemoteOperation)
@@ -134,21 +135,8 @@ def enqueue_remote_operation(
         select(RemoteOperation)
         .where(RemoteOperation.account_id == account_id)
         .where(RemoteOperation.entity_key == entity_key)
-        .where(
-            RemoteOperation.status.in_(
-                [
-                    RemoteOperationStatus.PENDING.value,
-                    RemoteOperationStatus.IN_PROGRESS.value,
-                ]
-            )
-        )
-        .order_by(
-            case(
-                (RemoteOperation.status == RemoteOperationStatus.PENDING.value, 0),
-                else_=1,
-            ),
-            RemoteOperation.created_at.asc(),
-        )
+        .where(RemoteOperation.status.in_([RemoteOperationStatus.PENDING.value, RemoteOperationStatus.IN_PROGRESS.value]))
+        .order_by(case((RemoteOperation.status == RemoteOperationStatus.PENDING.value, 0), else_=1), RemoteOperation.created_at.asc())
         .limit(1)
         .with_for_update()
     )
@@ -163,9 +151,7 @@ def enqueue_remote_operation(
         )
 
     initial_desired = dict(desired_state)
-    if "revision" not in initial_desired:
-        initial_desired["revision"] = 1
-
+    initial_desired.setdefault("revision", 1)
     op = RemoteOperation(
         account_id=account_id,
         entity_key=entity_key,
@@ -181,10 +167,7 @@ def enqueue_remote_operation(
                 session.flush()
         except IntegrityError:
             existing = session.scalar(
-                select(RemoteOperation)
-                .where(RemoteOperation.idempotency_key == idempotency_key)
-                .limit(1)
-                .with_for_update()
+                select(RemoteOperation).where(RemoteOperation.idempotency_key == idempotency_key).limit(1).with_for_update()
             )
             if existing is None:
                 raise
@@ -210,6 +193,32 @@ def enqueue_remote_operation(
     return op
 
 
+def _settle_message_intent_revision(session: Session, op: RemoteOperation) -> None:
+    if not hasattr(session, "get"):
+        return
+    desired = op.desired_state or {}
+    intent_rev = desired.get("intent_revision")
+    if not isinstance(intent_rev, int) or intent_rev <= 0:
+        return
+    msg: Message | None = None
+    mid_raw = desired.get("message_id")
+    if mid_raw:
+        try:
+            msg = session.get(Message, uuid.UUID(str(mid_raw)))
+        except ValueError:
+            msg = None
+    if msg is None and desired.get("remote_id") and hasattr(session, "scalar"):
+        msg = session.scalar(
+            select(Message)
+            .where(Message.account_id == op.account_id, Message.remote_id == str(desired["remote_id"]))
+            .limit(1)
+        )
+    if msg is not None:
+        current = int(getattr(msg, "settled_intent_revision", 0) or 0)
+        if intent_rev > current:
+            msg.settled_intent_revision = intent_rev
+
+
 def mark_remote_operation(
     session: Session,
     op: RemoteOperation,
@@ -219,15 +228,6 @@ def mark_remote_operation(
     next_attempt_at: datetime | None = None,
     expected_revision: int | None = None,
 ) -> bool:
-    """Transition an operation, optionally fencing DONE on its revision.
-
-    A worker executing revision N must pass ``expected_revision=N`` when
-    marking DONE. If a coalesce has since advanced the stored revision,
-    the DONE is stale: reject it (return ``False``) and keep the op
-    PENDING with no ``next_attempt_at`` so the newer desired_state is
-    re-pushed instead of being silently swallowed (A112). Callers that
-    pass no revision keep the legacy unconditional behaviour.
-    """
     if status == RemoteOperationStatus.DONE and expected_revision is not None:
         current_revision = int((op.desired_state or {}).get("revision") or 0)
         if current_revision != int(expected_revision):
@@ -257,6 +257,8 @@ def mark_remote_operation(
             op.last_error = redact(error[:2000])
     if status == RemoteOperationStatus.IN_PROGRESS:
         op.attempts = int(op.attempts) + 1
+    elif status == RemoteOperationStatus.DONE:
+        _settle_message_intent_revision(session, op)
     session.add(
         OutboxEvent(
             event_type=OutboxEventType.REMOTE_OPERATION_UPDATED.value,
@@ -275,43 +277,27 @@ def reclaim_stale_in_progress(
     limit: int = 100,
     now: datetime | None = None,
 ) -> int:
-    """Reset stuck ``in_progress`` remote ops back to ``pending`` after a crash/fence loss.
-
-    Only rows without the unknown-outcome marker and with an idempotent flag
-    operation type are retried. A row whose side effect may have landed (the
-    marker) and any move/trash stay IN_PROGRESS for reconciliation (t108).
-    """
     now = now or datetime.now(timezone.utc)
     cutoff = now - older_than
-    # t108: an IN_PROGRESS move/trash may already have landed remotely. Blind
-    # replay cannot distinguish success from failure (a missing source UID is
-    # reported as an error), so only idempotent flag operations are reclaimed.
-    # The rest stay IN_PROGRESS for reconciliation.
     rows = list(
         session.scalars(
             select(RemoteOperation)
             .where(RemoteOperation.status == RemoteOperationStatus.IN_PROGRESS.value)
             .where(RemoteOperation.op_type.in_(sorted(IDEMPOTENT_REPLAY_OP_TYPES)))
-            .where(
-                or_(
-                    RemoteOperation.last_error.is_(None),
-                    ~RemoteOperation.last_error.startswith(OUTCOME_UNKNOWN_MARKER),
-                )
-            )
+            .where(or_(RemoteOperation.last_error.is_(None), ~RemoteOperation.last_error.startswith(OUTCOME_UNKNOWN_MARKER)))
             .where(RemoteOperation.updated_at < cutoff)
             .order_by(RemoteOperation.updated_at.asc())
             .limit(limit)
             .with_for_update(skip_locked=True)
         ).all()
     )
+    suffix = "|reclaimed_stale_in_progress"
     for op in rows:
         op.status = RemoteOperationStatus.PENDING.value
         op.next_attempt_at = None
         op.updated_at = now
-        op.last_error = (op.last_error or "")[:1800]
-        suffix = "|reclaimed_stale_in_progress"
-        if not (op.last_error or "").endswith(suffix):
-            op.last_error = ((op.last_error or "") + suffix)[:2000]
+        base_err = (op.last_error or "")[:1800]
+        op.last_error = base_err if base_err.endswith(suffix) else (base_err + suffix)[:2000]
         session.add(
             OutboxEvent(
                 event_type=OutboxEventType.REMOTE_OPERATION_UPDATED.value,

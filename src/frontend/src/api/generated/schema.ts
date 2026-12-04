@@ -324,10 +324,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Api Get Attachment
-         * @description Download attachment by UUID only — path parameters are rejected (M5).
-         */
+        /** Api Get Attachment */
         get: operations["api_get_attachment_api_mail_attachments__attachment_id__get"];
         put?: never;
         post?: never;
@@ -344,12 +341,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Api Preview Inline Attachment
-         * @description Preview an inline image attachment with a short-lived signed URL token.
-         *
-         *     Operates without ambient session cookie to support strict sandbox iframe.
-         */
+        /** Api Preview Inline Attachment */
         get: operations["api_preview_inline_attachment_api_mail_attachments__attachment_id__preview_get"];
         put?: never;
         post?: never;
@@ -402,14 +394,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Api Mark All Read
-         * @description Batch mark messages read across the matching scope (folder/account/flag).
-         *
-         *     Non-atomic by design: batches commit independently, so a failure may
-         *     leave partial progress applied. The request is idempotent — retry it
-         *     to continue marking the remainder.
-         */
+        /** Api Mark All Read */
         post: operations["api_mark_all_read_api_mail_mark_all_read_post"];
         delete?: never;
         options?: never;
@@ -424,10 +409,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Api Get Message
-         * @description Message metadata + parsed body + attachments (by UUID).
-         */
+        /** Api Get Message */
         get: operations["api_get_message_api_mail_messages__message_id__get"];
         put?: never;
         post?: never;
@@ -446,10 +428,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Api Allow Message Remote Images
-         * @description Allow remote images for a single message permanently in DB.
-         */
+        /** Api Allow Message Remote Images */
         post: operations["api_allow_message_remote_images_api_mail_messages__message_id__allow_remote_images_post"];
         delete?: never;
         options?: never;
@@ -466,10 +445,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Api Set Message Flag
-         * @description Local-first flag/unflag + enqueue remote set_flag. Body is required.
-         */
+        /** Api Set Message Flag */
         post: operations["api_set_message_flag_api_mail_messages__message_id__flag_post"];
         delete?: never;
         options?: never;
@@ -486,10 +462,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Api Set Message Read
-         * @description Local-first mark read/unread + enqueue remote mark_read. Body is required.
-         */
+        /** Api Set Message Read */
         post: operations["api_set_message_read_api_mail_messages__message_id__read_post"];
         delete?: never;
         options?: never;
@@ -504,12 +477,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Api Proxy Remote Image
-         * @description Stream a safe remote image through the server-side image proxy (t068).
-         *
-         *     Operates with stateless HMAC token and verifies real-time sender/message allowlist.
-         */
+        /** Api Proxy Remote Image */
         get: operations["api_proxy_remote_image_api_mail_messages__message_id__remote_images_get"];
         put?: never;
         post?: never;
@@ -528,10 +496,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Api Sync Message Body
-         * @description Queue an on-demand highest-priority body sync for a message.
-         */
+        /** Api Sync Message Body */
         post: operations["api_sync_message_body_api_mail_messages__message_id__sync_body_post"];
         delete?: never;
         options?: never;
@@ -548,14 +513,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Api Translate Message
-         * @description Translate visible body segments of one message into Simplified Chinese (zh-CN).
-         *
-         *     Only explicit user action reaches this endpoint, and only caller-provided
-         *     plain-text segments are forwarded. Fixed error strings keep message bodies
-         *     and translation credentials out of logs and user-visible errors.
-         */
+        /** Api Translate Message */
         post: operations["api_translate_message_api_mail_messages__message_id__translate_post"];
         delete?: never;
         options?: never;
@@ -572,10 +530,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Api Trash Message
-         * @description Local-first trash + enqueue remote trash.
-         */
+        /** Api Trash Message */
         post: operations["api_trash_message_api_mail_messages__message_id__trash_post"];
         delete?: never;
         options?: never;
@@ -590,10 +545,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Api Search
-         * @description Ranked search; rows are hydrated like /inbox. Paginate with `next_offset`.
-         */
+        /** Api Search */
         get: operations["api_search_api_mail_search_get"];
         put?: never;
         post?: never;
@@ -612,10 +564,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Api Allow Sender Remote Images
-         * @description Allow remote images globally for a verified sender email.
-         */
+        /** Api Allow Sender Remote Images */
         post: operations["api_allow_sender_remote_images_api_mail_senders_allow_remote_images_post"];
         delete?: never;
         options?: never;
@@ -630,10 +579,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Api List Allowed Senders
-         * @description List all allowed senders for remote image rendering.
-         */
+        /** Api List Allowed Senders */
         get: operations["api_list_allowed_senders_api_mail_senders_allowed_remote_images_get"];
         put?: never;
         post?: never;
@@ -653,10 +599,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /**
-         * Api Remove Allowed Sender
-         * @description Remove a sender from the global remote images allowlist.
-         */
+        /** Api Remove Allowed Sender */
         delete: operations["api_remove_allowed_sender_api_mail_senders_allowed_remote_images__sender_id__delete"];
         options?: never;
         head?: never;
@@ -706,10 +649,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Api Create Sync Intent
-         * @description The single sync entry point: one intent, one plan, one observable unit.
-         */
+        /** Api Create Sync Intent */
         post: operations["api_create_sync_intent_api_mail_sync_intents_post"];
         delete?: never;
         options?: never;
@@ -758,10 +698,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Api Translation Limits
-         * @description Effective server-side segment, character and timeout budget for the SPA.
-         */
+        /** Api Translation Limits */
         get: operations["api_translation_limits_api_mail_translation_limits_get"];
         put?: never;
         post?: never;
@@ -1092,10 +1029,14 @@ export interface components {
             /** Updated At */
             updated_at?: string | null;
         };
-        /** GlobalStatsOut */
-        GlobalStatsOut: {
+        /** GlobalInboxStatsResponseOut */
+        GlobalInboxStatsResponseOut: {
             /** Accounts */
             accounts: components["schemas"]["AccountInboxStatsOut"][];
+            /** Folder Stats By Account */
+            folder_stats_by_account?: {
+                [key: string]: components["schemas"]["AccountFolderStatsItemOut"][];
+            } | null;
             /** Total Unread */
             total_unread: number | null;
         };
@@ -1192,6 +1133,8 @@ export interface components {
             group_id?: string | null;
             /** Is Flagged */
             is_flagged?: boolean | null;
+            /** Q */
+            q?: string | null;
         };
         /** MarkAllReadOut */
         MarkAllReadOut: {
@@ -1250,6 +1193,8 @@ export interface components {
             cc: string;
             /** Cc Addresses */
             cc_addresses: components["schemas"]["MessageEmailAddressOut"][];
+            /** Color Scheme Hint */
+            color_scheme_hint?: string | null;
             /** Date */
             date: string | null;
             /** From */
@@ -1313,7 +1258,7 @@ export interface components {
             account_id: string;
             /**
              * Body Preview
-             * @description Display-only fallback from an existing body when snippet is empty; never persisted.
+             * @description Display-only fallback from body when snippet is empty.
              * @default
              */
             body_preview: string;
@@ -1606,6 +1551,8 @@ export interface components {
         SearchPageOut: {
             /** Items */
             items: components["schemas"]["MessageOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Next Offset */
             next_offset: number | null;
             /** Offset */
@@ -1614,6 +1561,11 @@ export interface components {
             query: string;
             /** Total */
             total: number;
+            /**
+             * Unread Total
+             * @default 0
+             */
+            unread_total: number;
         };
         /** SenderAllowDeleteOut */
         SenderAllowDeleteOut: {
@@ -1817,10 +1769,7 @@ export interface components {
         };
         /** TranslateBody */
         TranslateBody: {
-            /**
-             * Segments
-             * @description Visible plain-text body segments; no HTML, headers, link targets or hidden content.
-             */
+            /** Segments */
             segments: string[];
         };
         /** TranslateOut */
@@ -3055,6 +3004,10 @@ export interface operations {
                 account_id?: string | null;
                 group_id?: string | null;
                 folder_id?: string | null;
+                folder_role?: string | null;
+                is_read?: boolean | null;
+                is_flagged?: boolean | null;
+                cursor?: string | null;
                 limit?: number;
                 offset?: number;
             };
@@ -3173,6 +3126,7 @@ export interface operations {
             query?: {
                 group_id?: string | null;
                 folder_role?: string;
+                include_folders?: boolean;
             };
             header?: never;
             path?: never;
@@ -3186,7 +3140,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GlobalStatsOut"];
+                    "application/json": components["schemas"]["GlobalInboxStatsResponseOut"];
                 };
             };
             /** @description Validation Error */

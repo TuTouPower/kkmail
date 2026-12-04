@@ -719,7 +719,7 @@
         "title": "FolderStatsOut",
         "type": "object"
       },
-      "GlobalStatsOut": {
+      "GlobalInboxStatsResponseOut": {
         "properties": {
           "accounts": {
             "items": {
@@ -727,6 +727,23 @@
             },
             "title": "Accounts",
             "type": "array"
+          },
+          "folder_stats_by_account": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "$ref": "#/components/schemas/AccountFolderStatsItemOut"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder Stats By Account"
           },
           "total_unread": {
             "anyOf": [
@@ -744,7 +761,7 @@
           "total_unread",
           "accounts"
         ],
-        "title": "GlobalStatsOut",
+        "title": "GlobalInboxStatsResponseOut",
         "type": "object"
       },
       "GroupCreateIn": {
@@ -1035,6 +1052,18 @@
               }
             ],
             "title": "Is Flagged"
+          },
+          "q": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q"
           }
         },
         "title": "MarkAllReadBody",
@@ -1173,6 +1202,17 @@
             },
             "title": "Cc Addresses",
             "type": "array"
+          },
+          "color_scheme_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Scheme Hint"
           },
           "date": {
             "anyOf": [
@@ -1409,7 +1449,7 @@
           },
           "body_preview": {
             "default": "",
-            "description": "Display-only fallback from an existing body when snippet is empty; never persisted.",
+            "description": "Display-only fallback from body when snippet is empty.",
             "title": "Body Preview",
             "type": "string"
           },
@@ -2261,6 +2301,17 @@
             "title": "Items",
             "type": "array"
           },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
           "next_offset": {
             "anyOf": [
               {
@@ -2282,6 +2333,11 @@
           },
           "total": {
             "title": "Total",
+            "type": "integer"
+          },
+          "unread_total": {
+            "default": 0,
+            "title": "Unread Total",
             "type": "integer"
           }
         },
@@ -2847,7 +2903,6 @@
       "TranslateBody": {
         "properties": {
           "segments": {
-            "description": "Visible plain-text body segments; no HTML, headers, link targets or hidden content.",
             "items": {
               "type": "string"
             },
@@ -4115,7 +4170,6 @@
     },
     "/api/mail/attachments/{attachment_id}": {
       "get": {
-        "description": "Download attachment by UUID only — path parameters are rejected (M5).",
         "operationId": "api_get_attachment_api_mail_attachments__attachment_id__get",
         "parameters": [
           {
@@ -4162,7 +4216,6 @@
     },
     "/api/mail/attachments/{attachment_id}/preview": {
       "get": {
-        "description": "Preview an inline image attachment with a short-lived signed URL token.\n\nOperates without ambient session cookie to support strict sandbox iframe.",
         "operationId": "api_preview_inline_attachment_api_mail_attachments__attachment_id__preview_get",
         "parameters": [
           {
@@ -4458,7 +4511,6 @@
     },
     "/api/mail/mark-all-read": {
       "post": {
-        "description": "Batch mark messages read across the matching scope (folder/account/flag).\n\nNon-atomic by design: batches commit independently, so a failure may\nleave partial progress applied. The request is idempotent — retry it\nto continue marking the remainder.",
         "operationId": "api_mark_all_read_api_mail_mark_all_read_post",
         "requestBody": {
           "content": {
@@ -4508,7 +4560,6 @@
     },
     "/api/mail/messages/{message_id}": {
       "get": {
-        "description": "Message metadata + parsed body + attachments (by UUID).",
         "operationId": "api_get_message_api_mail_messages__message_id__get",
         "parameters": [
           {
@@ -4560,7 +4611,6 @@
     },
     "/api/mail/messages/{message_id}/allow-remote-images": {
       "post": {
-        "description": "Allow remote images for a single message permanently in DB.",
         "operationId": "api_allow_message_remote_images_api_mail_messages__message_id__allow_remote_images_post",
         "parameters": [
           {
@@ -4612,7 +4662,6 @@
     },
     "/api/mail/messages/{message_id}/flag": {
       "post": {
-        "description": "Local-first flag/unflag + enqueue remote set_flag. Body is required.",
         "operationId": "api_set_message_flag_api_mail_messages__message_id__flag_post",
         "parameters": [
           {
@@ -4674,7 +4723,6 @@
     },
     "/api/mail/messages/{message_id}/read": {
       "post": {
-        "description": "Local-first mark read/unread + enqueue remote mark_read. Body is required.",
         "operationId": "api_set_message_read_api_mail_messages__message_id__read_post",
         "parameters": [
           {
@@ -4736,7 +4784,6 @@
     },
     "/api/mail/messages/{message_id}/remote-images": {
       "get": {
-        "description": "Stream a safe remote image through the server-side image proxy (t068).\n\nOperates with stateless HMAC token and verifies real-time sender/message allowlist.",
         "operationId": "api_proxy_remote_image_api_mail_messages__message_id__remote_images_get",
         "parameters": [
           {
@@ -4814,7 +4861,6 @@
     },
     "/api/mail/messages/{message_id}/sync-body": {
       "post": {
-        "description": "Queue an on-demand highest-priority body sync for a message.",
         "operationId": "api_sync_message_body_api_mail_messages__message_id__sync_body_post",
         "parameters": [
           {
@@ -4866,7 +4912,6 @@
     },
     "/api/mail/messages/{message_id}/translate": {
       "post": {
-        "description": "Translate visible body segments of one message into Simplified Chinese (zh-CN).\n\nOnly explicit user action reaches this endpoint, and only caller-provided\nplain-text segments are forwarded. Fixed error strings keep message bodies\nand translation credentials out of logs and user-visible errors.",
         "operationId": "api_translate_message_api_mail_messages__message_id__translate_post",
         "parameters": [
           {
@@ -4928,7 +4973,6 @@
     },
     "/api/mail/messages/{message_id}/trash": {
       "post": {
-        "description": "Local-first trash + enqueue remote trash.",
         "operationId": "api_trash_message_api_mail_messages__message_id__trash_post",
         "parameters": [
           {
@@ -4980,7 +5024,6 @@
     },
     "/api/mail/search": {
       "get": {
-        "description": "Ranked search; rows are hydrated like /inbox. Paginate with `next_offset`.",
         "operationId": "api_search_api_mail_search_get",
         "parameters": [
           {
@@ -5047,6 +5090,70 @@
           },
           {
             "in": "query",
+            "name": "folder_role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Folder Role"
+            }
+          },
+          {
+            "in": "query",
+            "name": "is_read",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Is Read"
+            }
+          },
+          {
+            "in": "query",
+            "name": "is_flagged",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Is Flagged"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -5108,7 +5215,6 @@
     },
     "/api/mail/senders/allow-remote-images": {
       "post": {
-        "description": "Allow remote images globally for a verified sender email.",
         "operationId": "api_allow_sender_remote_images_api_mail_senders_allow_remote_images_post",
         "requestBody": {
           "content": {
@@ -5158,7 +5264,6 @@
     },
     "/api/mail/senders/allowed-remote-images": {
       "get": {
-        "description": "List all allowed senders for remote image rendering.",
         "operationId": "api_list_allowed_senders_api_mail_senders_allowed_remote_images_get",
         "responses": {
           "200": {
@@ -5192,7 +5297,6 @@
     },
     "/api/mail/senders/allowed-remote-images/{sender_id}": {
       "delete": {
-        "description": "Remove a sender from the global remote images allowlist.",
         "operationId": "api_remove_allowed_sender_api_mail_senders_allowed_remote_images__sender_id__delete",
         "parameters": [
           {
@@ -5272,6 +5376,16 @@
               "title": "Folder Role",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_folders",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Folders",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -5279,7 +5393,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GlobalStatsOut"
+                  "$ref": "#/components/schemas/GlobalInboxStatsResponseOut"
                 }
               }
             },
@@ -5354,7 +5468,6 @@
     },
     "/api/mail/sync/intents": {
       "post": {
-        "description": "The single sync entry point: one intent, one plan, one observable unit.",
         "operationId": "api_create_sync_intent_api_mail_sync_intents_post",
         "requestBody": {
           "content": {
@@ -5520,7 +5633,6 @@
     },
     "/api/mail/translation/limits": {
       "get": {
-        "description": "Effective server-side segment, character and timeout budget for the SPA.",
         "operationId": "api_translation_limits_api_mail_translation_limits_get",
         "responses": {
           "200": {

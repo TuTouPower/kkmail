@@ -28,7 +28,6 @@ from mail_core.mail.storage.models import (
     AccountGroup,
     Folder,
     SyncCheckpoint,
-    SyncExecution,
     SyncPlan,
     SyncTarget,
     WorkerJob,

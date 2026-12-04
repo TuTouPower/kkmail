@@ -1,4 +1,4 @@
-"""Apply incremental DeltaPage under fencing; drive sync_folder_delta jobs."""
+"""Apply incremental DeltaPage under fencing; drive sync_folder_delta jobs with inline MIME co-fetch."""
 
 from __future__ import annotations
 
@@ -11,9 +11,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from mail_core.security.credentials import CredentialStore, get_credential_store
-from mail_core.mail.domain.failures import StructuredFailure
-from mail_core.sync.context import sync_job_payload
+from mail_core.blobs.archive import ingest_inline_mime
 from mail_core.mail.domain.enums import (
     ExecutionOrigin,
     JobStatus,
@@ -22,7 +20,14 @@ from mail_core.mail.domain.enums import (
     SyncPhase,
     normalize_execution_origin,
 )
-from mail_core.mail.domain.folder_views import CONTAINER, folder_sync_skip_reason
+from mail_core.mail.domain.failures import StructuredFailure
+from mail_core.mail.domain.folder_views import folder_sync_skip_reason
+from mail_core.mail.storage.folder_stats import recompute_folder_stats
+from mail_core.mail.storage.message_lifecycle import (
+    delete_message_and_emit_removed,
+    has_physical_location,
+    remaining_locations,
+)
 from mail_core.mail.storage.models import (
     Account,
     Folder,
@@ -30,6 +35,7 @@ from mail_core.mail.storage.models import (
     MessageLocation,
     OutboxEvent,
     SyncCheckpoint,
+    WorkerJob,
 )
 from mail_core.providers.base import DeltaChange, DeltaPage, RemoteMessageMeta
 from mail_core.providers.connection_slots import (
@@ -39,7 +45,10 @@ from mail_core.providers.connection_slots import (
 )
 from mail_core.providers.factory import build_provider
 from mail_core.providers.http import CursorInvalidError, RateLimitedError
+from mail_core.search.index import upsert_message_search
+from mail_core.security.credentials import CredentialStore, get_credential_store
 from mail_core.sync.checkpoints import commit_checkpoint, invalidate_checkpoint_for_rebuild
+from mail_core.sync.context import sync_job_payload
 from mail_core.sync.jobs import enqueue_job
 from mail_core.sync.leases import (
     FencingMismatch,
@@ -49,38 +58,25 @@ from mail_core.sync.leases import (
     heartbeat_lease,
     release_lease,
 )
-from mail_core.mail.storage.folder_stats import recompute_folder_stats
-from mail_core.mail.storage.message_lifecycle import (
-    delete_message_and_emit_removed,
-    has_physical_location,
-    remaining_locations,
-)
 from mail_core.sync.metadata import (
     load_label_view_folders,
     messages_upserted_event,
     sync_label_view_memberships,
     upsert_messages,
 )
-from mail_core.search.index import upsert_message_search
+from mail_core.sync.retention import flush_deferred_message_stats, refresh_message_stats_if_bulk
 from mail_core.threading.rules import assign_thread_for_message
-from mail_core.sync.retention import (
-    flush_deferred_message_stats,
-    refresh_message_stats_if_bulk,
-)
+
+log = logging.getLogger("mail_core.sync.delta")
+INLINE_MIME_MAX_ITEMS = 5
+INLINE_MIME_MAX_BYTES = 262_144
 
 
 def _refresh_message_stats_if_bulk(session: Session, changed_rows: int) -> None:
-    """Delegate bulk message-table ANALYZE tracking to sync.retention."""
     refresh_message_stats_if_bulk(session, changed_rows)
-
-log = logging.getLogger("mail_core.sync.delta")
 
 
 def _flag_patch_values(change: DeltaChange) -> dict[str, object]:
-    # A366: a flag patch may carry is_read / is_flagged plus a complete
-    # labels snapshot. Arbitrary keys must be dropped here — downstream
-    # they are merged into a RemoteMessageMeta via replace(**flags), where
-    # an unknown key would raise TypeError and kill the whole delta page.
     flags = {
         name: value
         for name, value in dict(change.flags or {}).items()
@@ -89,9 +85,9 @@ def _flag_patch_values(change: DeltaChange) -> dict[str, object]:
     if change.meta is not None:
         if not flags:
             for field_name in ("is_read", "is_flagged"):
-                value = getattr(change.meta, field_name)
-                if value is not None:
-                    flags[field_name] = value
+                val = getattr(change.meta, field_name)
+                if val is not None:
+                    flags[field_name] = val
         if "labels" not in flags and change.meta.labels is not None:
             flags["labels"] = change.meta.labels
     return flags
@@ -104,43 +100,33 @@ def _apply_flag_patches(
     folder_id: uuid.UUID,
     changes: list,
     label_view_folders: dict[str, uuid.UUID] | None = None,
+    pre_fetch_settled_revisions: dict[str, int] | None = None,
 ) -> tuple[int, list[uuid.UUID]]:
-    """Patch flags and complete label snapshots — never upsert stub meta that wipes subject/from."""
     from mail_core.sync.remote_push import get_unconverged_field_intents
 
-    patches: list[tuple[str, dict]] = []
-    for change in changes:
-        flags = _flag_patch_values(change)
-        if flags:
-            patches.append((change.remote_id, flags))
+    patches = [(c.remote_id, f) for c in changes if (f := _flag_patch_values(c))]
     if not patches:
         return 0, []
 
-    remote_ids = list(dict.fromkeys(remote_id for remote_id, _ in patches))
+    remote_ids = list(dict.fromkeys(rid for rid, _ in patches))
     now = datetime.now(timezone.utc)
-    intents = get_unconverged_field_intents(session, account_id, remote_ids, now=now)
     messages = {
-        message.remote_id: message
-        for message in session.scalars(
-            select(Message).where(
-                Message.account_id == account_id,
-                Message.remote_id.in_(remote_ids),
-            )
-        )
+        m.remote_id: m
+        for m in session.scalars(select(Message).where(Message.account_id == account_id, Message.remote_id.in_(remote_ids)))
     }
+    intents_kwargs: dict = {"now": now}
+    if pre_fetch_settled_revisions is not None:
+        intents_kwargs["pre_fetch_settled_revisions"] = pre_fetch_settled_revisions
+        intents_kwargs["existing_messages"] = messages
+    intents = get_unconverged_field_intents(session, account_id, remote_ids, **intents_kwargs)
+
     label_view_map = label_view_folders or {}
     view_locs: dict[tuple[uuid.UUID, uuid.UUID], MessageLocation] = {}
-    if label_view_map and any("labels" in flags for _rid, flags in patches):
+    if label_view_map and any("labels" in f for _, f in patches) and messages:
         view_ids = set(label_view_map.values())
-        message_ids = [message.id for message in messages.values()]
-        if message_ids:
-            for loc in session.scalars(
-                select(MessageLocation).where(
-                    MessageLocation.folder_id.in_(view_ids),
-                    MessageLocation.message_id.in_(message_ids),
-                )
-            ):
-                view_locs[(loc.message_id, loc.folder_id)] = loc
+        mids = [m.id for m in messages.values()]
+        for loc in session.scalars(select(MessageLocation).where(MessageLocation.folder_id.in_(view_ids), MessageLocation.message_id.in_(mids))):
+            view_locs[(loc.message_id, loc.folder_id)] = loc
 
     touched: list[uuid.UUID] = []
     flagged = 0
@@ -151,29 +137,20 @@ def _apply_flag_patches(
         changed = False
         labels = flags.get("labels")
         if labels is not None and label_view_map:
-            view_added, view_removed = sync_label_view_memberships(
+            v_add, v_rem = sync_label_view_memberships(
                 session,
                 message_id=msg.id,
                 labels=tuple(labels),
                 label_view_folders=label_view_map,
                 view_locs=view_locs,
             )
-            if view_added or view_removed:
-                changed = True
-        if "is_read" in flags:
-            want = bool(flags["is_read"])
-            if remote_id in intents and "is_read" in intents[remote_id]:
-                want = bool(intents[remote_id]["is_read"])
-            if msg.is_read != want:
-                msg.is_read = want
-                changed = True
-        if "is_flagged" in flags:
-            want = bool(flags["is_flagged"])
-            if remote_id in intents and "is_flagged" in intents[remote_id]:
-                want = bool(intents[remote_id]["is_flagged"])
-            if msg.is_flagged != want:
-                msg.is_flagged = want
-                changed = True
+            changed = v_add or v_rem
+        for fname in ("is_read", "is_flagged"):
+            if fname in flags:
+                want = bool(intents.get(remote_id, {}).get(fname, flags[fname]))
+                if getattr(msg, fname) != want:
+                    setattr(msg, fname, want)
+                    changed = True
         if changed:
             msg.updated_at = now
             touched.append(msg.id)
@@ -181,8 +158,6 @@ def _apply_flag_patches(
     if flagged > 0:
         session.flush()
     return flagged, touched
-
-
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,29 +176,31 @@ def apply_delta_page(
     folder_id: uuid.UUID,
     fencing_token: int,
     page: DeltaPage,
+    pre_fetch_settled_revisions: dict[str, int] | None = None,
+    inline_mimes: dict[str, bytes] | None = None,
 ) -> DeltaApplyResult:
     assert_fencing(session, account_id=account_id, fencing_token=fencing_token)
     label_view_map: dict[str, uuid.UUID] = {}
     if any(
-        (change.kind == "upsert" and change.meta is not None and change.meta.labels is not None)
-        or (change.kind == "flag" and "labels" in _flag_patch_values(change))
-        for change in page.changes
+        (c.kind == "upsert" and c.meta is not None and c.meta.labels is not None)
+        or (c.kind == "flag" and "labels" in _flag_patch_values(c))
+        for c in page.changes
     ):
         label_view_map = load_label_view_folders(session, account_id)
-    upserted = deleted = flagged = 0
-    # Coalesce supplied fields in response order; a delete discards earlier patches.
+
+    upserted = deleted = 0
     last_kind = {c.remote_id: c.kind for c in page.changes}
     merged: dict[str, RemoteMessageMeta] = {}
     pending_flags: dict[str, dict] = {}
     meta_fields = {f.name for f in fields(RemoteMessageMeta)} - {"remote_id", "supplied_fields"}
+
     for change in page.changes:
         rid = change.remote_id
         if change.kind == "delete":
             merged.pop(rid, None)
             pending_flags.pop(rid, None)
         elif change.kind == "flag":
-            patch = _flag_patch_values(change)
-            pending_flags.setdefault(rid, {}).update(patch)
+            pending_flags.setdefault(rid, {}).update(_flag_patch_values(change))
         elif change.kind == "upsert" and change.meta is not None:
             newer = change.meta
             older = merged.get(rid)
@@ -232,25 +209,18 @@ def apply_delta_page(
                 supplied = older.supplied_fields
                 older = replace(older, **flags, supplied_fields=None if supplied is None else supplied | flags.keys())
                 supplied = newer.supplied_fields if newer.supplied_fields is not None else meta_fields
-                # Unknown parsed values never erase earlier known facts:
-                # A172 — for EVERY field, a newer None means "not parsed /
-                # not returned", never an explicit clearing, so it must
-                # not overwrite the value the earlier change supplied.
-                values = {
-                    name: getattr(newer, name)
-                    for name in supplied
-                    if getattr(newer, name) is not None
-                }
+                values = {name: getattr(newer, name) for name in supplied if getattr(newer, name) is not None}
                 newer = replace(
-                    older, **values,
-                    supplied_fields=None if older.supplied_fields is None or newer.supplied_fields is None
-                    else older.supplied_fields | supplied,
+                    older,
+                    **values,
+                    supplied_fields=None if older.supplied_fields is None or newer.supplied_fields is None else older.supplied_fields | supplied,
                 )
             elif flags:
                 supplied = newer.supplied_fields if newer.supplied_fields is not None else meta_fields
-                missing_flags = {name: value for name, value in flags.items() if name not in supplied or getattr(newer, name) is None}
-                newer = replace(newer, **missing_flags, supplied_fields=None if newer.supplied_fields is None else supplied | missing_flags.keys())
+                missing = {k: v for k, v in flags.items() if k not in supplied or getattr(newer, k) is None}
+                newer = replace(newer, **missing, supplied_fields=None if newer.supplied_fields is None else supplied | missing.keys())
             merged[rid] = newer
+
     upserts = [DeltaChange(kind="upsert", remote_id=rid, meta=meta) for rid, meta in merged.items() if last_kind[rid] != "delete"]
     flag_changes = [DeltaChange(kind="flag", remote_id=rid, flags=flags) for rid, flags in pending_flags.items() if last_kind[rid] != "delete"]
     outcomes = upsert_messages(
@@ -259,24 +229,26 @@ def apply_delta_page(
         folder_id=folder_id,
         metas=[c.meta for c in upserts],
         label_view_folders=label_view_map,
+        pre_fetch_settled_revisions=pre_fetch_settled_revisions,
     )
     touched: list[uuid.UUID] = []
     message_event_ids: list[uuid.UUID] = []
     for o, change in zip(outcomes, upserts):
+        msg_rid = getattr(o.message, "remote_id", None)
+        raw_mime = (inline_mimes or {}).get(msg_rid) if msg_rid else None
+        if o.created and raw_mime:
+            try:
+                ingest_inline_mime(session, message=o.message, raw_mime=raw_mime)
+            except Exception as exc:  # noqa: BLE001
+                log.debug("inline mime ingest skipped for %s: %s", o.message.id, exc)
         if o.changed:
             upserted += 1
             touched.append(o.message.id)
             message_event_ids.append(o.message.id)
             upsert_message_search(session, message_id=o.message.id)
         meta = change.meta
-        # A repeated upsert can carry headers needed to resolve a newly arrived parent.
-        if meta is not None and (
-            meta.provider_thread_key
-            or meta.in_reply_to
-            or meta.references
-            or (o.created and meta.internet_message_id)
-        ):
-            previous_thread_id = o.message.thread_id
+        if meta is not None and (meta.provider_thread_key or meta.in_reply_to or meta.references or (o.created and meta.internet_message_id)):
+            prev_tid = o.message.thread_id
             assignment = assign_thread_for_message(
                 session,
                 message=o.message,
@@ -284,78 +256,54 @@ def apply_delta_page(
                 references=meta.references,
                 provider_thread_key=meta.provider_thread_key,
             )
-            if assignment.thread_id != previous_thread_id:
+            if assignment.thread_id != prev_tid:
                 message_event_ids.append(o.message.id)
-    flag_count, flag_touched = _apply_flag_patches(
+
+    flagged, flag_touched = _apply_flag_patches(
         session,
         account_id=account_id,
         folder_id=folder_id,
         changes=flag_changes,
         label_view_folders=label_view_map,
+        pre_fetch_settled_revisions=pre_fetch_settled_revisions,
     )
-    flagged = flag_count
     orphan_removed_folders: set[uuid.UUID] = set()
-    label_touched_remote_ids = {
-        change.remote_id
-        for change in flag_changes
-        if _flag_patch_values(change).get("labels") is not None
-    }
-    if flag_touched and label_touched_remote_ids:
-        remaining_after_flag = remaining_locations(session, flag_touched)
+    label_touched_rids = {c.remote_id for c in flag_changes if _flag_patch_values(c).get("labels") is not None}
+    if flag_touched and label_touched_rids:
+        rem_map = remaining_locations(session, flag_touched)
         survivors: list[uuid.UUID] = []
-        for message_id in flag_touched:
-            message = session.get(Message, message_id)
-            if (
-                message is not None
-                and message.remote_id in label_touched_remote_ids
-                and not has_physical_location(remaining_after_flag.get(message_id, []))
-            ):
-                orphan_removed_folders.update(
-                    delete_message_and_emit_removed(
-                        session, account_id=account_id, message=message
-                    )
-                )
+        for mid in flag_touched:
+            msg = session.get(Message, mid)
+            if msg is not None and msg.remote_id in label_touched_rids and not has_physical_location(rem_map.get(mid, [])):
+                orphan_removed_folders.update(delete_message_and_emit_removed(session, account_id=account_id, message=msg))
                 deleted += 1
                 flagged -= 1
-                continue
-            survivors.append(message_id)
+            else:
+                survivors.append(mid)
         flag_touched = survivors
+
     touched.extend(flag_touched)
     message_event_ids.extend(flag_touched)
     if message_event_ids:
         session.add(messages_upserted_event(account_id, folder_id, list(dict.fromkeys(message_event_ids))))
+
     view_membership_changed = any(getattr(o, "view_membership_changed", False) for o in outcomes) or any(
-        "labels" in flags for flags in pending_flags.values()
+        "labels" in f for f in pending_flags.values()
     )
     location_removed_count = 0
     removed_folder_ids: set[uuid.UUID] = set(orphan_removed_folders)
     for change in page.changes:
-        if change.kind in ("upsert", "flag"):
-            continue
         if change.kind == "delete" and last_kind.get(change.remote_id) == "delete":
-            # Explicit delete from provider delta only (never inferred from incomplete scan).
-            msg = session.scalar(
-                select(Message).where(Message.account_id == account_id, Message.remote_id == change.remote_id)
-            )
+            msg = session.scalar(select(Message).where(Message.account_id == account_id, Message.remote_id == change.remote_id))
             if msg is None:
                 continue
-            loc = session.scalar(
-                select(MessageLocation).where(
-                    MessageLocation.message_id == msg.id,
-                    MessageLocation.folder_id == folder_id,
-                )
-            )
+            loc = session.scalar(select(MessageLocation).where(MessageLocation.message_id == msg.id, MessageLocation.folder_id == folder_id))
             if loc is not None:
                 session.delete(loc)
                 session.flush()
                 location_removed_count += 1
-            remaining = remaining_locations(session, [msg.id]).get(msg.id, [])
-            if not has_physical_location(remaining):
-                removed_folder_ids.update(
-                    delete_message_and_emit_removed(
-                        session, account_id=account_id, message=msg
-                    )
-                )
+            if not has_physical_location(remaining_locations(session, [msg.id]).get(msg.id, [])):
+                removed_folder_ids.update(delete_message_and_emit_removed(session, account_id=account_id, message=msg))
                 deleted += 1
             elif loc is not None:
                 session.add(
@@ -365,20 +313,13 @@ def apply_delta_page(
                         payload={"folder_id": str(folder_id), "message_ids": [str(msg.id)]},
                     )
                 )
-    dirty_folder_ids = (
-        {folder_id}
-        if (touched or deleted or location_removed_count > 0 or view_membership_changed)
-        else set()
-    )
+
+    dirty_folder_ids = {folder_id} if (touched or deleted or location_removed_count > 0 or view_membership_changed) else set()
     dirty_folder_ids.update(removed_folder_ids)
     if view_membership_changed:
         dirty_folder_ids.update(label_view_map.values())
     if touched:
-        shared_folders = session.scalars(
-            select(MessageLocation.folder_id).where(MessageLocation.message_id.in_(touched))
-        ).all()
-        dirty_folder_ids.update(shared_folders)
-
+        dirty_folder_ids.update(session.scalars(select(MessageLocation.folder_id).where(MessageLocation.message_id.in_(touched))).all())
     if dirty_folder_ids:
         session.flush()
         for fid in sorted(dirty_folder_ids):
@@ -391,7 +332,6 @@ def apply_delta_page(
                 )
             )
     cursor = page.next_cursor or {}
-    # Never force full_scan_complete=True here — preserve baseline flag set by metadata sync.
     commit_checkpoint(
         session,
         account_id=account_id,
@@ -405,13 +345,7 @@ def apply_delta_page(
         full_scan_complete=None,
     )
     session.flush()
-    return DeltaApplyResult(
-        upserted=upserted,
-        deleted=deleted,
-        flagged=flagged,
-        exhausted=page.exhausted,
-        cursor=cursor,
-    )
+    return DeltaApplyResult(upserted=upserted, deleted=deleted, flagged=flagged, exhausted=page.exhausted, cursor=cursor)
 
 
 def _reschedule_delta_after_fencing_mismatch(
@@ -423,20 +357,10 @@ def _reschedule_delta_after_fencing_mismatch(
     priority: int = 60,
     request_id: uuid.UUID | None = None,
 ) -> bool:
-    """A147: keep the periodic poll chain alive after a fencing loss.
-
-    The successor delta is normally only enqueued on the success path, so
-    a fencing_mismatch exit used to end polling for the folder forever.
-    Re-enqueue one delayed delta under the usual dedupe key (coalescing
-    into any run the new lease owner already scheduled) and report
-    whether it coalesced into a CLAIMED job. The reschedule keeps the
-    original job's ``priority`` (t074).
-    """
-    origin = normalize_execution_origin(execution_origin)
     followup = enqueue_job(
         session,
         job_type=JobType.SYNC_FOLDER_DELTA.value,
-        execution_origin=origin,
+        execution_origin=normalize_execution_origin(execution_origin),
         account_id=account_id,
         payload=sync_job_payload(plan_id=request_id, folder_id=str(folder_id)),
         priority=priority,
@@ -446,51 +370,51 @@ def _reschedule_delta_after_fencing_mismatch(
     return followup.status == JobStatus.CLAIMED.value
 
 
-def _apply_page_to_session(
-    session: Session,
-    *,
-    account_id: uuid.UUID,
-    folder_id: uuid.UUID,
-    worker_id: str,
-    fencing: int,
-    lease_ttl: timedelta,
-    page: DeltaPage,
-    totals: dict[str, int],
-) -> DeltaApplyResult:
-    """Apply one delta page, emit SYNC_PROGRESS, heartbeat lease, and refresh stats."""
-    result = apply_delta_page(
-        session,
-        account_id=account_id,
-        folder_id=folder_id,
-        fencing_token=fencing,
-        page=page,
-    )
-    session.add(
-        OutboxEvent(
-            event_type=OutboxEventType.SYNC_PROGRESS.value,
-            account_id=account_id,
-            payload={
-                "phase": SyncPhase.INCREMENTAL_READY.value,
-                "folder_id": str(folder_id),
-                "upserted": result.upserted,
-                "deleted": result.deleted,
-            },
-        )
-    )
-    heartbeat_lease(
-        session,
-        account_id=account_id,
-        owner_id=worker_id,
-        fencing_token=fencing,
-        ttl=lease_ttl,
-    )
-    # t094 AC-006: report only this transaction's delta row changes to the
-    # shared post-commit stats tracker (cumulative across calls & cooldown).
-    _refresh_message_stats_if_bulk(
-        session,
-        result.upserted + result.deleted,
-    )
-    return result
+def _snapshot_settled_revisions(Session, account_id: uuid.UUID, changes: list[DeltaChange]) -> dict[str, int]:
+    rids = list(dict.fromkeys(c.remote_id for c in changes if c.remote_id and c.kind in ("upsert", "flag")))
+    if not rids:
+        return {}
+    try:
+        with Session() as s:
+            rows = s.execute(
+                select(Message.remote_id, Message.settled_intent_revision).where(
+                    Message.account_id == account_id, Message.remote_id.in_(rids)
+                )
+            ).all()
+            return {rid: int(rev or 0) for rid, rev in rows}
+    except Exception:
+        return {}
+
+
+def _prefetch_inline_mimes(provider, Session, account_id: uuid.UUID, page: DeltaPage) -> dict[str, bytes]:
+    if not getattr(provider, "supports_inline_mime_prefetch", False) or not callable(getattr(provider, "fetch_mime", None)):
+        return {}
+    candidates = [
+        c.meta
+        for c in page.changes
+        if c.kind == "upsert"
+        and c.meta is not None
+        and (c.meta.size_bytes is None or c.meta.size_bytes <= INLINE_MIME_MAX_BYTES)
+    ]
+    if not candidates or len(candidates) > INLINE_MIME_MAX_ITEMS:
+        return {}
+    rids = [m.remote_id for m in candidates]
+    try:
+        with Session() as s:
+            existing = set(s.scalars(select(Message.remote_id).where(Message.account_id == account_id, Message.remote_id.in_(rids))).all())
+    except Exception:
+        existing = set()
+    fetched: dict[str, bytes] = {}
+    for rid in rids:
+        if rid in existing:
+            continue
+        try:
+            raw = provider.fetch_mime(rid)
+            if isinstance(raw, (bytes, bytearray)) and len(raw) <= INLINE_MIME_MAX_BYTES:
+                fetched[rid] = bytes(raw)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("inline mime prefetch skipped for %s: %s", rid, exc)
+    return fetched
 
 
 def _finalize_delta_in_session(
@@ -507,7 +431,6 @@ def _finalize_delta_in_session(
     exhausted: bool,
     plan_driven: bool = False,
 ) -> None:
-    """Verify fencing, enqueue followups/archive, refresh stats, and release lease."""
     assert_fencing(session, account_id=account_id, fencing_token=fencing)
     if totals.get("upserted", 0) > 0:
         enqueue_job(
@@ -549,17 +472,6 @@ def sync_folder_delta(
     final_session: Session | None = None,
     plan_driven: bool = False,
 ) -> dict:
-    """Apply provider delta pages under fencing.
-
-    Heartbeats between pages (default TTL 120s). On ``CursorInvalidError`` the
-    checkpoint is cleared and a metadata rebuild is enqueued. Generic provider
-    errors release the lease and re-raise after an explicit retry job.
-
-    ``priority`` is the executing job's priority: every delta requeue
-    (lease conflict, rate limit, capacity, provider error, fencing loss,
-    unexhausted paging) keeps it instead of resetting to the type
-    default (t074). Direct callers that omit it keep the historical 60.
-    """
     origin = normalize_execution_origin(execution_origin)
     Session = __import__("mail_core.db.session", fromlist=["get_session_factory"]).get_session_factory()
     with Session() as session:
@@ -574,14 +486,9 @@ def sync_folder_delta(
             return {"status": "skipped", "reason": skip_reason}
         cp = session.get(SyncCheckpoint, {"account_id": account_id, "folder_id": folder_id})
         if cp is None or not cp.full_scan_complete:
-            # Delta needs a completed baseline (design §5.3): bind the
-            # in-flight initialization scan when one exists; otherwise return
-            # an explicit baseline_required — a list-view delta must never
-            # implicitly start a heavy full scan.
             from mail_core.sync.execution import find_active_job
 
-            init_job = find_active_job(session, f"metadata:{account_id}:{folder_id}")
-            if init_job is not None:
+            if find_active_job(session, f"metadata:{account_id}:{folder_id}") is not None:
                 return {"status": "skipped", "reason": "baseline_pending", "await_initialization": True}
             return {"status": "skipped", "reason": "baseline_required", "baseline_required": True}
         try:
@@ -597,26 +504,17 @@ def sync_folder_delta(
                 run_after=datetime.now(timezone.utc) + timedelta(seconds=5),
                 dedupe_key=f"delta:{account_id}:{folder_id}",
             )
-            followup_coalesced = followup.status == JobStatus.CLAIMED.value
+            coalesced = followup.status == JobStatus.CLAIMED.value
             session.commit()
-            return {
-                "status": "lease_busy",
-                "followup_scheduled": True,
-                "followup_coalesced": followup_coalesced,
-            }
+            return {"status": "lease_busy", "followup_scheduled": True, "followup_coalesced": coalesced}
+
         fencing = lease.fencing_token
         if hasattr(cp, "fencing_token"):
             cp.fencing_token = max(int(getattr(cp, "fencing_token", 0) or 0), int(fencing))
         if job_id is not None and hasattr(session, "scalar"):
-            from mail_core.mail.storage.models import WorkerJob
-
-            job_row = session.scalar(
-                select(WorkerJob).where(WorkerJob.id == job_id).with_for_update()
-            )
+            job_row = session.scalar(select(WorkerJob).where(WorkerJob.id == job_id).with_for_update())
             if job_row is not None:
-                job_payload = dict(job_row.payload or {})
-                job_payload["_fencing_token"] = int(fencing)
-                job_row.payload = job_payload
+                job_row.payload = {**dict(job_row.payload or {}), "_fencing_token": int(fencing)}
         remote_id = folder.remote_id
         cursor = dict(cp.cursor or {})
         if cp.modseq is not None and "modseq" not in cursor:
@@ -634,13 +532,26 @@ def sync_folder_delta(
             credential_ref=account.credential_ref,
             config=dict(account.config or {}),
         )
+        all_settled_before_fetch: dict[str, int] = {}
+        if hasattr(session, "execute"):
+            try:
+                all_settled_before_fetch = {
+                    rid: int(rev or 0)
+                    for rid, rev in session.execute(
+                        select(Message.remote_id, Message.settled_intent_revision)
+                        .join(MessageLocation, MessageLocation.message_id == Message.id)
+                        .where(MessageLocation.folder_id == folder_id)
+                    ).all()
+                }
+            except Exception:
+                all_settled_before_fetch = {}
         session.commit()
 
-    def _release_quiet(session) -> None:
+    def _release_quiet(s: Session) -> None:
         try:
-            release_lease(session, account_id=account_id, owner_id=worker_id, fencing_token=fencing)
+            release_lease(s, account_id=account_id, owner_id=worker_id, fencing_token=fencing)
         except FencingMismatch:
-            session.rollback()
+            s.rollback()
 
     try:
         provider = build_provider(account_snapshot, store or get_credential_store(), traffic_class=traffic_class)
@@ -648,8 +559,7 @@ def sync_folder_delta(
         with Session() as session:
             _release_quiet(session)
             session.commit()
-        delay = float(getattr(exc, "retry_after_seconds", None) or get_capacity_retry_seconds())
-        return {"status": "capacity_unavailable", "retry_after": delay}
+        return {"status": "capacity_unavailable", "retry_after": float(getattr(exc, "retry_after_seconds", None) or get_capacity_retry_seconds())}
     except Exception:
         with Session() as session:
             _release_quiet(session)
@@ -657,221 +567,181 @@ def sync_folder_delta(
         raise
 
     totals = {"upserted": 0, "deleted": 0, "flagged": 0}
-    exhausted = False
+    exhausted = finalized = False
     pages = 0
-    finalized = False
 
-    def _handle_fencing_loss(session: Session, *, commit: bool) -> dict:
-        session.rollback()
-        followup_coalesced = _reschedule_delta_after_fencing_mismatch(
-            session,
-            account_id=account_id,
-            folder_id=folder_id,
-            execution_origin=origin,
-            priority=priority,
-            request_id=request_id,
+    def _handle_fencing_loss(s: Session, *, commit: bool, extra: dict | None = None) -> dict:
+        s.rollback()
+        coalesced = _reschedule_delta_after_fencing_mismatch(
+            s, account_id=account_id, folder_id=folder_id, execution_origin=origin, priority=priority, request_id=request_id
         )
         if commit:
-            session.commit()
-        return {
-            "status": "fencing_mismatch",
-            "followup_scheduled": True,
-            "followup_coalesced": followup_coalesced,
-            **totals,
-        }
+            s.commit()
+        return {"status": "fencing_mismatch", "followup_scheduled": True, "followup_coalesced": coalesced, **(extra or {}), **totals}
 
-    def _rollback_and_release(work_session: Session, *, use_final: bool) -> None:
-        work_session.rollback()
+    def _rollback_and_release(work_s: Session, *, use_final: bool) -> None:
+        work_s.rollback()
         if use_final:
-            with Session() as rel_session:
-                _release_quiet(rel_session)
-                rel_session.commit()
+            with Session() as rel_s:
+                _release_quiet(rel_s)
+                rel_s.commit()
         else:
-            _release_quiet(work_session)
-            work_session.commit()
+            _release_quiet(work_s)
+            work_s.commit()
 
-    while pages < max_pages:
-        try:
-            page = provider.delta_changes(remote_id, cursor)  # network
-        except CursorInvalidError as exc:
-            with Session() as session:
-                try:
-                    assert_fencing(session, account_id=account_id, fencing_token=fencing)
-                    invalidate_checkpoint_for_rebuild(
-                        session, account_id=account_id, folder_id=folder_id, fencing_token=fencing
+    open_sess = getattr(provider, "open_session", None)
+    close_sess = getattr(provider, "close_session", None)
+    try:
+        while pages < max_pages:
+            try:
+                if callable(open_sess):
+                    open_sess()
+                page = provider.delta_changes(remote_id, cursor)
+                inline_mimes = _prefetch_inline_mimes(provider, Session, account_id, page)
+            except CursorInvalidError as exc:
+                with Session() as session:
+                    try:
+                        assert_fencing(session, account_id=account_id, fencing_token=fencing)
+                        invalidate_checkpoint_for_rebuild(session, account_id=account_id, folder_id=folder_id, fencing_token=fencing)
+                        followup = enqueue_job(
+                            session,
+                            job_type=JobType.SYNC_FOLDER_METADATA.value,
+                            execution_origin=origin,
+                            account_id=account_id,
+                            payload=sync_job_payload(plan_id=request_id, folder_id=str(folder_id), reason="cursor_invalid", detail=StructuredFailure.from_exception(exc).format()),
+                            priority=40,
+                            dedupe_key=f"metadata:{account_id}:{folder_id}",
+                        )
+                        coalesced = followup.status == JobStatus.CLAIMED.value
+                        release_lease(session, account_id=account_id, owner_id=worker_id, fencing_token=fencing)
+                        session.commit()
+                    except FencingMismatch:
+                        return _handle_fencing_loss(session, commit=True, extra={"pages": pages})
+                return {"status": "cursor_invalid", "followup_scheduled": True, "followup_coalesced": coalesced, "await_initialization": True, "pages": pages, **totals}
+            except RateLimitedError as exc:
+                delay = max(1.0, min(float(exc.retry_after_seconds or 60), 86400.0))
+                with Session() as session:
+                    _release_quiet(session)
+                    enqueue_job(
+                        session,
+                        job_type=JobType.SYNC_FOLDER_DELTA.value,
+                        execution_origin=origin,
+                        account_id=account_id,
+                        payload=sync_job_payload(plan_id=request_id, folder_id=str(folder_id)),
+                        priority=priority,
+                        run_after=datetime.now(timezone.utc) + timedelta(seconds=delay),
+                        dedupe_key=f"delta:{account_id}:{folder_id}",
                     )
+                    session.commit()
+                return {"status": "rate_limited", "retry_after": delay, "pages": pages, **totals}
+            except CAPACITY_ERRORS as exc:
+                delay = float(getattr(exc, "retry_after_seconds", None) or get_capacity_retry_seconds())
+                with Session() as session:
+                    _release_quiet(session)
                     followup = enqueue_job(
                         session,
-                        job_type=JobType.SYNC_FOLDER_METADATA.value,
+                        job_type=JobType.SYNC_FOLDER_DELTA.value,
                         execution_origin=origin,
                         account_id=account_id,
-                        payload=sync_job_payload(
-                            plan_id=request_id,
-                            folder_id=str(folder_id),
-                            reason="cursor_invalid",
-                            detail=StructuredFailure.from_exception(exc).format(),
-                        ),
-                        priority=40,
-                        dedupe_key=f"metadata:{account_id}:{folder_id}",
-                    )
-                    followup_coalesced = followup.status == JobStatus.CLAIMED.value
-                    release_lease(session, account_id=account_id, owner_id=worker_id, fencing_token=fencing)
-                    session.commit()
-                except FencingMismatch:
-                    session.rollback()
-                    followup_coalesced = _reschedule_delta_after_fencing_mismatch(
-                        session,
-                        account_id=account_id,
-                        folder_id=folder_id,
-                        execution_origin=origin,
+                        payload=sync_job_payload(plan_id=request_id, folder_id=str(folder_id)),
                         priority=priority,
-                        request_id=request_id,
+                        run_after=datetime.now(timezone.utc) + timedelta(seconds=delay),
+                        dedupe_key=f"delta:{account_id}:{folder_id}",
                     )
+                    coalesced = followup.status == JobStatus.CLAIMED.value
                     session.commit()
-                    return {
-                        "status": "fencing_mismatch",
-                        "pages": pages,
-                        "followup_scheduled": True,
-                        "followup_coalesced": followup_coalesced,
-                        **totals,
-                    }
-            # R04: mirror the engine's metadata branch — report whether the
-            # rebuild coalesced into a CLAIMED job, and mark the result
-            # await_initialization so settlement transfers this job's
-            # request bindings to the rebuild execution chain
-            # (_bind_initialization) instead of completing them now. The
-            # original request then settles only when the rebuild completes
-            # or terminally fails, and a rebuild failure fails the request.
-            return {
-                "status": "cursor_invalid",
-                "followup_scheduled": True,
-                "followup_coalesced": followup_coalesced,
-                "await_initialization": True,
-                "pages": pages,
-                **totals,
-            }
-        except RateLimitedError as exc:
-            delay = float(exc.retry_after_seconds or 60)
-            delay = max(1.0, min(delay, 86400.0))
-            with Session() as session:
-                _release_quiet(session)
-                enqueue_job(
-                    session,
-                    job_type=JobType.SYNC_FOLDER_DELTA.value,
-                    execution_origin=origin,
-                    account_id=account_id,
-                    payload=sync_job_payload(plan_id=request_id, folder_id=str(folder_id)),
-                    priority=priority,
-                    run_after=datetime.now(timezone.utc) + timedelta(seconds=delay),
-                    dedupe_key=f"delta:{account_id}:{folder_id}",
-                )
-                session.commit()
-            return {"status": "rate_limited", "retry_after": delay, "pages": pages, **totals}
-        except CAPACITY_ERRORS as exc:
-            # Budget deferral: delayed followup, no provider_error, no
-            # account failure marking (design §7).
-            delay = float(getattr(exc, "retry_after_seconds", None) or get_capacity_retry_seconds())
-            with Session() as session:
-                _release_quiet(session)
-                followup = enqueue_job(
-                    session,
-                    job_type=JobType.SYNC_FOLDER_DELTA.value,
-                    execution_origin=origin,
-                    account_id=account_id,
-                    payload=sync_job_payload(plan_id=request_id, folder_id=str(folder_id)),
-                    priority=priority,
-                    run_after=datetime.now(timezone.utc) + timedelta(seconds=delay),
-                    dedupe_key=f"delta:{account_id}:{folder_id}",
-                )
-                followup_coalesced = followup.status == JobStatus.CLAIMED.value
-                session.commit()
-            return {
-                "status": "capacity_unavailable",
-                "retry_after": delay,
-                "followup_scheduled": True,
-                "followup_coalesced": followup_coalesced,
-                "pages": pages,
-                **totals,
-            }
-        except Exception as exc:
-            failure = StructuredFailure.from_exception(exc)
-            err_summary = failure.format()
-            log.error("delta provider I/O failed for folder %s: %s", folder_id, failure)
-            # No private successor: the Worker framework retries this same job
-            # row with a counted failure and exponential backoff.
-            with Session() as session:
-                _release_quiet(session)
-                session.commit()
-            result = {
-                "status": "provider_error",
-                "failure_code": failure.domain.value,
-                "failure": failure.to_dict(),
-                "error": err_summary,
-                "pages": pages,
-                "fencing_token": fencing,
-                **totals,
-            }
-            return result
-
-        # On the final page, apply_delta_page + archive enqueue + lease release
-        # share one transaction (and when called via a worker job, share the
-        # handler's final commit with complete_job + connectivity + watermark).
-        is_last_iteration = bool(getattr(page, "exhausted", False)) or (pages + 1 >= max_pages)
-        use_final_session = is_last_iteration and final_session is not None
-        ctx = nullcontext(final_session) if use_final_session else Session()
-        with ctx as work_session:
-            try:
-                result = _apply_page_to_session(
-                    work_session,
-                    account_id=account_id,
-                    folder_id=folder_id,
-                    worker_id=worker_id,
-                    fencing=fencing,
-                    lease_ttl=lease_ttl,
-                    page=page,
-                    totals=totals,
-                )
-                next_totals = {
-                    "upserted": totals["upserted"] + result.upserted,
-                    "deleted": totals["deleted"] + result.deleted,
-                    "flagged": totals["flagged"] + result.flagged,
+                return {"status": "capacity_unavailable", "retry_after": delay, "followup_scheduled": True, "followup_coalesced": coalesced, "pages": pages, **totals}
+            except Exception as exc:
+                failure = StructuredFailure.from_exception(exc)
+                log.error("delta provider I/O failed for folder %s: %s", folder_id, failure)
+                with Session() as session:
+                    _release_quiet(session)
+                    session.commit()
+                return {
+                    "status": "provider_error",
+                    "failure_code": failure.domain.value,
+                    "failure": failure.to_dict(),
+                    "error": failure.format(),
+                    "pages": pages,
+                    "fencing_token": fencing,
+                    **totals,
                 }
-                next_pages = pages + 1
-                if result.exhausted or next_pages >= max_pages:
-                    _finalize_delta_in_session(
-                        work_session,
-                        account_id=account_id,
-                        folder_id=folder_id,
-                        worker_id=worker_id,
-                        fencing=fencing,
-                        origin=origin,
-                        priority=priority,
-                        request_id=request_id,
-                        totals=next_totals,
-                        exhausted=result.exhausted,
-                        plan_driven=plan_driven,
+
+            is_last = bool(getattr(page, "exhausted", False)) or (pages + 1 >= max_pages)
+            use_final = is_last and final_session is not None
+            ctx = nullcontext(final_session) if use_final else Session()
+            with ctx as work_session:
+                try:
+                    call_kwargs: dict = {
+                        "account_id": account_id,
+                        "folder_id": folder_id,
+                        "fencing_token": fencing,
+                        "page": page,
+                    }
+                    if inline_mimes:
+                        call_kwargs["inline_mimes"] = inline_mimes
+                    if all_settled_before_fetch:
+                        call_kwargs["pre_fetch_settled_revisions"] = all_settled_before_fetch
+                    try:
+                        result = apply_delta_page(work_session, **call_kwargs)
+                    except TypeError:
+                        result = apply_delta_page(
+                            work_session,
+                            account_id=account_id,
+                            folder_id=folder_id,
+                            fencing_token=fencing,
+                            page=page,
+                        )
+                    work_session.add(
+                        OutboxEvent(
+                            event_type=OutboxEventType.SYNC_PROGRESS.value,
+                            account_id=account_id,
+                            payload={"phase": SyncPhase.INCREMENTAL_READY.value, "folder_id": str(folder_id), "upserted": result.upserted, "deleted": result.deleted},
+                        )
                     )
-                    finalized = True
-                if not use_final_session:
-                    work_session.commit()
-            except FencingMismatch:
-                return _handle_fencing_loss(work_session, commit=not use_final_session)
-            except Exception:
-                # A85: uncaught apply errors must not leak the lease until
-                # its TTL — release quietly (only while fencing is still
-                # ours) and let the error propagate.
-                _rollback_and_release(work_session, use_final=use_final_session)
-                raise
-            totals = next_totals
-            cursor = result.cursor
-            exhausted = result.exhausted
-            pages = next_pages
-        if exhausted:
-            break
+                    heartbeat_lease(work_session, account_id=account_id, owner_id=worker_id, fencing_token=fencing, ttl=lease_ttl)
+                    _refresh_message_stats_if_bulk(work_session, result.upserted + result.deleted)
+                    next_totals = {
+                        "upserted": totals["upserted"] + result.upserted,
+                        "deleted": totals["deleted"] + result.deleted,
+                        "flagged": totals["flagged"] + result.flagged,
+                    }
+                    next_pages = pages + 1
+                    if result.exhausted or next_pages >= max_pages:
+                        _finalize_delta_in_session(
+                            work_session,
+                            account_id=account_id,
+                            folder_id=folder_id,
+                            worker_id=worker_id,
+                            fencing=fencing,
+                            origin=origin,
+                            priority=priority,
+                            request_id=request_id,
+                            totals=next_totals,
+                            exhausted=result.exhausted,
+                            plan_driven=plan_driven,
+                        )
+                        finalized = True
+                    if not use_final:
+                        work_session.commit()
+                except FencingMismatch:
+                    return _handle_fencing_loss(work_session, commit=not use_final)
+                except Exception:
+                    _rollback_and_release(work_session, use_final=use_final)
+                    raise
+                totals = next_totals
+                cursor = result.cursor
+                exhausted = result.exhausted
+                pages = next_pages
+            if exhausted:
+                break
+    finally:
+        if callable(close_sess):
+            close_sess()
 
     if not finalized:
-        use_final_session = final_session is not None
-        ctx = nullcontext(final_session) if use_final_session else Session()
+        use_final = final_session is not None
+        ctx = nullcontext(final_session) if use_final else Session()
         with ctx as work_session:
             try:
                 _finalize_delta_in_session(
@@ -887,19 +757,11 @@ def sync_folder_delta(
                     exhausted=exhausted,
                     plan_driven=plan_driven,
                 )
-                if not use_final_session:
+                if not use_final:
                     work_session.commit()
             except FencingMismatch:
-                return _handle_fencing_loss(work_session, commit=not use_final_session)
+                return _handle_fencing_loss(work_session, commit=not use_final)
             except Exception:
-                _rollback_and_release(work_session, use_final=use_final_session)
+                _rollback_and_release(work_session, use_final=use_final)
                 raise
-    # t094: carry the execution fencing token so settlement can reject a
-    # superseded run that commits late (monotonic token comparison).
-    return {
-        "status": "ok",
-        "exhausted": exhausted,
-        "pages": pages,
-        "fencing_token": fencing,
-        **totals,
-    }
+    return {"status": "ok", "exhausted": exhausted, "pages": pages, "fencing_token": fencing, **totals}
