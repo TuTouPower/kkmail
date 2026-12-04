@@ -594,11 +594,59 @@ function testVendorBinDirDefault() {
   assert.ok(d.includes(`${path.sep}vendor${path.sep}pgsql${path.sep}bin`))
 }
 
+function testHealStalePostmasterPidIdentityChecks() {
+  const { healStalePostmasterPid } = require('./postgresManager')
+  const pgData = fs.mkdtempSync(path.join(os.tmpdir(), 'kkmail-pg-heal-'))
+  const pidFile = path.join(pgData, 'postmaster.pid')
+  try {
+    // 1. Dead PID -> unlinked
+    fs.writeFileSync(pidFile, `999999\n${pgData}\n0\n54329\n/tmp\n127.0.0.1\n`)
+    const deadRes = healStalePostmasterPid(pgData, {
+      kill: () => { const e = new Error('no process'); e.code = 'ESRCH'; throw e },
+    })
+    assert.strictEqual(deadRes.healed, true)
+    assert.strictEqual(deadRes.reason, 'dead_pid')
+    assert.ok(!fs.existsSync(pidFile))
+
+    // 2. Recycled non-postgres PID -> unlinked
+    fs.writeFileSync(pidFile, `4242\n${pgData}\n0\n54329\n/tmp\n127.0.0.1\n`)
+    const recycledRes = healStalePostmasterPid(pgData, {
+      kill: () => true,
+      spawnSync: () => ({ error: null, status: 0, stdout: '/usr/sbin/syslogd\n', stderr: '' }),
+    })
+    assert.strictEqual(recycledRes.healed, true)
+    assert.strictEqual(recycledRes.reason, 'recycled_pid')
+    assert.ok(!fs.existsSync(pidFile))
+
+    // 3. Live postgres PID -> NEVER unlinked
+    fs.writeFileSync(pidFile, `5432\n${pgData}\n0\n54329\n/tmp\n127.0.0.1\n`)
+    const liveRes = healStalePostmasterPid(pgData, {
+      kill: () => true,
+      spawnSync: () => ({ error: null, status: 0, stdout: '/opt/pgsql/bin/postgres\n', stderr: '' }),
+    })
+    assert.strictEqual(liveRes.healed, false)
+    assert.strictEqual(liveRes.reason, 'live_postgres')
+    assert.ok(fs.existsSync(pidFile))
+  } finally {
+    fs.rmSync(pgData, { recursive: true, force: true })
+  }
+}
+
 async function testRealBinarySmokeOrSkip() {
   const { freePort } = require('./startup')
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kkmail-pg-real-'))
   const vendorBin = path.join(__dirname, 'vendor', 'pgsql', 'bin')
-  const port = await freePort(0)
+  let port
+  try {
+    port = await freePort(0)
+  } catch (err) {
+    if (err && (err.code === 'EPERM' || /EPERM|无法绑定本地端口/.test(String(err.message)))) {
+      console.log('postgresManager.test.js: skip real start/stop (sandbox blocks loopback bind)')
+      fs.rmSync(dataRoot, { recursive: true, force: true })
+      return
+    }
+    throw err
+  }
   const mgr = new PostgresManager({
     dataRoot,
     pgBinDir: fs.existsSync(path.join(vendorBin, 'pg_ctl')) ? vendorBin : path.join(dataRoot, 'no-bin'),
@@ -621,6 +669,7 @@ async function testRealBinarySmokeOrSkip() {
 }
 
 testVendorBinDirDefault()
+testHealStalePostmasterPidIdentityChecks()
 testRealBinarySmokeOrSkip().catch((err) => {
   console.error(err)
   process.exit(1)

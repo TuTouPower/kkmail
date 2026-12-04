@@ -3,7 +3,7 @@
  * Starts local PostgreSQL + the mail-core sidecar on 127.0.0.1 and opens the React UI.
  * contextIsolation on, nodeIntegration off.
  */
-const { app, BrowserWindow, shell, dialog, session, nativeTheme, Menu } = require('electron')
+const { app, BrowserWindow, shell, dialog, session, nativeTheme, Menu, powerMonitor } = require('electron')
 const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
@@ -237,6 +237,20 @@ if (!gotTheLock) {
       applySessionHardening()
       backendUrl = await startBackend()
       createWindow(backendUrl)
+      if (powerMonitor && typeof powerMonitor.on === 'function') {
+        powerMonitor.on('resume', () => {
+          if (shuttingDown) return
+          if (pg) {
+            pg._invalidateStatusCache()
+            if (!pg.status().running) {
+              try { pg.start() } catch (err) { console.warn('[mail-core] pg wake restart failed', err) }
+            }
+          }
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.executeJavaScript("window.dispatchEvent(new Event('kkmail:wake'))").catch(() => {})
+          }
+        })
+      }
     } catch (err) {
       console.error(err)
       dialog.showErrorBox('kkmail 无法启动', String(err && err.message ? err.message : err))

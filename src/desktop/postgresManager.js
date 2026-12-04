@@ -145,6 +145,39 @@ function runningPostmasterSettings(pgData) {
   }
 }
 
+function healStalePostmasterPid(pgData, options = {}) {
+  const pidFile = path.join(pgData, 'postmaster.pid')
+  if (!fs.existsSync(pidFile)) return { healed: false, reason: 'absent' }
+  let raw = ''
+  try {
+    raw = fs.readFileSync(pidFile, 'utf8')
+  } catch (_) {
+    return { healed: false, reason: 'unreadable' }
+  }
+  const pid = Number((raw.split(/\r?\n/)[0] || '').trim())
+  const unlinkStale = (reason) => {
+    try { fs.unlinkSync(pidFile) } catch (_) { return { healed: false, reason: 'unlink_failed' } }
+    return { healed: true, reason, pid }
+  }
+  if (!Number.isInteger(pid) || pid <= 0) return unlinkStale('corrupted_pid')
+  const killFn = options.kill || process.kill.bind(process)
+  try {
+    killFn(pid, 0)
+  } catch (err) {
+    if (err && err.code === 'ESRCH') return unlinkStale('dead_pid')
+  }
+  const spawnFn = options.spawnSync || cp.spawnSync
+  const probe = process.platform === 'win32'
+    ? spawnFn('tasklist', ['/FI', `PID eq ${pid}`, '/NH'], { encoding: 'utf8', timeout: 3000 })
+    : spawnFn('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', timeout: 3000 })
+  const comm = `${(probe && probe.stdout) || ''}`.trim().toLowerCase()
+  if (!probe || probe.error) return { healed: false, reason: 'probe_failed', pid }
+  if (comm.includes('postgres') || comm.includes('postmaster')) {
+    return { healed: false, reason: 'live_postgres', pid }
+  }
+  return unlinkStale('recycled_pid')
+}
+
 function PostgresManager(options = {}) {
   this.app = options.app || null
   this.dataRoot = options.dataRoot || defaultMailDataRoot(this.app)
@@ -408,6 +441,7 @@ PostgresManager.prototype.start = function start() {
   if (!init.ok) return init
   const bins = this.hasBinaries()
   const p = this.paths()
+  healStalePostmasterPid(p.pgData, { spawnSync: this._spawnSync })
   const configured = reconcilePostgresConfig(path.join(p.pgData, 'postgresql.conf'), this.port)
   if (!configured.ok) return configured
   try {
@@ -505,4 +539,5 @@ module.exports = {
   defaultVendorBinDir,
   resolveBin,
   parsePgPort,
+  healStalePostmasterPid,
 }
