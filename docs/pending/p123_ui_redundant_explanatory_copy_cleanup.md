@@ -1,7 +1,10 @@
 ---
 pid: "p123"
 slug: "ui_redundant_explanatory_copy_cleanup"
-status: "todo"
+status: "closed"
+resolution: "transferred"
+reason: "已核实 49 项界面解释性文案清理清单并转交 t116 实施"
+fix_ref: "t116"
 ---
 # p123 全局界面冗余解释性文案与内部话术清理
 
@@ -63,4 +66,4 @@ status: "todo"
 - 关联与落地约束：
     - 与 `t114`（翻译端点规范化、翻译专用私网放行开关与卡片反馈隔离）交叉于 `SettingsModal.tsx` 翻译服务卡片；实施时须兼容 `t114` 的字段与反馈作用域，且不为新开关引入冗余解释小字。
     - 实施 `#44` 与 `#15`–`#21` 时，须同步修订 `docs/blueprint/conventions.md` 第十六节中关于远程图片提示条 `title`/`aria-label` 防追踪说明承载及翻译设置界面说明的表述，并更新相关组件测试与 E2E 断言。
-- 处理：未开
+- 处理：t116；resolution=transferred；reason=已核实 49 项界面解释性文案清理清单并转交 t116 实施
