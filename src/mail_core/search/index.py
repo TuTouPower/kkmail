@@ -72,6 +72,7 @@ def _filters(query: str, account_ids: list[uuid.UUID] | None, folder_id: uuid.UU
             filters.append('m.is_flagged = :is_flagged'); params['is_flagged'] = is_flagged
     return ('AND ' + ' AND '.join(filters) if filters else '', params)
 def search_messages(session: Session, *, account_ids: list[uuid.UUID] | None, query: str, folder_id: uuid.UUID | None=None, limit: int=50, offset: int=0) -> list[uuid.UUID]:
+    """Match document FTS (subject, from_text, to_text, body_text) plus ILIKE/trigram fallbacks on from_text, to_text, and subject."""
     if not query.strip(): return []
     scope_filter, params = _filters(query, account_ids, folder_id); params.update(limit=_clamp_search_limit(limit), offset=max(0, offset))
     rows = session.execute(sql_text(f"\n            SELECT message_id\n            FROM message_search\n            WHERE {_MATCH}\n            {scope_filter}\n            ORDER BY ts_rank(document, plainto_tsquery('simple', :q)) DESC, updated_at DESC, message_id DESC\n            LIMIT :limit OFFSET :offset\n            "), params).all()

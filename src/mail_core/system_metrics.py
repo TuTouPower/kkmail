@@ -22,7 +22,8 @@ class StorageMetrics(BaseModel):
 class BackupMetrics(BaseModel):
     last_backup_at: str | None = None; last_backup_status: str | None = None
 class SystemHealthReport(BaseModel):
-    status: str; worker: WorkerMetrics; jobs: JobMetrics; writeback: WritebackMetrics; sync: SyncMetrics
+    status: str  # "healthy" | "degraded"
+    worker: WorkerMetrics; jobs: JobMetrics; writeback: WritebackMetrics; sync: SyncMetrics
     storage: StorageMetrics; backup: BackupMetrics
 _CACHE_TTL_S = 5.0; _cache_lock = threading.Lock(); _cached_report: SystemHealthReport | None = None; _cached_at: float = 0.0
 def clear_system_health_cache() -> None:

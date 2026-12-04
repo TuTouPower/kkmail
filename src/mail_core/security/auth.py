@@ -8,7 +8,8 @@ from dataclasses import dataclass, field; from pathlib import Path; from typing 
 import bcrypt
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer; from mail_core.security.redact import safe_error
 log = logging.getLogger('mail_core.security.auth'); SESSION_COOKIE_NAME = 'kkmail_mc_session'; CSRF_HEADER_NAMES = ('X-CSRF-Token', 'X-CSRFToken')
-_SESSION_SALT = 'kkmail-mail-core-session-v1'; _password_hash: bytes | None = None; _api_keys: frozenset[str] | None = None; _session_epoch: int = 1
+_SESSION_SALT = 'kkmail-mail-core-session-v1'; _password_hash: bytes | None = None; _api_keys: frozenset[str] | None = None
+_session_epoch: int = 1
 _DEFAULT_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; _MAX_SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 365; _session_max_age_seconds: int | None = None
 class AuthConfigError(RuntimeError): pass
 class _NoLoginCredentialsConfigured(AuthConfigError): pass

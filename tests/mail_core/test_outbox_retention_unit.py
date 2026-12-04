@@ -425,7 +425,7 @@ def test_outbox_model_dropped_dispatched_at_and_old_consumption_index():
 
 
 def test_baseline_matches_model_definitions():
-    path = ROOT / "src/mail_core/db/alembic/versions/20261107_0001_unified_baseline.py"
+    path = ROOT / "src/mail_core/db/alembic/versions/20261204_0001_clean_slate_baseline.py"
     source = path.read_text(encoding="utf-8")
     assert "pruned_through_seq" in source
     assert "BigInteger" in source
@@ -438,10 +438,10 @@ def test_alembic_chain_has_single_head():
     cfg = Config(str(ROOT / "src/mail_core/db/alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "src/mail_core/db/alembic"))
     script = ScriptDirectory.from_config(cfg)
-    from mail_core.db.baseline import CURRENT_HEAD_REVISION
+    from mail_core.db.baseline import CURRENT_HEAD_REVISION, UNIFIED_BASELINE_REVISION
 
     assert script.get_heads() == [CURRENT_HEAD_REVISION]
-    assert script.get_revision("20261107_0001").down_revision is None
+    assert script.get_revision(UNIFIED_BASELINE_REVISION).down_revision is None
 
 
 def test_dispatch_without_subscribers_advances_cursor_without_counting(monkeypatch):
