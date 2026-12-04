@@ -1,8 +1,7 @@
 'Safe HTTP header helpers for mail-core responses.'
 from __future__ import annotations
 import re
-from pathlib import PurePosixPath
-from urllib.parse import quote
+from pathlib import PurePosixPath; from urllib.parse import quote
 _BAD = re.compile('[\\x00-\\x1f\\x7f"\\\\/;:]')
 def content_disposition_attachment(filename: str | None) -> str:
     raw = (filename or 'attachment').strip() or 'attachment'; base = PurePosixPath(raw.replace('\\', '/')).name.strip() or 'attachment'

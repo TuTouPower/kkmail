@@ -1,10 +1,7 @@
 from __future__ import annotations
 import uuid
-from sqlalchemy import exists, select
-from sqlalchemy.orm import Session
-from mail_core.mail.domain.enums import OutboxEventType
-from mail_core.mail.domain.folder_views import CONTAINER, VIEW
-from mail_core.mail.storage.models import Folder, Message, MessageLocation, OutboxEvent
+from sqlalchemy import exists, select; from sqlalchemy.orm import Session; from mail_core.mail.domain.enums import OutboxEventType
+from mail_core.mail.domain.folder_views import CONTAINER, VIEW; from mail_core.mail.storage.models import Folder, Message, MessageLocation, OutboxEvent
 def remaining_locations(session: Session, message_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[tuple[uuid.UUID, str]]]:
     if not message_ids: return {}
     rows = session.execute(select(MessageLocation.message_id, MessageLocation.folder_id, Folder.kind).join(Folder, Folder.id == MessageLocation.folder_id).where(MessageLocation.message_id.in_(message_ids))).all()
@@ -14,8 +11,7 @@ def remaining_locations(session: Session, message_ids: list[uuid.UUID]) -> dict[
 def has_physical_location(locations: list[tuple[uuid.UUID, str]]) -> bool: return any((kind != VIEW for _folder_id, kind in locations))
 def delete_messages_and_emit_removed(session: Session, *, account_id: uuid.UUID, messages: list[Message]) -> set[uuid.UUID]:
     if not messages: return set()
-    message_ids = [message.id for message in messages]
-    locations = list(session.scalars(select(MessageLocation).where(MessageLocation.message_id.in_(message_ids))))
+    message_ids = [message.id for message in messages]; locations = list(session.scalars(select(MessageLocation).where(MessageLocation.message_id.in_(message_ids))))
     affected = {location.folder_id for location in locations}
     for location in locations: session.delete(location)
     for message in messages:

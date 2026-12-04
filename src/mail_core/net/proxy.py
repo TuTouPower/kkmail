@@ -1,41 +1,34 @@
 from __future__ import annotations
 import ipaddress
-from dataclasses import dataclass, field
-from typing import Literal, Mapping
-from urllib.parse import SplitResult, unquote, urlsplit
-ProxyScheme = Literal['http', 'https', 'socks5', 'socks5h']
-ProxyMode = Literal['auto', 'direct']
+from dataclasses import dataclass, field; from typing import Literal, Mapping; from urllib.parse import SplitResult, unquote, urlsplit
+ProxyScheme = Literal['http', 'https', 'socks5', 'socks5h']; ProxyMode = Literal['auto', 'direct']
 SUPPORTED_PROXY_SCHEMES: frozenset[str] = frozenset({'http', 'https', 'socks5', 'socks5h'})
 _DEFAULT_PROXY_PORTS: dict[str, int] = {'http': 80, 'https': 443, 'socks5': 1080, 'socks5h': 1080}
 class ProxyParseError(ValueError): pass
 @dataclass(frozen=True, slots=True)
 class ProxyConfig:
-    scheme: ProxyScheme; host: str; port: int; username: str | None = None
-    password: str | None = field(default=None, repr=False)
-    def safe_key(self) -> str:
-        formatted_host = f'[{self.host}]' if ':' in self.host else self.host; return f'{self.scheme}://{formatted_host}:{self.port}'
-    def __repr__(self) -> str:
-        has_auth = self.username is not None or self.password is not None; return f'ProxyConfig({self.safe_key()!r}, authenticated={has_auth})'
+    scheme: ProxyScheme; host: str; port: int; username: str | None = None; password: str | None = field(default=None, repr=False)
+    def safe_key(self) -> str: formatted_host = f'[{self.host}]' if ':' in self.host else self.host; return f'{self.scheme}://{formatted_host}:{self.port}'
+    def __repr__(self) -> str: has_auth = self.username is not None or self.password is not None; return f'ProxyConfig({self.safe_key()!r}, authenticated={has_auth})'
     def __str__(self) -> str: return self.safe_key()
 def _resolve_proxy_port(parts: SplitResult, scheme: str) -> int:
     try: port = parts.port
     except ValueError as exc: raise ProxyParseError(f'invalid proxy port: {exc}') from exc
     resolved_port = port if port is not None else _DEFAULT_PROXY_PORTS[scheme]
-    if not 1 <= resolved_port <= 65535: raise ProxyParseError(f'proxy port out of range: {resolved_port}')
+    if not 1 <= resolved_port <= 65535:
+        raise ProxyParseError(f'proxy port out of range: {resolved_port}')
     return resolved_port
 def parse_proxy_url(raw_url: str) -> ProxyConfig:
     if not isinstance(raw_url, str): raise ProxyParseError('proxy URL must be a string')
     stripped = raw_url.strip()
-    if not stripped or any((ch.isspace() or ord(ch) < 32 for ch in stripped)):
-        raise ProxyParseError('proxy URL must be non-empty without whitespace or control characters')
+    if not stripped or any((ch.isspace() or ord(ch) < 32 for ch in stripped)): raise ProxyParseError('proxy URL must be non-empty without whitespace or control characters')
     parts = urlsplit(stripped); scheme = parts.scheme.lower()
     if scheme not in SUPPORTED_PROXY_SCHEMES: raise ProxyParseError(f'unsupported proxy scheme {parts.scheme!r}; expected http, https, socks5, or socks5h')
     if parts.path not in ('', '/') or parts.query or parts.fragment: raise ProxyParseError('proxy URL must not contain a path, query, or fragment')
     hostname = (parts.hostname or '').strip()
     if not hostname: raise ProxyParseError('proxy URL is missing a host')
     resolved_port = _resolve_proxy_port(parts, scheme); username = unquote(parts.username) if parts.username is not None else None
-    password = unquote(parts.password) if parts.password is not None else None
-    return ProxyConfig(scheme=scheme, host=hostname, port=resolved_port, username=username, password=password)
+    password = unquote(parts.password) if parts.password is not None else None; return ProxyConfig(scheme=scheme, host=hostname, port=resolved_port, username=username, password=password)
 def validate_proxy_mode(raw_mode: str | None) -> ProxyMode | None:
     if raw_mode is None: return None
     if not isinstance(raw_mode, str): raise ProxyParseError('proxy_mode must be a string')
@@ -51,7 +44,8 @@ def _split_no_proxy_rule(rule: str) -> tuple[str, int | None]:
         end_bracket = token.find(']')
         if end_bracket != -1:
             inner = token[1:end_bracket]; rest = token[end_bracket + 1:]
-            if rest.startswith(':') and rest[1:].isdigit(): return (inner, int(rest[1:]))
+            if rest.startswith(':') and rest[1:].isdigit():
+                return (inner, int(rest[1:]))
             return (inner, None)
     if token.count(':') == 1 and '/' not in token:
         host_part, port_part = token.rsplit(':', 1)

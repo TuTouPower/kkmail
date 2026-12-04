@@ -1,7 +1,4 @@
-from __future__ import annotations
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
+from __future__ import annotations; from dataclasses import dataclass, field; from datetime import datetime, timezone; from email.utils import parsedate_to_datetime
 from typing import Any, Callable, Protocol
 class ProviderHttpError(Exception):
     def __init__(self, message: str, *, status: int | None=None, body: Any=None, headers: dict[str, str] | None=None) -> None:
@@ -36,9 +33,9 @@ class FixtureTransport:
         if key in self.routes:
             resp = self.routes[key]
         else:
-            resp = None
-            candidates = [(prefix, candidate) for (m, prefix), candidate in self.routes.items() if m == method.upper() and (path == prefix or path.startswith(prefix))]
-            if candidates: resp = max(candidates, key=lambda item: len(item[0]))[1]
+            resp = None; candidates = [(prefix, candidate) for (m, prefix), candidate in self.routes.items() if m == method.upper() and (path == prefix or path.startswith(prefix))]
+            if candidates:
+                resp = max(candidates, key=lambda item: len(item[0]))[1]
         if resp is None: raise ProviderHttpError(f'no fixture for {method} {path}', status=404)
         if callable(resp) and (not isinstance(resp, type)): return resp(method, path, params)
         if isinstance(resp, BaseException): raise resp

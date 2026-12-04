@@ -1,20 +1,15 @@
 from __future__ import annotations
 import uuid
-from datetime import datetime, timezone
-from sqlalchemy import distinct, func, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from datetime import datetime, timezone; from sqlalchemy import distinct, func, select; from sqlalchemy.exc import IntegrityError; from sqlalchemy.orm import Session
 from mail_core.mail.domain.folder_views import CONTAINER, EXCLUDED_FROM_ALL_VIEW_ROLES, VIEW, is_important_view, is_view_folder
 from mail_core.mail.storage.models import Folder, FolderStats, Message, MessageLocation, active_folder_clause
 def _ensure_stats_row(session: Session, folder_id: uuid.UUID) -> FolderStats:
     stats = session.get(FolderStats, folder_id, with_for_update=True)
-    if stats is not None:
-        session.flush(); return stats
+    if stats is not None: session.flush(); return stats
     for _ in range(3):
         candidate = FolderStats(folder_id=folder_id)
         try:
-            with session.begin_nested():
-                session.add(candidate); session.flush()
+            with session.begin_nested(): session.add(candidate); session.flush()
             return candidate
         except IntegrityError:
             stats = session.get(FolderStats, folder_id, with_for_update=True)

@@ -1,11 +1,8 @@
 from __future__ import annotations
 import uuid
 import sqlalchemy as sa
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-from mail_core.mail.domain.enums import FolderRemoteState, RemoteOperationStatus
-from mail_core.mail.domain.folder_views import CONTAINER, REBINDABLE_SYSTEM_ROLES, VIEW, is_gmail_view
-from mail_core.mail.storage.models import Folder, Message, RemoteOperation
+from sqlalchemy import select; from sqlalchemy.orm import Session; from mail_core.mail.domain.enums import FolderRemoteState, RemoteOperationStatus
+from mail_core.mail.domain.folder_views import CONTAINER, REBINDABLE_SYSTEM_ROLES, VIEW, is_gmail_view; from mail_core.mail.storage.models import Folder, Message, RemoteOperation
 from mail_core.providers.imap import _IMAP_REMOTE_SEP, format_imap_remote_id, parse_imap_remote_id
 _REMOTE_OP_FOLDER_KEYS = ('folder_remote_id', 'trash_folder_remote_id', 'dest_folder_remote_id', 'to_folder')
 def expected_folder_kind(rf, *, is_gmail: bool) -> str: return VIEW if is_gmail and is_gmail_view(rf.role, rf.remote_id) else CONTAINER
@@ -21,23 +18,20 @@ def _collect_rebind_candidates(missing_existing: list[Folder], *, is_gmail: bool
 def find_system_rebind_pairs(unmatched_remotes: list, missing_existing: list[Folder], *, is_gmail: bool) -> list[tuple[object, Folder]]:
     remote_buckets: dict[tuple[str, str], list] = {}
     for rf in unmatched_remotes:
-        if rf.selectable and rf.role in REBINDABLE_SYSTEM_ROLES:
-            remote_buckets.setdefault((expected_folder_kind(rf, is_gmail=is_gmail), rf.role), []).append(rf)
+        if rf.selectable and rf.role in REBINDABLE_SYSTEM_ROLES: remote_buckets.setdefault((expected_folder_kind(rf, is_gmail=is_gmail), rf.role), []).append(rf)
     active_missing, legacy_missing = _collect_rebind_candidates(missing_existing, is_gmail=is_gmail); pairs: list[tuple[object, Folder]] = []
     for key, remotes in remote_buckets.items():
         if len(remotes) != 1: continue
-        active_candidates = active_missing.get(key) or []
-        candidates = active_candidates if active_candidates or not is_gmail else legacy_missing.get(key) or []
+        active_candidates = active_missing.get(key) or []; candidates = active_candidates if active_candidates or not is_gmail else legacy_missing.get(key) or []
         if len(candidates) == 1: pairs.append((remotes[0], candidates[0]))
     return pairs
 def rebind_system_folders(session: Session, *, account_id: uuid.UUID, sorted_remote_folders: list, by_remote: dict[str, Folder], remote_ids: set[str], is_gmail: bool, apply_folder_attributes) -> dict[str, Folder]:
-    unmatched_remotes = [rf for rf in sorted_remote_folders if rf.remote_id not in by_remote]
-    missing_existing = [folder for rid, folder in by_remote.items() if rid not in remote_ids]; rebound: dict[str, Folder] = {}
+    unmatched_remotes = [rf for rf in sorted_remote_folders if rf.remote_id not in by_remote]; missing_existing = [folder for rid, folder in by_remote.items() if rid not in remote_ids]
+    rebound: dict[str, Folder] = {}
     for rf, existing in find_system_rebind_pairs(unmatched_remotes, missing_existing, is_gmail=is_gmail):
         old_remote_id = existing.remote_id; expected_kind = expected_folder_kind(rf, is_gmail=is_gmail); by_remote.pop(old_remote_id, None)
         apply_folder_attributes(existing, rf, expected_kind=expected_kind)
-        if existing.kind == CONTAINER and old_remote_id != rf.remote_id:
-            rebind_folder_message_paths(session, account_id=account_id, old_remote_id=old_remote_id, new_remote_id=rf.remote_id)
+        if existing.kind == CONTAINER and old_remote_id != rf.remote_id: rebind_folder_message_paths(session, account_id=account_id, old_remote_id=old_remote_id, new_remote_id=rf.remote_id)
         by_remote[rf.remote_id] = existing; rebound[rf.remote_id] = existing
     if rebound: session.flush()
     return rebound
@@ -47,8 +41,7 @@ def _decrement_orphan_blob_refs(session: Session, blob_counts: dict[uuid.UUID, i
         if dec <= 0: continue
         session.execute(sa.text('\n                UPDATE message_blobs\n                   SET ref_count = GREATEST(0, ref_count - :dec),\n                       gc_eligible_at = CASE\n                           WHEN GREATEST(0, ref_count - :dec) = 0 THEN COALESCE(gc_eligible_at, now())\n                           ELSE gc_eligible_at\n                       END\n                 WHERE id = :bid\n                '), {'bid': blob_id, 'dec': dec})
 def _merge_duplicate_message_rows(session: Session, *, dup_msg_id: uuid.UUID, surv_msg_id: uuid.UUID) -> None:
-    params = {'dup': dup_msg_id, 'surv': surv_msg_id}
-    dup_locs = session.execute(sa.text('SELECT folder_id, uid FROM message_locations WHERE message_id = :dup'), {'dup': dup_msg_id}).all()
+    params = {'dup': dup_msg_id, 'surv': surv_msg_id}; dup_locs = session.execute(sa.text('SELECT folder_id, uid FROM message_locations WHERE message_id = :dup'), {'dup': dup_msg_id}).all()
     for folder_id, uid in dup_locs:
         session.execute(sa.text('\n                INSERT INTO message_locations (id, message_id, folder_id, uid)\n                VALUES (:id, :surv, :fid, :uid)\n                ON CONFLICT (message_id, folder_id) DO NOTHING\n                '), {'id': uuid.uuid4(), 'surv': surv_msg_id, 'fid': folder_id, 'uid': uid})
     session.execute(sa.text('DELETE FROM message_locations WHERE message_id = :dup'), {'dup': dup_msg_id})
@@ -65,15 +58,12 @@ def _merge_duplicate_message_rows(session: Session, *, dup_msg_id: uuid.UUID, su
             session.execute(sa.text('DELETE FROM message_archive_state WHERE message_id = :surv'), {'surv': surv_msg_id})
             session.execute(sa.text('UPDATE message_archive_state SET message_id = :surv WHERE message_id = :dup'), params)
         else: session.execute(sa.text('DELETE FROM message_archive_state WHERE message_id = :dup'), {'dup': dup_msg_id})
-    dropped_blobs: dict[uuid.UUID, int] = {}
-    surv_blob = session.execute(sa.text('SELECT blob_id FROM message_blob_links WHERE message_id = :surv'), {'surv': surv_msg_id}).scalar_one_or_none()
+    dropped_blobs: dict[uuid.UUID, int] = {}; surv_blob = session.execute(sa.text('SELECT blob_id FROM message_blob_links WHERE message_id = :surv'), {'surv': surv_msg_id}).scalar_one_or_none()
     dup_blob = session.execute(sa.text('SELECT blob_id FROM message_blob_links WHERE message_id = :dup'), {'dup': dup_msg_id}).scalar_one_or_none()
     if dup_blob is not None:
         if surv_blob is None:
             session.execute(sa.text('UPDATE message_blob_links SET message_id = :surv WHERE message_id = :dup'), params)
-        else:
-            session.execute(sa.text('DELETE FROM message_blob_links WHERE message_id = :dup'), {'dup': dup_msg_id})
-            dropped_blobs[dup_blob] = dropped_blobs.get(dup_blob, 0) + 1
+        else: session.execute(sa.text('DELETE FROM message_blob_links WHERE message_id = :dup'), {'dup': dup_msg_id}); dropped_blobs[dup_blob] = dropped_blobs.get(dup_blob, 0) + 1
     has_surv_att = session.execute(sa.text('SELECT 1 FROM attachments WHERE message_id = :surv LIMIT 1'), {'surv': surv_msg_id}).first()
     if has_surv_att is None:
         session.execute(sa.text('UPDATE attachments SET message_id = :surv WHERE message_id = :dup'), params)
@@ -103,21 +93,20 @@ def _rewrite_remote_ops_for_path_rebind(session: Session, *, account_id: uuid.UU
                 if parsed is not None and parsed[1] == safe_old: new_msg_rid = format_imap_remote_id(new_remote_id, parsed[0], parsed[2])
             if new_msg_rid is not None and new_msg_rid != msg_rid:
                 desired['remote_id'] = new_msg_rid; changed = True; old_prefix = f'msg:{msg_rid}:'
-                if op.entity_key.startswith(old_prefix): op.entity_key = f'msg:{new_msg_rid}:{op.entity_key[len(old_prefix):]}'
+                if op.entity_key.startswith(old_prefix):
+                    op.entity_key = f'msg:{new_msg_rid}:{op.entity_key[len(old_prefix):]}'
         for key in _REMOTE_OP_FOLDER_KEYS:
-            if desired.get(key) == old_remote_id:
-                desired[key] = new_remote_id; changed = True
+            if desired.get(key) == old_remote_id: desired[key] = new_remote_id; changed = True
         if changed: op.desired_state = desired
 def rebind_folder_message_paths(session: Session, *, account_id: uuid.UUID, old_remote_id: str, new_remote_id: str) -> None:
     if not old_remote_id or old_remote_id == new_remote_id: return
     safe_old = old_remote_id.replace(_IMAP_REMOTE_SEP, ' '); pattern = f'%{_IMAP_REMOTE_SEP}{_escape_like(safe_old)}{_IMAP_REMOTE_SEP}%'
-    candidates = list(session.scalars(select(Message).where(Message.account_id == account_id, Message.remote_id.like(pattern, escape='\\'))).all())
-    matched: list[tuple[Message, str]] = []; remapped_msg_rids: dict[str, str] = {}
+    candidates = list(session.scalars(select(Message).where(Message.account_id == account_id, Message.remote_id.like(pattern, escape='\\'))).all()); matched: list[tuple[Message, str]] = []
+    remapped_msg_rids: dict[str, str] = {}
     for msg in candidates:
         parsed = parse_imap_remote_id(msg.remote_id)
         if parsed is None or parsed[1] != safe_old: continue
-        new_msg_rid = format_imap_remote_id(new_remote_id, parsed[0], parsed[2]); matched.append((msg, new_msg_rid))
-        remapped_msg_rids[msg.remote_id] = new_msg_rid
+        new_msg_rid = format_imap_remote_id(new_remote_id, parsed[0], parsed[2]); matched.append((msg, new_msg_rid)); remapped_msg_rids[msg.remote_id] = new_msg_rid
     if matched:
         target_rids = {new_rid for _msg, new_rid in matched}
         existing_targets = {row.remote_id: row.id for row in session.scalars(select(Message).where(Message.account_id == account_id, Message.remote_id.in_(target_rids))).all()}
@@ -125,8 +114,7 @@ def rebind_folder_message_paths(session: Session, *, account_id: uuid.UUID, old_
             surv_id = existing_targets.get(new_msg_rid)
             if surv_id is not None and surv_id != msg.id:
                 _merge_duplicate_message_rows(session, dup_msg_id=msg.id, surv_msg_id=surv_id); session.flush()
-            else:
-                msg.remote_id = new_msg_rid; existing_targets[new_msg_rid] = msg.id
+            else: msg.remote_id = new_msg_rid; existing_targets[new_msg_rid] = msg.id
         session.flush()
     _rewrite_remote_ops_for_path_rebind(session, account_id=account_id, old_remote_id=old_remote_id, new_remote_id=new_remote_id, safe_old=safe_old, remapped_msg_rids=remapped_msg_rids)
     session.flush()

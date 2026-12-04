@@ -1,11 +1,8 @@
 from __future__ import annotations
 import ipaddress
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Sequence
-from urllib.parse import SplitResult, urlsplit
+from dataclasses import dataclass; from typing import TYPE_CHECKING, Sequence; from urllib.parse import SplitResult, urlsplit
 if TYPE_CHECKING: from mail_core.config import MailCoreConfig
-IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
-IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
+IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address; IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 class NetworkSecurityError(ValueError): pass
 _EXTRA_BLOCKED_NETWORKS: tuple[IPNetwork, ...] = (ipaddress.ip_network('100.64.0.0/10'), ipaddress.ip_network('198.18.0.0/15'), ipaddress.ip_network('192.0.0.0/24'), ipaddress.ip_network('192.0.2.0/24'), ipaddress.ip_network('198.51.100.0/24'), ipaddress.ip_network('203.0.113.0/24'), ipaddress.ip_network('169.254.169.254/32'))
 def _config() -> MailCoreConfig:
@@ -82,12 +79,12 @@ def parse_numeric_ipv4_literal(host: str) -> ipaddress.IPv4Address | None:
     return ipaddress.IPv4Address(value)
 def reject_non_canonical_numeric_ipv4(host: str) -> None:
     cleaned = host.strip().strip('[]'); parsed = parse_numeric_ipv4_literal(cleaned)
-    if parsed is not None and cleaned != str(parsed):
-        raise NetworkSecurityError(f'non-canonical numeric IPv4 literal {host!r} is not allowed; use {parsed}')
+    if parsed is not None and cleaned != str(parsed): raise NetworkSecurityError(f'non-canonical numeric IPv4 literal {host!r} is not allowed; use {parsed}')
 def validate_hostname_syntax(host: str) -> str:
     if not isinstance(host, str): raise NetworkSecurityError('target host must be a string')
     cleaned = host.strip()
-    if cleaned.startswith('[') and cleaned.endswith(']'): cleaned = cleaned[1:-1].strip()
+    if cleaned.startswith('[') and cleaned.endswith(']'):
+        cleaned = cleaned[1:-1].strip()
     if not cleaned: raise NetworkSecurityError('target host is empty')
     if any((ch.isspace() or ord(ch) < 32 or ch in ('/', '\\', '@') for ch in cleaned)):
         raise NetworkSecurityError(f'target host contains invalid characters: {host!r}')
@@ -99,22 +96,21 @@ def _parse_url_parts(url: str) -> SplitResult:
     try: return urlsplit(trimmed)
     except ValueError as exc: raise NetworkSecurityError(f'invalid URL: {exc}') from exc
 def _validate_url_scheme_and_auth(parts: SplitResult) -> None:
-    if parts.scheme.lower() not in ('http', 'https'):
-        raise NetworkSecurityError(f'Unsupported URL scheme {parts.scheme!r}; only http and https are allowed')
+    if parts.scheme.lower() not in ('http', 'https'): raise NetworkSecurityError(f'Unsupported URL scheme {parts.scheme!r}; only http and https are allowed')
     if parts.username is not None or parts.password is not None: raise NetworkSecurityError('URL userinfo credentials are not allowed')
 def _validate_url_host_and_port(parts: SplitResult) -> str:
     host = parts.hostname or ''
     if not host: raise NetworkSecurityError('URL host is missing')
     try: port = parts.port
     except ValueError as exc: raise NetworkSecurityError(f'invalid URL port: {exc}') from exc
-    if port is not None and (not 1 <= port <= 65535): raise NetworkSecurityError(f'URL port out of range: {port}')
+    if port is not None and (not 1 <= port <= 65535):
+        raise NetworkSecurityError(f'URL port out of range: {port}')
     return validate_hostname_syntax(host)
 def _enforce_public_host_syntax(host: str, cleaned: str, *, policy: OutboundSecurityPolicy | None, reject_private_syntax: bool) -> None:
     if not reject_private_syntax: return
     active_policy = policy or OutboundSecurityPolicy.from_config()
     if active_policy.allow_private_hosts: return
-    if is_syntactic_private_host(cleaned, allow_cidrs=active_policy.allow_cidrs):
-        raise NetworkSecurityError(f'target host {host!r} is a private or loopback address (SSRF protection)')
+    if is_syntactic_private_host(cleaned, allow_cidrs=active_policy.allow_cidrs): raise NetworkSecurityError(f'target host {host!r} is a private or loopback address (SSRF protection)')
 def validate_http_url(url: str, *, policy: OutboundSecurityPolicy | None=None, reject_private_syntax: bool=True) -> SplitResult:
     parts = _parse_url_parts(url); _validate_url_scheme_and_auth(parts); cleaned = _validate_url_host_and_port(parts)
     _enforce_public_host_syntax(parts.hostname or '', cleaned, policy=policy, reject_private_syntax=reject_private_syntax); return parts
@@ -133,8 +129,7 @@ class OutboundSecurityPolicy:
             except ValueError as exc: raise NetworkSecurityError(f'invalid resolved IP {ip_str!r} for host {host!r}') from exc
             if not self.allow_private_hosts and is_restricted_ip(ip_obj, allow_cidrs=self.allow_cidrs):
                 raise NetworkSecurityError(f'target host {host!r} resolved to private or loopback address: {ip_str} (SSRF protection)')
-            if ip_str not in seen:
-                seen.add(ip_str); deduped.append(ip_str)
+            if ip_str not in seen: seen.add(ip_str); deduped.append(ip_str)
         return deduped
     def validate_target_for_proxy(self, host: str) -> str:
         cleaned = validate_hostname_syntax(host)

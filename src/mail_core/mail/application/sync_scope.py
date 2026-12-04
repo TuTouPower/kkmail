@@ -1,25 +1,19 @@
 from __future__ import annotations
 import uuid
-from dataclasses import dataclass
-from typing import Any
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-from mail_core.accounts import enabled_account_ids
-from mail_core.mail.domain.enums import SyncPriorityClass, SyncTargetKind
-from mail_core.mail.domain.folder_views import folder_sync_skip_reason, is_syncable_folder
-from mail_core.mail.storage.models import Account, AccountGroup, Folder, SyncCheckpoint
-VIEW_SCOPE_KINDS: frozenset[str] = frozenset({'account', 'group', 'all', 'folder'})
-MAINTENANCE_SCOPE_KINDS: frozenset[str] = frozenset({'maintenance_account', 'maintenance_all'})
-SCOPE_KINDS: frozenset[str] = VIEW_SCOPE_KINDS | MAINTENANCE_SCOPE_KINDS
-INBOX_ROLES: frozenset[str] = frozenset({'inbox', 'unread', ''})
+from dataclasses import dataclass; from typing import Any; from sqlalchemy import select; from sqlalchemy.orm import Session
+from mail_core.accounts import enabled_account_ids; from mail_core.mail.domain.enums import SyncPriorityClass, SyncTargetKind
+from mail_core.mail.domain.folder_views import folder_sync_skip_reason, is_syncable_folder; from mail_core.mail.storage.models import Account, AccountGroup, Folder, SyncCheckpoint
+VIEW_SCOPE_KINDS: frozenset[str] = frozenset({'account', 'group', 'all', 'folder'}); MAINTENANCE_SCOPE_KINDS: frozenset[str] = frozenset({'maintenance_account', 'maintenance_all'})
+SCOPE_KINDS: frozenset[str] = VIEW_SCOPE_KINDS | MAINTENANCE_SCOPE_KINDS; INBOX_ROLES: frozenset[str] = frozenset({'inbox', 'unread', ''})
 class UnsupportedScope(ValueError): pass
 @dataclass(frozen=True, slots=True)
 class TargetSpec:
-    account_id: uuid.UUID; folder_id: uuid.UUID | None; folder_role: str | None; kind: str
-    priority_class: str; target_key: str
+    account_id: uuid.UUID; folder_id: uuid.UUID | None; folder_role: str | None; kind: str; priority_class: str
+    target_key: str
 def canonical_scope(raw: dict[str, Any] | None) -> dict[str, Any]:
     scope = raw or {}; kind = str(scope.get('kind') or '').strip()
-    if kind not in SCOPE_KINDS: raise UnsupportedScope(f'unsupported sync scope kind: {kind!r}')
+    if kind not in SCOPE_KINDS:
+        raise UnsupportedScope(f'unsupported sync scope kind: {kind!r}')
     canonical: dict[str, Any] = {'kind': kind}
     for key in ('account_id', 'group_id', 'folder_id'):
         value = scope.get(key)
@@ -29,22 +23,18 @@ def canonical_scope(raw: dict[str, Any] | None) -> dict[str, Any]:
     if kind == 'folder' and 'folder_id' not in canonical: raise UnsupportedScope('folder scope requires folder_id')
     if kind in ('account', 'maintenance_account') and 'account_id' not in canonical: raise UnsupportedScope(f'{kind} scope requires account_id')
     if kind == 'group' and 'group_id' not in canonical: raise UnsupportedScope('group scope requires group_id')
-    if kind == 'group' and 'folder_role' in canonical and ('account_id' in canonical):
-        raise UnsupportedScope('group scope cannot combine account_id and folder_role')
+    if kind == 'group' and 'folder_role' in canonical and ('account_id' in canonical): raise UnsupportedScope('group scope cannot combine account_id and folder_role')
     if kind == 'folder' and canonical.get('folder_role') is not None: raise UnsupportedScope('folder scope cannot combine folder_id and folder_role')
     return canonical
-def intent_priority_class(scope: dict[str, Any]) -> str:
-    return 'maintenance' if str(scope.get('kind')) in MAINTENANCE_SCOPE_KINDS else SyncPriorityClass.FOREGROUND.value
+def intent_priority_class(scope: dict[str, Any]) -> str: return 'maintenance' if str(scope.get('kind')) in MAINTENANCE_SCOPE_KINDS else SyncPriorityClass.FOREGROUND.value
 def _uuid(value: Any) -> uuid.UUID | None:
     try: return uuid.UUID(str(value))
     except (ValueError, TypeError): return None
 def _inbox_folders(session: Session, account_id: uuid.UUID) -> list[Folder]:
     return _syncable(list(session.scalars(select(Folder).where(Folder.account_id == account_id).where(Folder.role == 'inbox').order_by(Folder.id)).all()))
-def _checkpoint(session: Session, account_id: uuid.UUID, folder_id: uuid.UUID) -> SyncCheckpoint | None:
-    return session.get(SyncCheckpoint, {'account_id': account_id, 'folder_id': folder_id})
+def _checkpoint(session: Session, account_id: uuid.UUID, folder_id: uuid.UUID) -> SyncCheckpoint | None: return session.get(SyncCheckpoint, {'account_id': account_id, 'folder_id': folder_id})
 def _folder_target(session: Session, *, account_id: uuid.UUID, folder: Folder, role: str | None, priority_class: str) -> TargetSpec:
-    cp = _checkpoint(session, account_id, folder.id)
-    kind = SyncTargetKind.DELTA.value if cp is not None and bool(cp.full_scan_complete) else SyncTargetKind.METADATA.value
+    cp = _checkpoint(session, account_id, folder.id); kind = SyncTargetKind.DELTA.value if cp is not None and bool(cp.full_scan_complete) else SyncTargetKind.METADATA.value
     role_label = role or folder.role or 'all'
     return TargetSpec(account_id=account_id, folder_id=folder.id, folder_role=folder.role, kind=kind, priority_class=priority_class, target_key=f'account:{account_id}:folder:{folder.id}:role:{role_label}')
 def _discovery_target(account_id: uuid.UUID) -> TargetSpec:
@@ -96,15 +86,13 @@ def resolve_intent_targets(session: Session, scope: dict[str, Any]) -> tuple[lis
         if not account.sync_enabled: return ([], 'account_sync_disabled')
         reason = folder_sync_skip_reason(folder)
         if reason is not None: return ([], reason)
-        cp = _checkpoint(session, folder.account_id, folder.id)
-        target_kind = SyncTargetKind.DELTA.value if cp is not None and bool(cp.full_scan_complete) else SyncTargetKind.METADATA.value
+        cp = _checkpoint(session, folder.account_id, folder.id); target_kind = SyncTargetKind.DELTA.value if cp is not None and bool(cp.full_scan_complete) else SyncTargetKind.METADATA.value
         return ([TargetSpec(account_id=folder.account_id, folder_id=folder.id, folder_role=folder.role, kind=target_kind, priority_class=SyncPriorityClass.FOREGROUND.value, target_key=f"account:{folder.account_id}:folder:{folder.id}:role:{folder.role or 'all'}")], None)
     if kind in ('account', 'maintenance_account'):
         account = session.get(Account, account_id) if account_id else None
         if account is not None and (not account.sync_enabled): return ([], 'account_sync_disabled')
         if kind == 'maintenance_account': return (_maintenance_targets(session, account.id), None)
-        role = scope.get('folder_role'); targets = _account_view_targets(session, account_id=account.id, role=role)
-        return (targets, None) if targets else ([], 'no_matching_folders')
+        role = scope.get('folder_role'); targets = _account_view_targets(session, account_id=account.id, role=role); return (targets, None) if targets else ([], 'no_matching_folders')
     account_ids = _account_ids_for_scope(session, scope)
     if not account_ids: return ([], 'no_enabled_accounts')
     targets: list[TargetSpec] = []

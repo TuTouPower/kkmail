@@ -1,20 +1,13 @@
 from __future__ import annotations
 import logging
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
-from mail_core.blobs.archive import blob_root
-from mail_core.blobs.quota import acquire_blob_digest_lock
-from mail_core.blobs.store import BlobStore
-from mail_core.mail.storage.models import Attachment, MessageBlob, MessageBlobLink
-log = logging.getLogger('mail_core.blobs.gc')
-_GC_RECONCILE_BATCH_SIZE = 1000
+from dataclasses import dataclass; from datetime import datetime, timedelta, timezone; from pathlib import Path; from sqlalchemy import func, select
+from sqlalchemy.orm import Session; from mail_core.blobs.archive import blob_root; from mail_core.blobs.quota import acquire_blob_digest_lock
+from mail_core.blobs.store import BlobStore; from mail_core.mail.storage.models import Attachment, MessageBlob, MessageBlobLink
+log = logging.getLogger('mail_core.blobs.gc'); _GC_RECONCILE_BATCH_SIZE = 1000
 @dataclass(frozen=True, slots=True)
 class GcResult:
-    marked: int; deleted: int; skipped_cooloff: int; paths_to_unlink: tuple[Path, ...] = ()
-    would_delete: int = 0; skipped_invalid: int = 0
+    marked: int; deleted: int; skipped_cooloff: int; paths_to_unlink: tuple[Path, ...] = (); would_delete: int = 0
+    skipped_invalid: int = 0
 def mark_unreferenced_blobs(session: Session, *, now: datetime | None=None) -> int:
     now = now or datetime.now(timezone.utc); marked = 0; last_id = None
     while True:
@@ -27,12 +20,10 @@ def mark_unreferenced_blobs(session: Session, *, now: datetime | None=None) -> i
         att_counts = dict(session.execute(select(Attachment.blob_id, func.count()).where(Attachment.blob_id.in_(blob_ids), Attachment.blob_id.is_not(None)).group_by(Attachment.blob_id)).all())
         for blob in blobs:
             n = int(link_counts.get(blob.id, 0)) + int(att_counts.get(blob.id, 0)); changed = False
-            if int(blob.ref_count) != n:
-                blob.ref_count = n; changed = True
+            if int(blob.ref_count) != n: blob.ref_count = n; changed = True
             if n <= 0 and blob.gc_eligible_at is None:
                 blob.gc_eligible_at = now; changed = True
-            elif n > 0 and blob.gc_eligible_at is not None:
-                blob.gc_eligible_at = None; changed = True
+            elif n > 0 and blob.gc_eligible_at is not None: blob.gc_eligible_at = None; changed = True
             if changed: marked += 1
         last_id = blobs[-1].id; session.commit()
     return marked
@@ -50,15 +41,11 @@ def sweep_expired_blobs(session: Session, *, cool_off: timedelta=timedelta(hours
         for blob in blobs:
             age_base = blob.gc_eligible_at or blob.created_at
             if age_base.tzinfo is None: age_base = age_base.replace(tzinfo=timezone.utc)
-            if now - age_base < cool_off:
-                skipped += 1; continue
-            if store is None:
-                skipped_invalid += 1; continue
+            if now - age_base < cool_off: skipped += 1; continue
+            if store is None: skipped_invalid += 1; continue
             try: path = store.path_for(blob.content_sha256)
-            except Exception:
-                skipped_invalid += 1; continue
-            if dry_run:
-                would_delete += 1; continue
+            except Exception: skipped_invalid += 1; continue
+            if dry_run: would_delete += 1; continue
             paths.append(path); session.delete(blob); deleted += 1
         last_id = blobs[-1].id; session.flush()
         if not dry_run: session.commit()
@@ -80,8 +67,7 @@ def _unlink_gc_paths_detailed(paths: tuple[Path, ...] | list[Path], *, session: 
         except Exception: continue
         validated_paths.append((path, digest))
     if session is not None and committed_digests is None: return (0, symlink_orphans)
-    if committed_digests is not None:
-        asserted = {str(d).lower() for d in committed_digests}; validated_paths = [(p, d) for p, d in validated_paths if d in asserted]
+    if committed_digests is not None: asserted = {str(d).lower() for d in committed_digests}; validated_paths = [(p, d) for p, d in validated_paths if d in asserted]
     if not validated_paths: return (0, symlink_orphans)
     n = 0; own_session = None
     if session is None:
@@ -98,13 +84,11 @@ def _unlink_gc_paths_detailed(paths: tuple[Path, ...] | list[Path], *, session: 
                     with own_session.begin():
                         acquire_blob_digest_lock(own_session, digest)
                         live_refs = own_session.scalar(select(func.count()).select_from(MessageBlob).where(MessageBlob.content_sha256 == digest)) or 0
-                        if int(live_refs) == 0:
-                            path.unlink(missing_ok=True); n += 1
+                        if int(live_refs) == 0: path.unlink(missing_ok=True); n += 1
                 else:
                     acquire_blob_digest_lock(check_session, digest)
                     live_refs = check_session.scalar(select(func.count()).select_from(MessageBlob).where(MessageBlob.content_sha256 == digest)) or 0
-                    if int(live_refs) == 0:
-                        path.unlink(missing_ok=True); n += 1
+                    if int(live_refs) == 0: path.unlink(missing_ok=True); n += 1
             except Exception as exc: log.warning('gc unlink skipped %s: %s', path, exc)
     finally:
         if own_session is not None: own_session.close()

@@ -1,12 +1,8 @@
 from __future__ import annotations
 import uuid
-from typing import Any
-from sqlalchemy import select
-from mail_core.mail.domain.enums import ExecutionOrigin, JobType, OutboxEventType
-from mail_core.mail.storage.folder_stats import recompute_folder_stats
-from mail_core.mail.storage.models import Folder, Message, MessageLocation, OutboxEvent
-from mail_core.providers.remote_writeback import OP_MOVE, OP_TRASH, normalize_op_type
-from mail_core.sync.jobs import enqueue_job
+from typing import Any; from sqlalchemy import select; from mail_core.mail.domain.enums import ExecutionOrigin, JobType, OutboxEventType
+from mail_core.mail.storage.folder_stats import recompute_folder_stats; from mail_core.mail.storage.models import Folder, Message, MessageLocation, OutboxEvent
+from mail_core.providers.remote_writeback import OP_MOVE, OP_TRASH, normalize_op_type; from mail_core.sync.jobs import enqueue_job
 class RemoteIdentityConflict(ValueError): pass
 def _clean_nonempty_str(value: Any) -> str | None:
     if isinstance(value, str) and value.strip(): return value
@@ -22,8 +18,7 @@ def _load_move_folders(session, *, account_id: uuid.UUID, source_remote_folder: 
     if isinstance(source_remote_folder, str) and source_remote_folder:
         source_folder = session.scalar(select(Folder).where(Folder.account_id == account_id, Folder.remote_id == source_remote_folder))
     target_folder = None
-    if target_remote_folder:
-        target_folder = session.scalar(select(Folder).where(Folder.account_id == account_id, Folder.remote_id == target_remote_folder))
+    if target_remote_folder: target_folder = session.scalar(select(Folder).where(Folder.account_id == account_id, Folder.remote_id == target_remote_folder))
     return (source_folder, target_folder)
 def _delete_source_location(session, *, message_id: uuid.UUID, source_folder: Folder | None, affected_folder_ids: set[uuid.UUID]) -> bool:
     if source_folder is None: return False
@@ -33,10 +28,8 @@ def _delete_source_location(session, *, message_id: uuid.UUID, source_folder: Fo
 def _upsert_target_location(session, *, message_id: uuid.UUID, target_folder: Folder, remote_state: dict) -> bool:
     destination_location = session.scalar(select(MessageLocation).where(MessageLocation.message_id == message_id, MessageLocation.folder_id == target_folder.id))
     raw_uid = remote_state.get('uid'); uid = raw_uid if isinstance(raw_uid, int) and (not isinstance(raw_uid, bool)) else None
-    if destination_location is None:
-        session.add(MessageLocation(message_id=message_id, folder_id=target_folder.id, uid=uid)); return True
-    if uid is not None and destination_location.uid != uid:
-        destination_location.uid = uid; return True
+    if destination_location is None: session.add(MessageLocation(message_id=message_id, folder_id=target_folder.id, uid=uid)); return True
+    if uid is not None and destination_location.uid != uid: destination_location.uid = uid; return True
     return False
 def _sync_move_locations(session, *, account_id: uuid.UUID, message: Message, source_folder: Folder | None, target_folder: Folder | None, target_remote_folder: str | None, remote_state: dict, changed: bool) -> tuple[bool, set[uuid.UUID]]:
     affected_folder_ids: set[uuid.UUID] = set()
@@ -54,21 +47,18 @@ def _emit_move_outbox_events(session, *, account_id: uuid.UUID, message: Message
     session.flush()
     session.add(OutboxEvent(event_type=OutboxEventType.MESSAGE_UPSERTED.value, account_id=account_id, payload={'message_id': str(message.id), 'remote_id': message.remote_id}))
     for folder_id in affected_folder_ids:
-        recompute_folder_stats(session, folder_id)
-        session.add(OutboxEvent(event_type=OutboxEventType.FOLDER_STATS_UPDATED.value, account_id=account_id, payload={'folder_id': str(folder_id)}))
+        recompute_folder_stats(session, folder_id); session.add(OutboxEvent(event_type=OutboxEventType.FOLDER_STATS_UPDATED.value, account_id=account_id, payload={'folder_id': str(folder_id)}))
 def persist_move_remote_state(session, *, account_id: uuid.UUID, provider_type: str, op_type: str, desired_state: dict, remote_state: dict) -> bool:
     if normalize_op_type(op_type) not in (OP_MOVE, OP_TRASH) or not isinstance(remote_state, dict): return False
     source_remote_id = _clean_nonempty_str(desired_state.get('remote_id'))
     if not source_remote_id: return False
     message = session.scalar(select(Message).where(Message.account_id == account_id, Message.remote_id == source_remote_id).with_for_update())
     if message is None: return False
-    new_remote_id = _clean_nonempty_str(remote_state.get('remote_id') or remote_state.get('id'))
-    target_remote_folder = _clean_nonempty_str(remote_state.get('folder_remote_id'))
+    new_remote_id = _clean_nonempty_str(remote_state.get('remote_id') or remote_state.get('id')); target_remote_folder = _clean_nonempty_str(remote_state.get('folder_remote_id'))
     source_remote_folder = desired_state.get('folder_remote_id')
     _assert_valid_move_identity(session, account_id=account_id, provider_type=provider_type, message=message, new_remote_id=new_remote_id, source_remote_folder=source_remote_folder, target_remote_folder=target_remote_folder)
     changed = False
-    if new_remote_id and new_remote_id != message.remote_id:
-        message.remote_id = new_remote_id; changed = True
+    if new_remote_id and new_remote_id != message.remote_id: message.remote_id = new_remote_id; changed = True
     source_folder, target_folder = _load_move_folders(session, account_id=account_id, source_remote_folder=source_remote_folder, target_remote_folder=target_remote_folder)
     changed, affected_folder_ids = _sync_move_locations(session, account_id=account_id, message=message, source_folder=source_folder, target_folder=target_folder, target_remote_folder=target_remote_folder, remote_state=remote_state, changed=changed)
     if not changed: return False

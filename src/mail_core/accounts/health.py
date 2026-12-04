@@ -1,24 +1,13 @@
 from __future__ import annotations
 import uuid
-from datetime import datetime, timedelta, timezone
-from typing import Any
-from sqlalchemy import Text, cast, func, literal, text, update
-from sqlalchemy.dialects.postgresql import ARRAY
-from sqlalchemy.orm import Session
+from datetime import datetime, timedelta, timezone; from typing import Any; from sqlalchemy import Text, cast, func, literal, text, update
+from sqlalchemy.dialects.postgresql import ARRAY; from sqlalchemy.orm import Session
 from mail_core.mail.domain.enums import ConnectivityState, CredentialState, OutboxEventType, SyncActivity
-from mail_core.mail.domain.failures import StructuredFailure, coerce_structured_failure
-from mail_core.mail.storage.models import Account, OutboxEvent
-CONNECTIVITY_FAILURE_THRESHOLD = 5
-CONNECTIVITY_WINDOW = timedelta(seconds=300)
-UNREACHABLE_RECHECK_INTERVAL = timedelta(minutes=15)
-UNREACHABLE_RECHECK_MAX_INTERVAL = timedelta(hours=6)
-CFG_FAILURE_TIMESTAMPS = 'connectivity_failure_timestamps'
-CFG_LAST_CONNECTIVITY_ERROR = 'last_connectivity_error'
-CFG_LAST_SYNCED_AT = 'last_synced_at'
-CFG_UNREACHABLE_PROBE_ATTEMPTS = 'unreachable_probe_attempts'
-CFG_UNREACHABLE_PROBE_NEXT_AT = 'unreachable_probe_next_at'
-CFG_UNREACHABLE_PROBE_LAST_ERROR = 'unreachable_probe_last_error'
-CFG_UNREACHABLE_PROBE_CLAIMED_AT = 'unreachable_probe_claimed_at'
+from mail_core.mail.domain.failures import StructuredFailure, coerce_structured_failure; from mail_core.mail.storage.models import Account, OutboxEvent
+CONNECTIVITY_FAILURE_THRESHOLD = 5; CONNECTIVITY_WINDOW = timedelta(seconds=300); UNREACHABLE_RECHECK_INTERVAL = timedelta(minutes=15)
+UNREACHABLE_RECHECK_MAX_INTERVAL = timedelta(hours=6); CFG_FAILURE_TIMESTAMPS = 'connectivity_failure_timestamps'; CFG_LAST_CONNECTIVITY_ERROR = 'last_connectivity_error'
+CFG_LAST_SYNCED_AT = 'last_synced_at'; CFG_UNREACHABLE_PROBE_ATTEMPTS = 'unreachable_probe_attempts'; CFG_UNREACHABLE_PROBE_NEXT_AT = 'unreachable_probe_next_at'
+CFG_UNREACHABLE_PROBE_LAST_ERROR = 'unreachable_probe_last_error'; CFG_UNREACHABLE_PROBE_CLAIMED_AT = 'unreachable_probe_claimed_at'
 CFG_UNREACHABLE_PROBE_CLAIM_TOKEN = 'unreachable_probe_claim_token'
 def _clear_unreachable_probe_state(cfg: dict[str, Any]) -> None:
     for key in (CFG_UNREACHABLE_PROBE_ATTEMPTS, CFG_UNREACHABLE_PROBE_NEXT_AT, CFG_UNREACHABLE_PROBE_LAST_ERROR, CFG_UNREACHABLE_PROBE_CLAIMED_AT, CFG_UNREACHABLE_PROBE_CLAIM_TOKEN):
@@ -52,14 +41,13 @@ def mark_credential_invalid(session: Session, account_id: uuid.UUID) -> Account 
             return session.scalar(stmt)
     acc = session.get(Account, account_id)
     if acc is None: return None
-    acc.credential_state = CredentialState.INVALID.value; acc.sync_enabled = False; acc.sync_activity = SyncActivity.IDLE.value
-    cfg = _config(acc); cfg[CFG_LAST_SYNCED_AT] = now_iso; acc.config = cfg; session.flush()
-    return acc
+    acc.credential_state = CredentialState.INVALID.value; acc.sync_enabled = False; acc.sync_activity = SyncActivity.IDLE.value; cfg = _config(acc); cfg[CFG_LAST_SYNCED_AT] = now_iso
+    acc.config = cfg; session.flush(); return acc
 def reset_credential(session: Session, account_id: uuid.UUID) -> Account | None:
     acc = session.get(Account, account_id)
     if acc is None: return None
-    acc.credential_state = CredentialState.VALID.value; acc.sync_enabled = True; cfg = _config(acc); _clear_unreachable_probe_state(cfg)
-    acc.config = cfg; session.flush(); return acc
+    acc.credential_state = CredentialState.VALID.value; acc.sync_enabled = True; cfg = _config(acc); _clear_unreachable_probe_state(cfg); acc.config = cfg
+    session.flush(); return acc
 def set_sync_activity(session: Session, account_id: uuid.UUID, *, active: bool) -> Account | None:
     acc = session.get(Account, account_id)
     if acc is None: return None
@@ -67,21 +55,18 @@ def set_sync_activity(session: Session, account_id: uuid.UUID, *, active: bool) 
 def record_connectivity_success(session: Session, account_id: uuid.UUID, *, now: datetime | None=None) -> Account | None:
     acc = session.get(Account, account_id)
     if acc is None: return None
-    now = now or _now(); previous = acc.connectivity_state; acc.connectivity_state = ConnectivityState.CONNECTED.value; cfg = _config(acc)
-    cfg.pop(CFG_FAILURE_TIMESTAMPS, None); cfg.pop(CFG_LAST_CONNECTIVITY_ERROR, None); cfg.pop('last_sync_error', None)
-    _clear_unreachable_probe_state(cfg); cfg[CFG_LAST_SYNCED_AT] = now.isoformat(); acc.config = cfg
+    now = now or _now(); previous = acc.connectivity_state; acc.connectivity_state = ConnectivityState.CONNECTED.value; cfg = _config(acc); cfg.pop(CFG_FAILURE_TIMESTAMPS, None)
+    cfg.pop(CFG_LAST_CONNECTIVITY_ERROR, None); cfg.pop('last_sync_error', None); _clear_unreachable_probe_state(cfg); cfg[CFG_LAST_SYNCED_AT] = now.isoformat(); acc.config = cfg
     _publish_connectivity_change(session, acc, previous); session.flush(); return acc
 def record_connectivity_failure(session: Session, account_id: uuid.UUID, *, error: StructuredFailure | BaseException | str, now: datetime | None=None) -> ConnectivityState | None:
     acc = session.get(Account, account_id)
     if acc is None: return None
-    now = now or _now(); previous = acc.connectivity_state; cfg = _config(acc); stamps = _failure_streak(cfg, now)
-    stamps.append(now)
+    now = now or _now(); previous = acc.connectivity_state; cfg = _config(acc); stamps = _failure_streak(cfg, now); stamps.append(now)
     if len(stamps) >= CONNECTIVITY_FAILURE_THRESHOLD and now - min(stamps) >= CONNECTIVITY_WINDOW:
         state = ConnectivityState.UNREACHABLE
     else: state = ConnectivityState.DEGRADED
-    acc.connectivity_state = state.value; cfg[CFG_FAILURE_TIMESTAMPS] = [stamp.isoformat() for stamp in stamps]
-    cfg[CFG_LAST_CONNECTIVITY_ERROR] = coerce_structured_failure(error).format(); cfg[CFG_LAST_SYNCED_AT] = now.isoformat(); acc.config = cfg
-    _publish_connectivity_change(session, acc, previous); session.flush(); return state
+    acc.connectivity_state = state.value; cfg[CFG_FAILURE_TIMESTAMPS] = [stamp.isoformat() for stamp in stamps]; cfg[CFG_LAST_CONNECTIVITY_ERROR] = coerce_structured_failure(error).format()
+    cfg[CFG_LAST_SYNCED_AT] = now.isoformat(); acc.config = cfg; _publish_connectivity_change(session, acc, previous); session.flush(); return state
 def unreachable_probe_due(cfg: dict[str, Any], *, now: datetime) -> bool:
     raw_next = cfg.get(CFG_UNREACHABLE_PROBE_NEXT_AT)
     if raw_next:

@@ -1,11 +1,7 @@
 from __future__ import annotations
 import uuid
-from dataclasses import dataclass
-from datetime import datetime, timezone
-from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import Session
-from mail_core.mail.storage.models import OutboxEvent, OutboxPublicationState
+from dataclasses import dataclass; from datetime import datetime, timezone; from sqlalchemy import select; from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session; from mail_core.mail.storage.models import OutboxEvent, OutboxPublicationState
 @dataclass(frozen=True, slots=True)
 class PublicationBatch:
     count: int; first_seq: int | None; last_seq: int | None; epoch: uuid.UUID
@@ -14,8 +10,8 @@ def get_publication_state(session: Session, *, with_for_update: bool=False) -> O
     if with_for_update: stmt = stmt.with_for_update()
     state = session.scalar(stmt)
     if state is not None: return state
-    values = dict(id=1, epoch=uuid.uuid4(), next_seq=1, pruned_through_seq=0)
-    session.execute(pg_insert(OutboxPublicationState).values(**values).on_conflict_do_nothing()); session.flush(); state = session.scalar(stmt)
+    values = dict(id=1, epoch=uuid.uuid4(), next_seq=1, pruned_through_seq=0); session.execute(pg_insert(OutboxPublicationState).values(**values).on_conflict_do_nothing()); session.flush()
+    state = session.scalar(stmt)
     if state is None: raise RuntimeError('outbox publication state row could not be created')
     return state
 def publish_committed_batch(session: Session, *, limit: int=100) -> PublicationBatch:
@@ -23,7 +19,5 @@ def publish_committed_batch(session: Session, *, limit: int=100) -> PublicationB
     rows = list(session.scalars(select(OutboxEvent).where(OutboxEvent.publication_seq.is_(None)).order_by(OutboxEvent.id.asc()).with_for_update().limit(limit)).all())
     if not rows: return PublicationBatch(count=0, first_seq=None, last_seq=None, epoch=state.epoch)
     now = datetime.now(timezone.utc); first_seq = state.next_seq; current_seq = first_seq
-    for row in rows:
-        row.publication_seq = current_seq; row.published_at = now; current_seq += 1
-    state.next_seq = current_seq; session.flush()
-    return PublicationBatch(count=len(rows), first_seq=first_seq, last_seq=current_seq - 1, epoch=state.epoch)
+    for row in rows: row.publication_seq = current_seq; row.published_at = now; current_seq += 1
+    state.next_seq = current_seq; session.flush(); return PublicationBatch(count=len(rows), first_seq=first_seq, last_seq=current_seq - 1, epoch=state.epoch)

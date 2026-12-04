@@ -1,6 +1,4 @@
-from __future__ import annotations
-from datetime import datetime
-from typing import Any
+from __future__ import annotations; from datetime import datetime; from typing import Any
 from mail_core.providers.base import DeltaChange, DeltaPage, MetadataPage, RemoteMessageMeta
 def _parse_dt(raw: str | None) -> datetime | None:
     if not isinstance(raw, str) or not raw: return None
@@ -32,13 +30,11 @@ def parse_graph_delta(data: dict[str, Any]) -> DeltaPage:
     for item in data.get('value') or []:
         rid = str(item.get('id') or '')
         if not rid: continue
-        if '@removed' in item or item.get('@removed'):
-            changes.append(DeltaChange(kind='delete', remote_id=rid)); continue
+        if '@removed' in item or item.get('@removed'): changes.append(DeltaChange(kind='delete', remote_id=rid)); continue
         meta = _meta_from_graph(item); flags: dict[str, Any] = {}
         if meta.is_read is not None: flags['is_read'] = meta.is_read
         if meta.is_flagged is not None: flags['is_flagged'] = meta.is_flagged
-        has_content = bool(meta.supplied_fields - {'is_read', 'is_flagged'})
-        kind = 'flag' if item.get('_flag_only') or not has_content else 'upsert'
+        has_content = bool(meta.supplied_fields - {'is_read', 'is_flagged'}); kind = 'flag' if item.get('_flag_only') or not has_content else 'upsert'
         changes.append(DeltaChange(kind=kind, remote_id=rid, meta=meta if has_content else None, flags=flags))
     next_link = data.get('@odata.nextLink') or data.get('next_link'); delta_link = data.get('@odata.deltaLink') or data.get('delta_link')
     if next_link:

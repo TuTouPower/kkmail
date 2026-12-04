@@ -1,16 +1,10 @@
 from __future__ import annotations
 import uuid
-from datetime import datetime, timezone
-from sqlalchemy import case, select, update
-from sqlalchemy.orm import Session
+from datetime import datetime, timezone; from sqlalchemy import case, select, update; from sqlalchemy.orm import Session
 from mail_core.mail.domain.enums import CredentialState, ExecutionOrigin, FolderRemoteState, JobStatus, JobType, SyncPlanState, SyncPriorityClass, SyncRunStatus, SyncTargetKind, SyncTargetState
-from mail_core.mail.storage.models import Account, Folder, SyncCheckpoint, SyncPlan, SyncRun, SyncTarget, WorkerJob
-from mail_core.sync.context import sync_job_payload
+from mail_core.mail.storage.models import Account, Folder, SyncCheckpoint, SyncPlan, SyncRun, SyncTarget, WorkerJob; from mail_core.sync.context import sync_job_payload
 from mail_core.sync.jobs import LEASE_JOB_TYPES, enqueue_job
-PHASE_DISCOVERY = 'folder_discovery'
-PHASE_METADATA = 'metadata'
-PHASE_DELTA = 'delta'
-PHASE_RECONCILE = 'reconcile'
+PHASE_DISCOVERY = 'folder_discovery'; PHASE_METADATA = 'metadata'; PHASE_DELTA = 'delta'; PHASE_RECONCILE = 'reconcile'
 TERMINAL_TARGET_STATES = (SyncTargetState.SATISFIED.value, SyncTargetState.FAILED.value, SyncTargetState.CANCELLED.value)
 ACTIVE_PLAN_STATES = (SyncPlanState.QUEUED.value, SyncPlanState.RUNNING.value)
 BLOCKER_MESSAGES = {'account_deleted': '账户已删除，无法完成同步', 'account_sync_disabled': '账户同步已停用，无法完成同步', 'credential_invalid': '账户凭据无效，无法完成同步', 'folder_deleted': '文件夹已删除，无法完成同步'}
@@ -41,10 +35,8 @@ def target_criterion_met(session: Session, target: SyncTarget) -> bool:
     cp = _checkpoint(session, target)
     if cp is None: return False
     if target.kind == SyncTargetKind.METADATA.value:
-        reconciled = _aware(cp.last_reconciled_at)
-        return bool(cp.full_scan_complete) and reconciled is not None and (reconciled >= _aware(target.requested_at))
-    if target.kind == SyncTargetKind.DELTA.value:
-        settled = _aware(cp.last_delta_data_settled_at); return settled is not None and settled >= _aware(target.requested_at)
+        reconciled = _aware(cp.last_reconciled_at); return bool(cp.full_scan_complete) and reconciled is not None and (reconciled >= _aware(target.requested_at))
+    if target.kind == SyncTargetKind.DELTA.value: settled = _aware(cp.last_delta_data_settled_at); return settled is not None and settled >= _aware(target.requested_at)
     return False
 def next_execution_phase(session: Session, target: SyncTarget) -> str | None:
     if target.kind == SyncTargetKind.DISCOVERY.value: return None if target_criterion_met(session, target) else PHASE_DISCOVERY
@@ -52,17 +44,15 @@ def next_execution_phase(session: Session, target: SyncTarget) -> str | None:
     cp = _checkpoint(session, target)
     if target.kind == SyncTargetKind.METADATA.value:
         if cp is None or not bool(cp.full_scan_complete): return PHASE_METADATA
-        reconciled = _aware(cp.last_reconciled_at)
-        return PHASE_RECONCILE if reconciled is None or reconciled < _aware(target.requested_at) else None
+        reconciled = _aware(cp.last_reconciled_at); return PHASE_RECONCILE if reconciled is None or reconciled < _aware(target.requested_at) else None
     if target.kind == SyncTargetKind.DELTA.value:
         if cp is None or not bool(cp.full_scan_complete): return PHASE_METADATA
         return None if target_criterion_met(session, target) else PHASE_DELTA
     return None
-def _dedupe_key(phase: str, target: SyncTarget) -> str:
-    return f'sync:{target.account_id}' if phase == PHASE_DISCOVERY else f'{phase}:{target.account_id}:{target.folder_id}'
+def _dedupe_key(phase: str, target: SyncTarget) -> str: return f'sync:{target.account_id}' if phase == PHASE_DISCOVERY else f'{phase}:{target.account_id}:{target.folder_id}'
 def mark_target_satisfied(session: Session, target: SyncTarget, *, now: datetime | None=None) -> uuid.UUID:
-    target.state = SyncTargetState.SATISFIED.value; target.job_id = None; target.phase = None; target.finished_at = now or _now()
-    target.error_code = None; target.safe_error = None
+    target.state = SyncTargetState.SATISFIED.value; target.job_id = None; target.phase = None; target.finished_at = now or _now(); target.error_code = None
+    target.safe_error = None
     if target.kind == SyncTargetKind.DISCOVERY.value and target.account_id is not None:
         from mail_core.mail.application.sync_plans import add_plan_targets_for_account
         add_plan_targets_for_account(session, plan_id=target.plan_id, account_id=target.account_id)
@@ -73,11 +63,9 @@ def evaluate_open_targets(session: Session, *, limit: int=500) -> dict[uuid.UUID
     for target in rows:
         blocker = target_blocker(session, target)
         if blocker is not None:
-            target.job_id = None; target.phase = None; target.state = SyncTargetState.FAILED.value; target.finished_at = now
-            target.error_code = blocker; target.safe_error = BLOCKER_MESSAGES[blocker]
-            satisfied[target.plan_id] = satisfied.get(target.plan_id, 0) + 1
-        elif target_criterion_met(session, target):
-            mark_target_satisfied(session, target, now=now); satisfied[target.plan_id] = satisfied.get(target.plan_id, 0) + 1
+            target.job_id = None; target.phase = None; target.state = SyncTargetState.FAILED.value; target.finished_at = now; target.error_code = blocker
+            target.safe_error = BLOCKER_MESSAGES[blocker]; satisfied[target.plan_id] = satisfied.get(target.plan_id, 0) + 1
+        elif target_criterion_met(session, target): mark_target_satisfied(session, target, now=now); satisfied[target.plan_id] = satisfied.get(target.plan_id, 0) + 1
     if rows: session.flush()
     return satisfied
 def _busy_account_state(session: Session) -> tuple[set[uuid.UUID], dict[uuid.UUID, set[str]]]:
@@ -102,14 +90,12 @@ def admit_sync_targets(session: Session, *, limit: int, allow_background: bool=T
         if not allow_background and target.priority_class != SyncPriorityClass.FOREGROUND.value: continue
         blocker = target_blocker(session, target)
         if blocker is not None:
-            target.state = SyncTargetState.FAILED.value; target.finished_at = now; target.error_code = blocker
-            target.safe_error = BLOCKER_MESSAGES[blocker]; touched_plans.add(target.plan_id); continue
-        if target_criterion_met(session, target):
-            mark_target_satisfied(session, target, now=now); touched_plans.add(target.plan_id); continue
+            target.state = SyncTargetState.FAILED.value; target.finished_at = now; target.error_code = blocker; target.safe_error = BLOCKER_MESSAGES[blocker]; touched_plans.add(target.plan_id)
+            continue
+        if target_criterion_met(session, target): mark_target_satisfied(session, target, now=now); touched_plans.add(target.plan_id); continue
         phase = next_execution_phase(session, target)
         if phase is None:
-            if target_criterion_met(session, target):
-                mark_target_satisfied(session, target, now=now); touched_plans.add(target.plan_id)
+            if target_criterion_met(session, target): mark_target_satisfied(session, target, now=now); touched_plans.add(target.plan_id)
             continue
         if target.account_id is not None:
             active = active_job_keys.get(target.account_id)

@@ -1,19 +1,12 @@
 from __future__ import annotations
 import uuid
-from datetime import datetime, timedelta, timezone
-from sqlalchemy import case, or_, select, update
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
-from mail_core.mail.domain.enums import OutboxEventType, RemoteOperationStatus
-from mail_core.mail.domain.failures import StructuredFailure
-from mail_core.mail.storage.models import Message, OutboxEvent, RemoteOperation
-from mail_core.security.redact import redact
-OUTCOME_UNKNOWN_MARKER = 'remote_outcome_unknown'
-IDEMPOTENT_REPLAY_OP_TYPES = frozenset({'mark_read', 'set_flag', 'set_read', 'read', 'flag', 'star', 'flagged'})
+from datetime import datetime, timedelta, timezone; from sqlalchemy import case, or_, select, update; from sqlalchemy.exc import IntegrityError; from sqlalchemy.orm import Session
+from mail_core.mail.domain.enums import OutboxEventType, RemoteOperationStatus; from mail_core.mail.domain.failures import StructuredFailure
+from mail_core.mail.storage.models import Message, OutboxEvent, RemoteOperation; from mail_core.security.redact import redact
+OUTCOME_UNKNOWN_MARKER = 'remote_outcome_unknown'; IDEMPOTENT_REPLAY_OP_TYPES = frozenset({'mark_read', 'set_flag', 'set_read', 'read', 'flag', 'star', 'flagged'})
 def mark_outcome_unknown(session: Session, op: RemoteOperation, error: StructuredFailure | str | None=None) -> None:
     detail = error.format() if isinstance(error, StructuredFailure) else str(error or ''); op.status = RemoteOperationStatus.IN_PROGRESS.value
-    op.last_error = (f'{OUTCOME_UNKNOWN_MARKER}: {detail}'.strip() if detail else OUTCOME_UNKNOWN_MARKER)[:2000]
-    op.updated_at = datetime.now(timezone.utc); session.flush()
+    op.last_error = (f'{OUTCOME_UNKNOWN_MARKER}: {detail}'.strip() if detail else OUTCOME_UNKNOWN_MARKER)[:2000]; op.updated_at = datetime.now(timezone.utc); session.flush()
 def cancel_pending_ops_for_message(session: Session, *, account_id: uuid.UUID, remote_id: str) -> int:
     if not hasattr(session, 'execute'): return 0
     res = session.execute(update(RemoteOperation).where(RemoteOperation.account_id == account_id, RemoteOperation.entity_key.in_((f'msg:{remote_id}:read', f'msg:{remote_id}:flag')), RemoteOperation.status == RemoteOperationStatus.PENDING.value).values(status=RemoteOperationStatus.DONE.value, next_attempt_at=None, last_error='coalesced_into_trash', updated_at=datetime.now(timezone.utc)))
@@ -24,31 +17,26 @@ def _ensure_operation_owner(existing: RemoteOperation, *, account_id: uuid.UUID,
 def _coalesce_existing(session: Session, existing: RemoteOperation, *, account_id: uuid.UUID, entity_key: str, op_type: str, desired_state: dict) -> RemoteOperation:
     _ensure_operation_owner(existing, account_id=account_id, entity_key=entity_key, op_type=op_type); now = datetime.now(timezone.utc)
     if existing.status == RemoteOperationStatus.DONE.value: existing.created_at = now
-    new_desired = dict(desired_state); new_desired['revision'] = int((existing.desired_state or {}).get('revision') or 0) + 1
-    existing.desired_state = new_desired; existing.status = RemoteOperationStatus.PENDING.value; existing.next_attempt_at = None
-    existing.updated_at = now
+    new_desired = dict(desired_state); new_desired['revision'] = int((existing.desired_state or {}).get('revision') or 0) + 1; existing.desired_state = new_desired
+    existing.status = RemoteOperationStatus.PENDING.value; existing.next_attempt_at = None; existing.updated_at = now
     session.add(OutboxEvent(event_type=OutboxEventType.REMOTE_OPERATION_UPDATED.value, account_id=account_id, payload={'operation_id': str(existing.id), 'status': existing.status, 'op_type': op_type, 'revision': new_desired['revision'], 'upsert': True}))
     session.flush(); return existing
 def enqueue_remote_operation(session: Session, *, account_id: uuid.UUID, entity_key: str, op_type: str, desired_state: dict, idempotency_key: str | None=None) -> RemoteOperation:
     if idempotency_key:
         existing = session.scalar(select(RemoteOperation).where(RemoteOperation.account_id == account_id).where(RemoteOperation.idempotency_key == idempotency_key).limit(1).with_for_update())
-        if existing is not None:
-            return _coalesce_existing(session, existing, account_id=account_id, entity_key=entity_key, op_type=op_type, desired_state=desired_state)
+        if existing is not None: return _coalesce_existing(session, existing, account_id=account_id, entity_key=entity_key, op_type=op_type, desired_state=desired_state)
     active_op = session.scalar(select(RemoteOperation).where(RemoteOperation.account_id == account_id).where(RemoteOperation.entity_key == entity_key).where(RemoteOperation.status.in_([RemoteOperationStatus.PENDING.value, RemoteOperationStatus.IN_PROGRESS.value])).order_by(case((RemoteOperation.status == RemoteOperationStatus.PENDING.value, 0), else_=1), RemoteOperation.created_at.asc()).limit(1).with_for_update())
-    if active_op is not None:
-        return _coalesce_existing(session, active_op, account_id=account_id, entity_key=entity_key, op_type=op_type, desired_state=desired_state)
+    if active_op is not None: return _coalesce_existing(session, active_op, account_id=account_id, entity_key=entity_key, op_type=op_type, desired_state=desired_state)
     initial_desired = dict(desired_state); initial_desired.setdefault('revision', 1)
     op = RemoteOperation(account_id=account_id, entity_key=entity_key, op_type=op_type, desired_state=initial_desired, status=RemoteOperationStatus.PENDING.value, idempotency_key=idempotency_key)
     if idempotency_key:
         try:
-            with session.begin_nested():
-                session.add(op); session.flush()
+            with session.begin_nested(): session.add(op); session.flush()
         except IntegrityError:
             existing = session.scalar(select(RemoteOperation).where(RemoteOperation.idempotency_key == idempotency_key).limit(1).with_for_update())
             if existing is None: raise
             return _coalesce_existing(session, existing, account_id=account_id, entity_key=entity_key, op_type=op_type, desired_state=desired_state)
-    else:
-        session.add(op); session.flush()
+    else: session.add(op); session.flush()
     session.add(OutboxEvent(event_type=OutboxEventType.REMOTE_OPERATION_UPDATED.value, account_id=account_id, payload={'operation_id': str(op.id), 'status': op.status, 'op_type': op_type}))
     return op
 def _settle_message_intent_revision(session: Session, op: RemoteOperation) -> None:

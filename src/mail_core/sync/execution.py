@@ -1,17 +1,12 @@
 from __future__ import annotations
 import uuid
-from datetime import datetime, timezone
-from typing import Iterable
-from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from datetime import datetime, timezone; from typing import Iterable; from sqlalchemy import or_, select; from sqlalchemy.orm import Session
 from mail_core.mail.domain.enums import JobType, OutboxEventType, SyncExecutionOutcome, SyncPlanState, SyncTargetState
 from mail_core.mail.storage.models import OutboxEvent, SyncPlan, SyncTarget, WorkerJob
 OPEN_TARGET_STATES = (SyncTargetState.QUEUED.value, SyncTargetState.RUNNING.value)
 TERMINAL_TARGET_STATES = (SyncTargetState.SATISFIED.value, SyncTargetState.FAILED.value, SyncTargetState.CANCELLED.value)
-TERMINAL_PLAN_STATES = (SyncPlanState.COMPLETE.value, SyncPlanState.FAILED.value, SyncPlanState.CANCELLED.value)
-DEFAULT_FAILURE_MESSAGE = '同步失败，请稍后重试'
-ACCOUNT_DELETED_MESSAGE = '账户已删除，无法完成同步'
-FOLDER_DELETED_MESSAGE = '文件夹已删除，无法完成同步'
+TERMINAL_PLAN_STATES = (SyncPlanState.COMPLETE.value, SyncPlanState.FAILED.value, SyncPlanState.CANCELLED.value); DEFAULT_FAILURE_MESSAGE = '同步失败，请稍后重试'
+ACCOUNT_DELETED_MESSAGE = '账户已删除，无法完成同步'; FOLDER_DELETED_MESSAGE = '文件夹已删除，无法完成同步'
 _BLOCKER_MESSAGES = {'account_deleted': ACCOUNT_DELETED_MESSAGE, 'account_sync_disabled': '账户同步已停用，无法完成同步', 'credential_invalid': '账户凭据无效，无法完成同步', 'folder_deleted': FOLDER_DELETED_MESSAGE}
 _PHASE_BY_JOB_TYPE: dict[str, str] = {JobType.SYNC_ACCOUNT_FOLDERS.value: 'folder_discovery', JobType.SYNC_FOLDER_METADATA.value: 'metadata', JobType.SYNC_FOLDER_DELTA.value: 'delta', JobType.RECONCILE_FOLDER.value: 'reconcile'}
 def _now() -> datetime: return datetime.now(timezone.utc)
@@ -38,8 +33,7 @@ def bind_executions_for_job(session: Session, job: WorkerJob) -> None:
         if not hasattr(target, 'plan_id') or target.state in TERMINAL_TARGET_STATES: continue
         if target.job_id is not None and target.job_id != job.id and (target.state == SyncTargetState.RUNNING.value): continue
         target.job_id = job.id; target.phase = phase; target.state = SyncTargetState.RUNNING.value; touched_plans.add(target.plan_id)
-    if touched_plans:
-        session.flush(); refresh_plans(session, touched_plans)
+    if touched_plans: session.flush(); refresh_plans(session, touched_plans)
 def settle_job_executions(session: Session, job: WorkerJob, *, outcome: str, error_code: str | None=None, safe_error: str | None=None) -> set[uuid.UUID]:
     if getattr(job, 'id', None) is None or not hasattr(session, 'scalars'): return set()
     payload_ids = _payload_target_ids(job); conds = [SyncTarget.job_id == job.id]
@@ -52,15 +46,12 @@ def settle_job_executions(session: Session, job: WorkerJob, *, outcome: str, err
         if target.job_id is not None and target.job_id != job.id: continue
         plan_ids.add(target.plan_id); target.job_id = None; target.phase = None; blocker = target_blocker(session, target)
         if blocker is not None:
-            target.state = SyncTargetState.FAILED.value; target.finished_at = now; target.error_code = blocker
-            target.safe_error = _BLOCKER_MESSAGES[blocker]; continue
-        if target_criterion_met(session, target):
-            mark_target_satisfied(session, target, now=now); continue
+            target.state = SyncTargetState.FAILED.value; target.finished_at = now; target.error_code = blocker; target.safe_error = _BLOCKER_MESSAGES[blocker]; continue
+        if target_criterion_met(session, target): mark_target_satisfied(session, target, now=now); continue
         if outcome == SyncExecutionOutcome.FAILED.value:
             target.state = SyncTargetState.FAILED.value; target.finished_at = now; target.error_code = error_code or 'sync_failed'
             target.safe_error = (safe_error or DEFAULT_FAILURE_MESSAGE)[:500]
-        else:
-            target.state = SyncTargetState.QUEUED.value; target.finished_at = None
+        else: target.state = SyncTargetState.QUEUED.value; target.finished_at = None
     session.flush(); refresh_plans(session, plan_ids); return plan_ids
 def fail_open_targets(session: Session, *, account_id: uuid.UUID | None=None, folder_id: uuid.UUID | None=None, error_code: str, safe_error: str) -> set[uuid.UUID]:
     stmt = select(SyncTarget).where(SyncTarget.state.in_(OPEN_TARGET_STATES))
@@ -70,16 +61,14 @@ def fail_open_targets(session: Session, *, account_id: uuid.UUID | None=None, fo
     if not targets: return set()
     now = _now(); plan_ids: set[uuid.UUID] = set()
     for target in targets:
-        target.job_id = None; target.phase = None; target.state = SyncTargetState.FAILED.value; target.error_code = error_code
-        target.safe_error = safe_error[:500]; target.finished_at = now; plan_ids.add(target.plan_id)
+        target.job_id = None; target.phase = None; target.state = SyncTargetState.FAILED.value; target.error_code = error_code; target.safe_error = safe_error[:500]
+        target.finished_at = now; plan_ids.add(target.plan_id)
     session.flush(); refresh_plans(session, plan_ids); return plan_ids
 def refresh_plans(session: Session, plan_ids: Iterable[uuid.UUID]) -> None:
     ids = sorted({pid for pid in plan_ids if pid is not None})
     if not ids: return
-    plans = {p.id: p for p in session.scalars(select(SyncPlan).where(SyncPlan.id.in_(ids)).order_by(SyncPlan.id).with_for_update()).all()}
-    targets_by_plan: dict[uuid.UUID, list[SyncTarget]] = {}
-    for t in session.scalars(select(SyncTarget).where(SyncTarget.plan_id.in_(ids)).order_by(SyncTarget.id)).all():
-        targets_by_plan.setdefault(t.plan_id, []).append(t)
+    plans = {p.id: p for p in session.scalars(select(SyncPlan).where(SyncPlan.id.in_(ids)).order_by(SyncPlan.id).with_for_update()).all()}; targets_by_plan: dict[uuid.UUID, list[SyncTarget]] = {}
+    for t in session.scalars(select(SyncTarget).where(SyncTarget.plan_id.in_(ids)).order_by(SyncTarget.id)).all(): targets_by_plan.setdefault(t.plan_id, []).append(t)
     now = _now()
     for plan_id in ids:
         plan = plans.get(plan_id)
@@ -106,11 +95,9 @@ def converge_stalled_targets(session: Session, *, limit: int=200) -> int:
     for target in rows:
         blocker = target_blocker(session, target)
         if blocker is None:
-            if target_criterion_met(session, target):
-                target.job_id = None; target.phase = None; mark_target_satisfied(session, target, now=now); plan_ids.add(target.plan_id)
+            if target_criterion_met(session, target): target.job_id = None; target.phase = None; mark_target_satisfied(session, target, now=now); plan_ids.add(target.plan_id)
             continue
-        target.job_id = None; target.phase = None; target.state = SyncTargetState.FAILED.value; target.error_code = blocker
-        target.safe_error = _BLOCKER_MESSAGES[blocker]; target.finished_at = now; plan_ids.add(target.plan_id); converged += 1
-    if plan_ids:
-        session.flush(); refresh_plans(session, plan_ids)
+        target.job_id = None; target.phase = None; target.state = SyncTargetState.FAILED.value; target.error_code = blocker; target.safe_error = _BLOCKER_MESSAGES[blocker]
+        target.finished_at = now; plan_ids.add(target.plan_id); converged += 1
+    if plan_ids: session.flush(); refresh_plans(session, plan_ids)
     return converged
