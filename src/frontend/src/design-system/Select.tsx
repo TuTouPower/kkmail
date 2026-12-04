@@ -2,12 +2,10 @@ import { useId, useState, type KeyboardEvent } from 'react'
 import { PopoverSurface } from './PopoverSurface'
 import { usePopover } from './usePopover'
 import './select.css'
-
 export interface SelectOption {
   value: string
   label: string
 }
-
 interface CommonProps {
   id?: string
   value: string
@@ -17,9 +15,7 @@ interface CommonProps {
   disabled?: boolean
   placeholder?: string
 }
-
 type SelectProps = CommonProps
-
 export function Select({ id, value, options, onChange, ariaLabel, disabled, placeholder }: SelectProps) {
   const [activeIndex, setActiveIndex] = useState(0)
   const popover = usePopover<HTMLButtonElement>({ matchAnchorWidth: true, maxHeight: 240 })
@@ -27,19 +23,16 @@ export function Select({ id, value, options, onChange, ariaLabel, disabled, plac
   const listId = useId()
   const selectedIndex = options.findIndex(option => option.value === value)
   const current = selectedIndex >= 0 ? options[selectedIndex] : undefined
-
   const commit = (index: number) => {
     const option = options[index]
     if (!option) return
     onChange(option.value)
     popover.hide(true)
   }
-
   const show = () => {
     setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0)
     popover.show()
   }
-
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (disabled) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -60,7 +53,6 @@ export function Select({ id, value, options, onChange, ariaLabel, disabled, plac
     }
     if (event.key === 'Tab' && popover.open) popover.hide(false)
   }
-
   return <div className="ds-select">
     <button
       ref={anchorRef}
@@ -92,7 +84,6 @@ export function Select({ id, value, options, onChange, ariaLabel, disabled, plac
     </PopoverSurface>
   </div>
 }
-
 export function Combobox({ id, value, options, onChange, ariaLabel, disabled, placeholder }: CommonProps) {
   const [activeIndex, setActiveIndex] = useState(0)
   const popover = usePopover<HTMLInputElement>({ matchAnchorWidth: true, maxHeight: 240 })
@@ -100,14 +91,12 @@ export function Combobox({ id, value, options, onChange, ariaLabel, disabled, pl
   const listId = useId()
   const filterOptions = (input: string) => options.filter(option => !input || option.value.toLowerCase().includes(input.toLowerCase()) || option.label.toLowerCase().includes(input.toLowerCase()))
   const matches = filterOptions(value)
-
   const commit = (index: number) => {
     const option = matches[index]
     if (!option) return
     onChange(option.value)
     popover.hide(true)
   }
-
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (disabled) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -129,7 +118,6 @@ export function Combobox({ id, value, options, onChange, ariaLabel, disabled, pl
     }
     if (event.key === 'Tab' && popover.open) popover.hide(false)
   }
-
   return <div className="ds-select ds-combobox">
     <input
       ref={anchorRef}

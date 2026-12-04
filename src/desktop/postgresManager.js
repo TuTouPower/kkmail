@@ -1,87 +1,55 @@
-/**
- * Local PostgreSQL child-process lifecycle for mail-core (architecture §4.3).
- *
- * Data directory MUST live under the OS app-data path (outside the install /
- * Electron resources dir). Uninstall must not delete this directory by default.
- *
- * When no postgres/initdb/pg_ctl binaries are present, methods return
- * { ok: false, stub: true, reason }; main.js treats that as a fatal startup error.
- */
-
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const crypto = require('crypto')
 const cp = require('child_process')
 const { scrubEnv } = require('./startup')
-
 const DEFAULT_PORT = 54329
 const BIN_PROBE_TIMEOUT_MS = 5000
 const MANAGED_CONFIG_BEGIN = '# BEGIN kkmail managed PostgreSQL settings'
 const MANAGED_CONFIG_END = '# END kkmail managed PostgreSQL settings'
-
-/** Official PG binaries: packaged resources/pgsql/bin, else desktop/vendor/pgsql/bin. */
 function defaultVendorBinDir() {
   try {
     const { app } = require('electron')
     if (app && app.isPackaged) {
       const packaged = path.join(process.resourcesPath, 'pgsql', 'bin')
-      if (fs.existsSync(path.join(packaged, 'pg_ctl')) || fs.existsSync(path.join(packaged, 'pg_ctl.exe'))) {
-        return packaged
-      }
+      if (fs.existsSync(path.join(packaged, 'pg_ctl')) || fs.existsSync(path.join(packaged, 'pg_ctl.exe'))) { return packaged }
     }
   } catch (_) {
     /* not running under electron */
   }
   if (process.resourcesPath) {
     const packaged = path.join(process.resourcesPath, 'pgsql', 'bin')
-    if (fs.existsSync(path.join(packaged, 'pg_ctl')) || fs.existsSync(path.join(packaged, 'pg_ctl.exe'))) {
-      return packaged
-    }
+    if (fs.existsSync(path.join(packaged, 'pg_ctl')) || fs.existsSync(path.join(packaged, 'pg_ctl.exe'))) { return packaged }
   }
   return path.join(__dirname, 'vendor', 'pgsql', 'bin')
 }
-
-/**
- * Prefer Electron userData; else ~/.kkmail; never a shared world-writable /tmp/.kkmail.
- * Last resort: per-uid directory under os.tmpdir().
- */
 function defaultMailDataRoot(app) {
-  if (app && typeof app.getPath === 'function') {
-    return path.join(app.getPath('userData'), 'mail-core-data')
-  }
+  if (app && typeof app.getPath === 'function') { return path.join(app.getPath('userData'), 'mail-core-data') }
   let home = ''
   try {
     home = os.homedir() || ''
   } catch (_) {
     home = ''
   }
-  if (home && home !== '/' && !home.startsWith(`${path.sep}tmp`) && home !== os.tmpdir()) {
-    return path.join(home, '.kkmail', 'mail-core-data')
-  }
+  if (home && home !== '/' && !home.startsWith(`${path.sep}tmp`) && home !== os.tmpdir()) { return path.join(home, '.kkmail', 'mail-core-data') }
   const xdg = process.env.XDG_DATA_HOME
   if (xdg) return path.join(xdg, 'kkmail', 'mail-core-data')
   const uid = typeof process.getuid === 'function' ? String(process.getuid()) : 'user'
   return path.join(os.tmpdir(), `kkmail-${uid}`, 'mail-core-data')
 }
-
 function resolveBin(name, hintDir) {
   if (hintDir) {
     const candidate = path.join(hintDir, process.platform === 'win32' ? `${name}.exe` : name)
     if (fs.existsSync(candidate)) return candidate
   }
-  // PATH lookup via `which`-like: rely on spawnSync later; return name for PATH.
   return name
 }
-
 function parsePgPort(raw, fallback = DEFAULT_PORT) {
   const n = Number(raw == null || raw === '' ? fallback : raw)
-  if (!Number.isInteger(n) || n < 1 || n > 65535) {
-    throw new Error(`KKMAIL_PG_PORT 无效（需要 1–65535 的整数）: ${raw}`)
-  }
+  if (!Number.isInteger(n) || n <1 || n > 65535) { throw new Error(`KKMAIL_PG_PORT 无效（需要 1–65535 的整数）: ${raw}`) }
   return n
 }
-
 function reconcilePostgresConfig(confPath, port) {
   let config
   try {
@@ -89,26 +57,16 @@ function reconcilePostgresConfig(confPath, port) {
   } catch (err) {
     return { ok: false, reason: `Could not read postgresql.conf: ${err.message}` }
   }
-
   const block = `${MANAGED_CONFIG_BEGIN}\nlisten_addresses = '127.0.0.1'\nport = ${port}\n${MANAGED_CONFIG_END}`
   if (config.trimEnd().endsWith(block)) return { ok: true, changed: false }
-
   let base = config
   while (true) {
     const begin = base.indexOf(MANAGED_CONFIG_BEGIN)
     const end = begin === -1 ? -1 : base.indexOf(MANAGED_CONFIG_END, begin)
-    if (begin === -1) {
-      if (base.includes(MANAGED_CONFIG_END)) {
-        return { ok: false, reason: 'postgresql.conf has an unmatched kkmail managed settings marker' }
-      }
-      break
-    }
-    if (end === -1) {
-      return { ok: false, reason: 'postgresql.conf has an incomplete kkmail managed settings block' }
-    }
+    if (begin === -1) { if (base.includes(MANAGED_CONFIG_END)) { return { ok: false, reason: 'postgresql.conf has an unmatched kkmail managed settings marker' } } break }
+    if (end === -1) { return { ok: false, reason: 'postgresql.conf has an incomplete kkmail managed settings block' } }
     base = base.slice(0, begin) + base.slice(end + MANAGED_CONFIG_END.length)
   }
-
   const updated = `${base.replace(/\s*$/, '')}\n\n${block}\n`
   const tempPath = `${confPath}.kkmail-${process.pid}-${crypto.randomBytes(6).toString('hex')}.tmp`
   let fd = null
@@ -131,20 +89,15 @@ function reconcilePostgresConfig(confPath, port) {
   }
   return { ok: true, changed: true }
 }
-
 function runningPostmasterSettings(pgData) {
   try {
     const lines = fs.readFileSync(path.join(pgData, 'postmaster.pid'), 'utf8').split(/\r?\n/)
     const port = Number(lines[3])
-    return {
-      port: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null,
-      listenAddresses: lines[5] ? lines[5].trim() : null,
-    }
+    return { port: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null, listenAddresses: lines[5] ? lines[5].trim() : null, }
   } catch (_) {
     return null
   }
 }
-
 function healStalePostmasterPid(pgData, options = {}) {
   const pidFile = path.join(pgData, 'postmaster.pid')
   if (!fs.existsSync(pidFile)) return { healed: false, reason: 'absent' }
@@ -155,10 +108,7 @@ function healStalePostmasterPid(pgData, options = {}) {
     return { healed: false, reason: 'unreadable' }
   }
   const pid = Number((raw.split(/\r?\n/)[0] || '').trim())
-  const unlinkStale = (reason) => {
-    try { fs.unlinkSync(pidFile) } catch (_) { return { healed: false, reason: 'unlink_failed' } }
-    return { healed: true, reason, pid }
-  }
+  const unlinkStale = (reason) => { try { fs.unlinkSync(pidFile) } catch (_) { return { healed: false, reason: 'unlink_failed' } } return { healed: true, reason, pid } }
   if (!Number.isInteger(pid) || pid <= 0) return unlinkStale('corrupted_pid')
   const killFn = options.kill || process.kill.bind(process)
   try {
@@ -172,12 +122,9 @@ function healStalePostmasterPid(pgData, options = {}) {
     : spawnFn('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', timeout: 3000 })
   const comm = `${(probe && probe.stdout) || ''}`.trim().toLowerCase()
   if (!probe || probe.error) return { healed: false, reason: 'probe_failed', pid }
-  if (comm.includes('postgres') || comm.includes('postmaster')) {
-    return { healed: false, reason: 'live_postgres', pid }
-  }
+  if (comm.includes('postgres') || comm.includes('postmaster')) { return { healed: false, reason: 'live_postgres', pid } }
   return unlinkStale('recycled_pid')
 }
-
 function PostgresManager(options = {}) {
   this.app = options.app || null
   this.dataRoot = options.dataRoot || defaultMailDataRoot(this.app)
@@ -196,8 +143,6 @@ function PostgresManager(options = {}) {
   this._binProbeTimeoutMs = options.binProbeTimeoutMs != null ? options.binProbeTimeoutMs : BIN_PROBE_TIMEOUT_MS
   this._spawnSync = options.spawnSync || cp.spawnSync
 }
-
-/** Per-install PG password persisted (0600); an override is saved only on first use. */
 PostgresManager.prototype.password = function password() {
   const file = path.join(this.dataRoot, 'secrets', 'pg-password')
   const persistPasswordOnce = value => {
@@ -213,11 +158,6 @@ PostgresManager.prototype.password = function password() {
   }
   if (this._passwordOverride) {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-    // A21: the override only takes effect when it is the value persisted
-    // on first use. If a password file already exists, the cluster was
-    // initialized with the persisted password, so that value is
-    // authoritative — returning the unpersisted override here would make
-    // databaseUrl()/PGPASSWORD silently use the wrong password.
     try {
       const persisted = fs.readFileSync(file, 'utf8').trim()
       if (persisted) return persisted
@@ -235,12 +175,10 @@ PostgresManager.prototype.password = function password() {
   const v = crypto.randomBytes(24).toString('hex')
   return persistPasswordOnce(v)
 }
-
 PostgresManager.prototype.databaseUrl = function databaseUrl() {
   const pw = encodeURIComponent(this.password())
   return `postgresql+psycopg://${this.user}:${pw}@127.0.0.1:${this.port}/${this.database}`
 }
-
 PostgresManager.prototype.paths = function paths() {
   return {
     dataRoot: this.dataRoot,
@@ -251,14 +189,12 @@ PostgresManager.prototype.paths = function paths() {
     secrets: path.join(this.dataRoot, 'secrets'),
   }
 }
-
 PostgresManager.prototype.ensureDirs = function ensureDirs() {
   const p = this.paths()
   for (const dir of [p.dataRoot, p.blobs, p.backups, p.secrets]) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     try { fs.chmodSync(dir, 0o700) } catch (_) {}
   }
-  // Marker so uninstall docs can find the durable data root.
   const marker = path.join(p.dataRoot, 'README-DO-NOT-DELETE.txt')
   if (!fs.existsSync(marker)) {
     fs.writeFileSync(
@@ -275,8 +211,6 @@ PostgresManager.prototype.ensureDirs = function ensureDirs() {
   }
   return p
 }
-
-/** Drop a leftover initdb pwfile from a crashed previous run. */
 PostgresManager.prototype._cleanupInitPwfile = function _cleanupInitPwfile() {
   const pwFile = path.join(this.dataRoot, 'secrets', 'pg-pwfile-init')
   const legacy = path.join(this.dataRoot, '.pgpass-init')
@@ -284,7 +218,6 @@ PostgresManager.prototype._cleanupInitPwfile = function _cleanupInitPwfile() {
     try { fs.unlinkSync(f) } catch (_) { /* absent */ }
   }
 }
-
 PostgresManager.prototype.hasBinaries = function hasBinaries() {
   if (this._binsCache) return this._binsCache
   const timeout = this._binProbeTimeoutMs
@@ -296,51 +229,28 @@ PostgresManager.prototype.hasBinaries = function hasBinaries() {
   }
   const pick = (name) => {
     const fromHint = resolveBin(name, this.pgBinDir)
-    // A258: resolveBin returns `name` itself when the hint dir has no such
-    // binary; probing it once IS the PATH probe, so skip straight to the
-    // PATH branch instead of spawning the same `--version` check twice.
     if (fromHint === name) return check(name) ? name : null
     if (check(fromHint)) return fromHint
-    // Fall back to PATH (dev machines with system postgres)
     if (check(name)) return name
     return null
   }
-  this._binsCache = {
-    initdb: pick('initdb'),
-    pg_ctl: pick('pg_ctl'),
-    postgres: pick('postgres'),
-    createdb: pick('createdb'),
-  }
+  this._binsCache = { initdb: pick('initdb'), pg_ctl: pick('pg_ctl'), postgres: pick('postgres'), createdb: pick('createdb'), }
   return this._binsCache
 }
-
 PostgresManager.prototype._invalidateStatusCache = function _invalidateStatusCache() {
   this._statusCache = null
   this._statusCacheAt = 0
 }
-
 PostgresManager.prototype.status = function status() {
-  // A302: pg_ctl status is a synchronous spawn that blocks the Electron
-  // main process; start() alone probed it up to three times per launch.
-  // Cache the probe briefly (hasBinaries already caches its probes the
-  // same way) and invalidate on start/stop transitions that change it.
-  if (this._statusCache && Date.now() - this._statusCacheAt < this._statusCacheTtlMs) {
-    return { ...this._statusCache, binaries: { ...this._statusCache.binaries } }
-  }
+  if (this._statusCache && Date.now() - this._statusCacheAt <this._statusCacheTtlMs) { return { ...this._statusCache, binaries: { ...this._statusCache.binaries } } }
   const p = this.paths()
   const bins = this.hasBinaries()
   const stub = !(bins.initdb && bins.pg_ctl)
   let running = false
   if (!stub && bins.pg_ctl && fs.existsSync(p.pgData)) {
-    const r = (this._spawnSync || cp.spawnSync)(bins.pg_ctl, ['status', '-D', p.pgData], {
-      encoding: 'utf8',
-      env: scrubEnv(process.env),
-      timeout: this._binProbeTimeoutMs,
-    })
+    const r = (this._spawnSync || cp.spawnSync)(bins.pg_ctl, ['status', '-D', p.pgData], { encoding: 'utf8', env: scrubEnv(process.env), timeout: this._binProbeTimeoutMs, })
     running = !r.error && r.status === 0
-  } else if (this._child && !this._child.killed) {
-    running = true
-  }
+  } else if (this._child && !this._child.killed) { running = true }
   const result = {
     ok: true,
     stub,
@@ -359,29 +269,18 @@ PostgresManager.prototype.status = function status() {
   this._statusCacheAt = Date.now()
   return { ...result, binaries: { ...result.binaries } }
 }
-
 PostgresManager.prototype.initIfNeeded = function initIfNeeded() {
   const p = this.ensureDirs()
   this._cleanupInitPwfile()
   const bins = this.hasBinaries()
-  if (!bins.initdb || !bins.pg_ctl) {
-    return { ok: false, stub: true, reason: 'PostgreSQL binaries not found (set KKMAIL_PG_BIN)' }
-  }
-  if (fs.existsSync(path.join(p.pgData, 'PG_VERSION'))) {
-    return { ok: true, initialized: false, pgData: p.pgData }
-  }
+  if (!bins.initdb || !bins.pg_ctl) { return { ok: false, stub: true, reason: 'PostgreSQL binaries not found (set KKMAIL_PG_BIN)' } }
+  if (fs.existsSync(path.join(p.pgData, 'PG_VERSION'))) { return { ok: true, initialized: false, pgData: p.pgData } }
   fs.mkdirSync(p.pgData, { recursive: true, mode: 0o700 })
   try { fs.chmodSync(p.pgData, 0o700) } catch (_) {}
   const pwFile = path.join(p.secrets, 'pg-pwfile-init')
   let r
   let pwFd = null
   try {
-    // A372: create the pwfile exclusively with tight permissions (the
-    // same 'wx'/0600 pattern password() uses for its persisted file).
-    // A plain writeFileSync would overwrite a file planted after
-    // _cleanupInitPwfile() in place and keep its wider permissions with
-    // the password inside; unlink once more and let 'wx' fail closed
-    // if a file races in after that.
     const pw = this.password()
     try { fs.unlinkSync(pwFile) } catch (_) { /* absent */ }
     pwFd = fs.openSync(pwFile, 'wx', 0o600)
@@ -399,16 +298,12 @@ PostgresManager.prototype.initIfNeeded = function initIfNeeded() {
     }
     try { fs.unlinkSync(pwFile) } catch (_) { /* ignore */ }
   }
-  if (!r || r.error || r.status !== 0) {
-    return { ok: false, stub: false, reason: (r && (r.stderr || r.stdout)) || (r && r.error && r.error.message) || 'initdb failed' }
-  }
-  // Listen on loopback only; port already validated by parsePgPort.
+  if (!r || r.error || r.status !== 0) { return { ok: false, stub: false, reason: (r && (r.stderr || r.stdout)) || (r && r.error && r.error.message) || 'initdb failed' } }
   const conf = path.join(p.pgData, 'postgresql.conf')
   const configured = reconcilePostgresConfig(conf, this.port)
   if (!configured.ok) return configured
   return { ok: true, initialized: true, pgData: p.pgData }
 }
-
 PostgresManager.prototype.start = function start() {
   this._stopped = false
   const st = this.status()
@@ -434,7 +329,6 @@ PostgresManager.prototype.start = function start() {
     const bins = this.hasBinaries()
     const created = this.ensureDatabase(bins)
     if (!created.ok) return created
-    // A302: reuse the entry probe — the cluster state has not changed.
     return { ok: true, alreadyRunning: true, ...st }
   }
   const init = this.initIfNeeded()
@@ -448,23 +342,13 @@ PostgresManager.prototype.start = function start() {
     const { rotateLogFile } = require('./logRotation')
     rotateLogFile(p.logFile)
   } catch (_) {}
-  const r = (this._spawnSync || cp.spawnSync)(
-    bins.pg_ctl,
-    ['start', '-D', p.pgData, '-l', p.logFile, '-w'],
-    { encoding: 'utf8', env: scrubEnv(process.env, { PGPORT: String(this.port) }), timeout: 60000 },
-  )
-  if (r.error || r.status !== 0) {
-    return { ok: false, reason: (r.stderr || r.stdout) || (r.error && r.error.message) || 'pg_ctl start failed' }
-  }
+  const r = (this._spawnSync || cp.spawnSync)(bins.pg_ctl, ['start', '-D', p.pgData, '-l', p.logFile, '-w'], { encoding: 'utf8', env: scrubEnv(process.env, { PGPORT: String(this.port) }), timeout: 60000 },)
+  if (r.error || r.status !== 0) { return { ok: false, reason: (r.stderr || r.stdout) || (r.error && r.error.message) || 'pg_ctl start failed' } }
   const created = this.ensureDatabase(bins)
   if (!created.ok) return created
-  // The cluster just transitioned to running: drop the pre-start probe so
-  // the returned status is a fresh one (exactly one extra probe).
   this._invalidateStatusCache()
   return { ok: true, started: true, ...this.status() }
 }
-
-/** Create the application database once (initdb only creates `postgres`). */
 PostgresManager.prototype.ensureDatabase = function ensureDatabase(bins) {
   const marker = path.join(this.dataRoot, 'secrets', 'db-created')
   if (fs.existsSync(marker)) return { ok: true }
@@ -475,14 +359,7 @@ PostgresManager.prototype.ensureDatabase = function ensureDatabase(bins) {
     { encoding: 'utf8', env: scrubEnv(process.env, { PGPASSWORD: this.password() }), timeout: 30000 },
   )
   const out = `${r.stderr || ''}${r.stdout || ''}`
-  if ((r.error || r.status !== 0) && !/already exists/.test(out)) {
-    return { ok: false, reason: out || (r.error && r.error.message) || 'createdb failed' }
-  }
-  // A357: the marker is only a fast-path hint. createdb has already
-  // succeeded (or the database already existed) at this point, so a
-  // marker write failure must not fail the whole start as if database
-  // creation had failed — warn and continue; the next start simply
-  // re-runs createdb, which is harmless via the "already exists" path.
+  if ((r.error || r.status !== 0) && !/already exists/.test(out)) { return { ok: false, reason: out || (r.error && r.error.message) || 'createdb failed' } }
   try {
     fs.writeFileSync(marker, new Date().toISOString() + '\n', { mode: 0o600 })
   } catch (err) {
@@ -493,11 +370,6 @@ PostgresManager.prototype.ensureDatabase = function ensureDatabase(bins) {
   }
   return { ok: true }
 }
-
-/**
- * Stop the cluster. Idempotent on success: repeat calls after success are no-ops.
- * On failure: returns stopped: false, does not mark _stopped, and retains references for retry.
- */
 PostgresManager.prototype.stop = function stop() {
   if (this._stopped) return { ok: true, stopped: true, alreadyStopped: true }
   this._invalidateStatusCache()
@@ -511,11 +383,7 @@ PostgresManager.prototype.stop = function stop() {
     this._stopped = true
     return { ok: true, stub: !bins.pg_ctl, stopped: true }
   }
-  const r = (this._spawnSync || cp.spawnSync)(bins.pg_ctl, ['stop', '-D', p.pgData, '-m', 'fast', '-w'], {
-    encoding: 'utf8',
-    env: scrubEnv(process.env),
-    timeout: 30000,
-  })
+  const r = (this._spawnSync || cp.spawnSync)(bins.pg_ctl, ['stop', '-D', p.pgData, '-m', 'fast', '-w'], { encoding: 'utf8', env: scrubEnv(process.env), timeout: 30000, })
   const success = !r.error && r.status === 0
   if (success) {
     this._stopped = true
@@ -524,20 +392,6 @@ PostgresManager.prototype.stop = function stop() {
     }
     return { ok: true, stopped: true, detail: (r.stderr || r.stdout) || null }
   }
-  return {
-    ok: false,
-    stopped: false,
-    detail: (r.stderr || r.stdout) || (r.error && r.error.message) || 'pg_ctl stop failed',
-  }
+  return { ok: false, stopped: false, detail: (r.stderr || r.stdout) || (r.error && r.error.message) || 'pg_ctl stop failed', }
 }
-
-module.exports = {
-  DEFAULT_PORT,
-  BIN_PROBE_TIMEOUT_MS,
-  PostgresManager,
-  defaultMailDataRoot,
-  defaultVendorBinDir,
-  resolveBin,
-  parsePgPort,
-  healStalePostmasterPid,
-}
+module.exports = { DEFAULT_PORT, BIN_PROBE_TIMEOUT_MS, PostgresManager, defaultMailDataRoot, defaultVendorBinDir, resolveBin, parsePgPort, healStalePostmasterPid, }

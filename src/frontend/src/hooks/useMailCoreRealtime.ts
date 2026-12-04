@@ -1,17 +1,7 @@
 import { useEffect } from 'react'
 import { subscribeMailCoreStream } from '../api/sseStream'
-import {
-  invalidateMailListQueries,
-  invalidateMailStatsQueries,
-  patchCachedMailByIds,
-  queryClient,
-  queryKeys,
-  removeCachedMailByIds,
-  type MailItem,
-} from '../api/queries'
+import { invalidateMailListQueries, invalidateMailStatsQueries, patchCachedMailByIds, queryClient, queryKeys, removeCachedMailByIds, type MailItem, } from '../api/queries'
 import { UNAUTHORIZED_EVENT } from '../api/client'
-
-/** Events that mean cached message lists may be stale. */
 export const MAIL_CORE_INBOX_INVALIDATE_EVENTS = new Set([
   'account.updated',
   'message.upserted',
@@ -21,17 +11,10 @@ export const MAIL_CORE_INBOX_INVALIDATE_EVENTS = new Set([
   'client.resync_hint',
   'sync.completed',
 ])
-
-const ARCHIVE_DETAIL_INVALIDATE_EVENTS = new Set([
-  'archive.progress',
-  'archive.completed',
-  'archive.paused_quota',
-])
-
+const ARCHIVE_DETAIL_INVALIDATE_EVENTS = new Set([ 'archive.progress', 'archive.completed', 'archive.paused_quota', ])
 export function shouldInvalidateMailCoreInbox(eventType: string): boolean {
   return MAIL_CORE_INBOX_INVALIDATE_EVENTS.has(eventType)
 }
-
 export function extractMessageIds(data: unknown): string[] {
   if (!data) return []
   if (typeof data === 'string') return [data]
@@ -42,18 +25,12 @@ export function extractMessageIds(data: unknown): string[] {
     if (typeof obj.message_id === 'string' && obj.message_id) primaryId = obj.message_id
     else if (typeof obj.id === 'string' && obj.id) primaryId = obj.id
     if (primaryId) ids.add(primaryId)
-    if (Array.isArray(obj.message_ids)) {
-      for (const id of obj.message_ids) {
-        if (typeof id === 'string' && id) ids.add(id)
-      }
-    }
+    if (Array.isArray(obj.message_ids)) { for (const id of obj.message_ids) { if (typeof id === 'string' && id) ids.add(id) } }
     return [...ids]
   }
   return []
 }
-
 export const REALTIME_THROTTLE_MS = 150
-
 export function createThrottledInvalidator(qc: typeof queryClient, delayMs = REALTIME_THROTTLE_MS) {
   let timer: ReturnType<typeof setTimeout> | null = null
   let invalidateMailLists = false
@@ -61,7 +38,6 @@ export function createThrottledInvalidator(qc: typeof queryClient, delayMs = REA
   let invalidateAccounts = false
   let invalidateAllDetails = false
   const detailIdsToInvalidate = new Set<string>()
-
   function flush() {
     if (timer !== null) {
       clearTimeout(timer)
@@ -101,13 +77,9 @@ export function createThrottledInvalidator(qc: typeof queryClient, delayMs = REA
       }
     }
   }
-
   function schedule() {
-    if (timer === null) {
-      timer = setTimeout(flush, delayMs)
-    }
+    if (timer === null) { timer = setTimeout(flush, delayMs) }
   }
-
   function handleEvent(type: string, data: unknown) {
     let scheduled = false
     if (type === 'client.resync_hint') {
@@ -148,21 +120,11 @@ export function createThrottledInvalidator(qc: typeof queryClient, delayMs = REA
     }
     if (ARCHIVE_DETAIL_INVALIDATE_EVENTS.has(type)) {
       const ids = extractMessageIds(data)
-      if (ids.length) {
-        for (const id of ids) detailIdsToInvalidate.add(id)
-      } else {
-        // No message id in the payload: fall back to invalidating every
-        // detail, mirroring the message.* fallback above, instead of
-        // silently dropping the archive event (A373).
-        invalidateAllDetails = true
-      }
+      if (ids.length) { for (const id of ids) detailIdsToInvalidate.add(id) } else { invalidateAllDetails = true }
       scheduled = true
     }
-    if (scheduled) {
-      schedule()
-    }
+    if (scheduled) { schedule() }
   }
-
   function cancel() {
     if (timer !== null) {
       clearTimeout(timer)
@@ -174,51 +136,23 @@ export function createThrottledInvalidator(qc: typeof queryClient, delayMs = REA
     invalidateAccounts = false
     invalidateAllDetails = false
   }
-
-  /**
-   * Recovery signals (online / visible / reconnect) must not bypass the
-   * throttler with an unthrottled full invalidation (A129): they are the
-   * same full resync a `client.resync_hint` asks for, so route them
-   * through handleEvent, where same-tick signals coalesce into one flush.
-   */
   function handleRecovery() {
     handleEvent('client.resync_hint', null)
   }
-
-  return {
-    handleEvent,
-    handleRecovery,
-    flush,
-    cancel,
-  }
+  return { handleEvent, handleRecovery, flush, cancel, }
 }
-
-/** While signed in, subscribe to mail-core SSE and refetch message lists on relevant events. */
 export function useMailCoreRealtime(enabled: boolean): void {
   useEffect(() => {
     if (!enabled) return
-
     let hasConnectedOnce = false
     let isReconnecting = false
-
     const throttler = createThrottledInvalidator(queryClient)
-
-    const onOnline = () => {
-      throttler.handleRecovery()
-    }
-    const onWake = () => {
-      throttler.handleRecovery()
-    }
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        throttler.handleRecovery()
-      }
-    }
-
+    const onOnline = () => { throttler.handleRecovery() }
+    const onWake = () => { throttler.handleRecovery() }
+    const onVisibilityChange = () => { if (document.visibilityState === 'visible') { throttler.handleRecovery() } }
     window.addEventListener('online', onOnline)
     window.addEventListener('kkmail:wake', onWake)
     document.addEventListener('visibilitychange', onVisibilityChange)
-
     const unsubscribe = subscribeMailCoreStream(
       (type, data) => {
         if (isReconnecting) {
@@ -229,9 +163,7 @@ export function useMailCoreRealtime(enabled: boolean): void {
       },
       {
         onOpen: () => {
-          if (hasConnectedOnce || isReconnecting) {
-            throttler.handleRecovery()
-          }
+          if (hasConnectedOnce || isReconnecting) { throttler.handleRecovery() }
           hasConnectedOnce = true
           isReconnecting = false
         },
@@ -247,7 +179,6 @@ export function useMailCoreRealtime(enabled: boolean): void {
         },
       },
     )
-
     return () => {
       window.removeEventListener('online', onOnline)
       window.removeEventListener('kkmail:wake', onWake)

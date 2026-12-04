@@ -1,11 +1,5 @@
-/**
- * Convenient aliases over OpenAPI-generated components.
- * HTTP DTO shapes live here; UI view-models (MailItem, MailDetail) stay in queries.ts.
- */
 import type { components } from './generated/schema'
-
 export type schemas = components['schemas']
-
 export type AccountOut = schemas['AccountOut']
 export type AccountsPage = schemas['AccountsPage']
 export type AccountCreateIn = schemas['AccountCreateIn']
@@ -49,8 +43,6 @@ export type OAuthCancelOut = schemas['OAuthCancelOut']
 export type ExchangeRedirectUrlRequest = schemas['ExchangeRedirectUrlRequest']
 export type SenderRemoteImageAllowOut = schemas['SenderRemoteImageAllowOut']
 export type RemoteImagesAllowedOut = schemas['RemoteImagesAllowedOut']
-
-/** Previous hand-written names → OpenAPI schemas (API layer). */
 export type MailCoreMessage = MessageOut
 export type MailCoreInboxPage = PageOut
 export type MailCoreSearchPage = SearchPageOut

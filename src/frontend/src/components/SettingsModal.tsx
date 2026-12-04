@@ -16,21 +16,13 @@ import AccountIcon from './AccountIcon'
 import CopyAddress from './CopyAddress'
 import AccountDialog from './settings_account_form'
 import { Select, Combobox } from '../design-system/Select'
-
 type Section = 'accounts' | 'groups' | 'general'
 type Scope = Section | 'password'
 const BATCH_CONCURRENCY = 4
 type Feedback = { message: string; error?: boolean }
 const providers: Record<string, string> = { imap: 'IMAP', graph: 'Microsoft Graph' }
 type HealthState = 'invalid' | 'paused' | 'unreachable' | 'degraded' | 'syncing' | 'idle'
-const healthLabels: Record<HealthState, string> = {
-  invalid: '认证失败',
-  paused: '已暂停·探测失败',
-  unreachable: '网络不可达',
-  degraded: '网络异常·重试中',
-  syncing: '同步中',
-  idle: '空闲',
-}
+const healthLabels: Record<HealthState, string> = { invalid: '认证失败', paused: '已暂停·探测失败', unreachable: '网络不可达', degraded: '网络异常·重试中', syncing: '同步中', idle: '空闲', }
 const healthIsError = (state: HealthState) => state === 'invalid' || state === 'paused' || state === 'unreachable' || state === 'degraded'
 function accountHealth(account: AccountSummary): HealthState {
   if (account.credential_state === 'invalid') return 'invalid'
@@ -41,18 +33,11 @@ function accountHealth(account: AccountSummary): HealthState {
   return 'idle'
 }
 const accountDomain = (email: string) => email.slice(email.lastIndexOf('@') + 1).trim().toLowerCase()
-
 function Status({ value }: { value?: Feedback }) {
   if (!value) return null
   return <div className={`settings-feedback${value.error ? ' is-error' : ''}`} role={value.error ? 'alert' : 'status'}>{value.message}</div>
 }
-
-/** Settings occupies the workspace after the mail sidebar. */
-export default function SettingsPage({
-  sidebarToggleRef,
-  oauthReturn = false,
-  onOAuthReturnConsumed,
-}: {
+export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, onOAuthReturnConsumed, }: {
   sidebarToggleRef?: Ref<HTMLButtonElement>
   oauthReturn?: boolean
   onOAuthReturnConsumed?: () => void
@@ -81,21 +66,14 @@ export default function SettingsPage({
   const groups = groupsQuery.data || []
   const [section, setSection] = useState<Section>('accounts')
   const [feedback, setFeedback] = useState<Partial<Record<Scope, Feedback>>>({})
-  // Pending is tracked per scope (A125): a slow operation in one section
-  // must not disable or silently swallow operations in the others.
   const [pendingScopes, setPendingScopes] = useState<Partial<Record<Scope, boolean>>>({})
   const pendingRef = useRef<Set<Scope>>(new Set())
   const pendingAccounts = !!pendingScopes.accounts
   const pendingGroups = !!pendingScopes.groups
   const pendingGeneral = !!pendingScopes.general
   const pendingPassword = !!pendingScopes.password
-  const allowedSendersQuery = useQuery({
-    queryKey: ['allowed-senders'],
-    queryFn: ({ signal }) => fetchAllowedSenders(signal),
-    enabled: section === 'general',
-  })
+  const allowedSendersQuery = useQuery({ queryKey: ['allowed-senders'], queryFn: ({ signal }) => fetchAllowedSenders(signal), enabled: section === 'general', })
   const allowedSenders = allowedSendersQuery.data || []
-
   const handleRemoveSender = async (senderId: string, email: string) => {
     if (!confirmAction(`移除发件人 ${email} 的自动放行？再次打开相关邮件将恢复拦截。`)) return
     try {
@@ -107,7 +85,6 @@ export default function SettingsPage({
       report('general', errorMessage(err, '移除失败'), true)
     }
   }
-
   const [addOpen, setAddOpen] = useState(false)
   const [editingAccount, setEditingAccount] = useState<AccountSummary | null>(null)
   const [search, setSearch] = useState('')
@@ -154,11 +131,7 @@ export default function SettingsPage({
   const filteredSelected = filtered.filter(a => selected.has(a.id)).length
   const allSelected = filtered.length > 0 && filteredSelected === filtered.length
   const accountDialogOpen = addOpen || editingAccount !== null
-
-  useEffect(() => {
-    if (selectAllRef.current) selectAllRef.current.indeterminate = filteredSelected > 0 && !allSelected
-  }, [filteredSelected, allSelected])
-
+  useEffect(() => { if (selectAllRef.current) selectAllRef.current.indeterminate = filteredSelected > 0 && !allSelected }, [filteredSelected, allSelected])
   useEffect(() => {
     const hasOAuthReturn = oauthReturn || (typeof window !== 'undefined' && window.location.hash === '#oauth-return')
     if (!hasOAuthReturn || typeof api.getActiveOAuthFlow !== 'function' || accountsQuery.isPending) return
@@ -179,32 +152,24 @@ export default function SettingsPage({
       }
     }).catch(() => {}).finally(() => {
       if (cancelled) return
-      if (typeof window !== 'undefined' && window.location.hash === '#oauth-return') {
-        window.history?.replaceState?.(null, '', `${window.location.pathname}${window.location.search}`)
-      }
+      if (typeof window !== 'undefined' && window.location.hash === '#oauth-return') { window.history?.replaceState?.(null, '', `${window.location.pathname}${window.location.search}`) }
       onOAuthReturnConsumed?.()
     })
     return () => { cancelled = true }
   }, [accountsQuery.isPending, accountsQuery.data, oauthReturn, onOAuthReturnConsumed])
-
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !accountDialogOpen) closeSettings()
-    }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented && !accountDialogOpen) closeSettings() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [closeSettings, accountDialogOpen])
-
   function report(scope: Scope, message: string, error = false) {
     setFeedback(current => ({ ...current, [scope]: { message, error } }))
   }
-
   function setScopePending(scope: Scope, value: boolean) {
     if (value) pendingRef.current.add(scope)
     else pendingRef.current.delete(scope)
     setPendingScopes(current => ({ ...current, [scope]: value }))
   }
-
   async function run<T,>(scope: Scope, label: string, fn: () => Promise<T>, success: string | ((result: T) => string) = `${label}成功`) {
     if (pendingRef.current.has(scope)) return { ok: false as const }
     setScopePending(scope, true)
@@ -220,20 +185,15 @@ export default function SettingsPage({
       setScopePending(scope, false)
     }
   }
-
   async function refreshOrganization() {
-    // Statistics derive their account IDs from this cache; refresh membership first.
     await qc.invalidateQueries({ queryKey: queryKeys.accounts })
     await Promise.all([
       qc.invalidateQueries({ queryKey: queryKeys.groups }),
       qc.invalidateQueries({ queryKey: queryKeys.sidebarLayout }),
       qc.invalidateQueries({ queryKey: ['mail-core'], predicate: query => query.queryKey[1] !== 'stats' }),
     ])
-    if (qc.getQueryData<AccountSummary[]>(queryKeys.accounts)?.length) {
-      await qc.invalidateQueries({ queryKey: queryKeys.stats })
-    }
+    if (qc.getQueryData<AccountSummary[]>(queryKeys.accounts)?.length) { await qc.invalidateQueries({ queryKey: queryKeys.stats }) }
   }
-
   async function moveAccount(account: AccountSummary, groupId: string) {
     await api.updateAccount(account.id, groupId ? { group_id: groupId } : { clear_group: true })
     if ((account.group_id ?? '') !== groupId) {
@@ -241,15 +201,11 @@ export default function SettingsPage({
       await resetGroupMailQueries()
     }
   }
-
   async function batch(action: 'move' | 'enable' | 'disable') {
     const labels = { move: '移动分组', enable: '启用同步', disable: '暂停同步' }
     const targets = selectedAccounts
     const result = await run('accounts', labels[action], async () => {
       const failed: Array<{ id: string; message: string }> = []
-      // Concurrency pool with per-item progress (A125): one slow account no
-      // longer serializes the whole batch, and progress is reported as items
-      // settle instead of only at the end.
       let completed = 0
       let nextIndex = 0
       async function worker() {
@@ -276,7 +232,6 @@ export default function SettingsPage({
       report('accounts', `${result.data.count - result.data.failed.length} 个成功，${result.data.failed.length} 个失败\n${result.data.failed.map(item => item.message).join('\n')}`, true)
     }
   }
-
   async function deleteAccount(account: AccountSummary) {
     if (!confirmAction(`删除账户 ${account.email}？此操作会删除本地关联邮件，不会删除邮箱服务商上的邮件。`)) return
     await run('accounts', '删除账户', async () => {
@@ -284,9 +239,7 @@ export default function SettingsPage({
       await qc.invalidateQueries({ queryKey: queryKeys.accounts })
       setSelected(current => new Set([...current].filter(id => id !== account.id)))
       const state = useMailStore.getState()
-      if ('accountId' in state.view && state.view.accountId === account.id) {
-        useMailStore.setState({ view: { type: 'allInbox' }, search: '', listFilter: 'all' })
-      }
+      if ('accountId' in state.view && state.view.accountId === account.id) { useMailStore.setState({ view: { type: 'allInbox' }, search: '', listFilter: 'all' }) }
       useMailStore.setState({ selectedKey: null, selectedIds: [] })
       if (accounts.length === 1) qc.setQueryData(queryKeys.stats, { totalUnread: 0, byAccount: new Map<string, number | null>() })
       else await qc.resetQueries({ queryKey: queryKeys.stats })
@@ -294,15 +247,8 @@ export default function SettingsPage({
       await refreshOrganization()
     }, '已删除')
   }
-
   const [syncAllRunning, setSyncAllRunning] = useState(false)
   const [syncingAccountIds, setSyncingAccountIds] = useState<ReadonlySet<string>>(new Set())
-
-  /**
-   * Submit immediate-sync requests and wait until they truly finish.
-   * Silent on success (same rule as the sync-preference toggles); a failed
-   * request or a transport error is the only thing that surfaces feedback.
-   */
   async function awaitImmediateSync(submit: () => Promise<SyncPlanOut>): Promise<void> {
     if (pendingRef.current.has('accounts')) return
     setScopePending('accounts', true)
@@ -318,8 +264,6 @@ export default function SettingsPage({
       setScopePending('accounts', false)
     }
   }
-
-
   async function syncAllNow() {
     setSyncAllRunning(true)
     try {
@@ -328,7 +272,6 @@ export default function SettingsPage({
       setSyncAllRunning(false)
     }
   }
-
   async function syncAccountNow(account: AccountSummary) {
     setSyncingAccountIds((current) => new Set(current).add(account.id))
     try {
@@ -341,20 +284,7 @@ export default function SettingsPage({
       })
     }
   }
-
   const [bulkSyncRunning, setBulkSyncRunning] = useState(false)
-
-  /**
-   * Bulk-bar immediate sync: one delta request per selected sync-enabled
-   * account, then wait until every created request truly finishes (the
-   * same rule as ST15 / the per-account button — no queue-only return, no
-   * progress or summary feedback). Success is silent and deselects the
-   * synced accounts; failures are reported once, after everything has
-   * settled, with one 邮箱：错误 line per failed account, and the failed
-   * accounts stay selected for retry. Sync-disabled accounts are skipped
-   * silently; when every selected account is disabled the click is a
-   * no-op (no gate, no spin, no selection change).
-   */
   async function syncSelectedNow() {
     const targets = selectedAccounts.filter((account) => account.sync_enabled !== false)
     if (!targets.length) return
@@ -364,20 +294,13 @@ export default function SettingsPage({
     const submitted: Array<{ account: AccountSummary; plan: SyncPlanOut }> = []
     const failed: Array<{ id: string; message: string }> = []
     try {
-      // Fan submissions out through the same bounded pool as batch(): one
-      // account's rejected POST is collected, never aborts the others
-      // (F1 semantics, same as the list-view scope sync).
       let nextIndex = 0
       async function worker() {
         while (nextIndex < targets.length) {
           const account = targets[nextIndex]
           nextIndex += 1
           try {
-            const plan = await api.createSyncIntent({
-              client_request_id: newSyncClientRequestId(),
-              trigger: 'manual',
-              scope: maintenanceScope(account.id),
-            })
+            const plan = await api.createSyncIntent({ client_request_id: newSyncClientRequestId(), trigger: 'manual', scope: maintenanceScope(account.id), })
             submitted.push({ account, plan })
           } catch (error) {
             failed.push({ id: account.id, message: `${account.email}：${errorMessage(error)}` })
@@ -386,26 +309,15 @@ export default function SettingsPage({
       }
       await Promise.all(Array.from({ length: Math.min(BATCH_CONCURRENCY, targets.length) }, () => worker()))
       if (submitted.length) {
-        const settled = await Promise.all(
-          submitted.map(async (item) => ({ item, result: await waitForSyncPlan(item.plan) })),
-        )
+        const settled = await Promise.all(submitted.map(async (item) => ({ item, result: await waitForSyncPlan(item.plan) })),)
         for (const { item, result } of settled) {
           const failure = syncPlanFailureDetail(result.plan)
-          if (failure) {
-            failed.push({ id: item.account.id, message: `${item.account.email}：${failure}` })
-          }
+          if (failure) { failed.push({ id: item.account.id, message: `${item.account.email}：${failure}` }) }
         }
       }
       setSelected(new Set(failed.map((item) => item.id)))
-      if (failed.length) {
-        report('accounts', failed.map((item) => item.message).join('\n'), true)
-      } else {
-        await qc.invalidateQueries({ queryKey: queryKeys.accounts })
-      }
+      if (failed.length) { report('accounts', failed.map((item) => item.message).join('\n'), true) } else { await qc.invalidateQueries({ queryKey: queryKeys.accounts }) }
     } catch (error) {
-      // The wait itself gave up (poll-failure budget exhausted): the
-      // submitted accounts' outcomes are unknown, so they stay selected
-      // alongside the accounts already observed failed.
       const unresolved = submitted.filter((item) => !failed.some((entry) => entry.id === item.account.id))
       setSelected(new Set([...failed.map((item) => item.id), ...unresolved.map((item) => item.account.id)]))
       report('accounts', errorMessage(error, '立即同步失败'), true)
@@ -414,8 +326,6 @@ export default function SettingsPage({
       setBulkSyncRunning(false)
     }
   }
-
-  // Sync-preference toggles stay silent on success (p054); only failures surface feedback.
   async function toggleSyncPreference(account: AccountSummary) {
     if (pendingRef.current.has('accounts')) return
     setScopePending('accounts', true)
@@ -428,7 +338,6 @@ export default function SettingsPage({
       setScopePending('accounts', false)
     }
   }
-
   function showGroupAccounts(id: string) {
     setSearch('')
     setGroupFilter(id)
@@ -437,20 +346,12 @@ export default function SettingsPage({
     setSelected(new Set())
     setSection('accounts')
   }
-
   function runTranslationCheck() {
     const generation = translationCheckGenerationRef.current + 1
     translationCheckGenerationRef.current = generation
     translationCheckTerminalRef.current = false
     setTranslationChecking(true)
-    setTranslationCheck({
-      supported: true,
-      apiPresent: true,
-      availability: 'checking',
-      sample: '',
-      translated: null,
-      message: '正在检查浏览器翻译…',
-    })
+    setTranslationCheck({ supported: true, apiPresent: true, availability: 'checking', sample: '', translated: null, message: '正在检查浏览器翻译…', })
     void checkBrowserTranslation(progress => {
       if (translationCheckGenerationRef.current !== generation || translationCheckTerminalRef.current) return
       const percent = Math.round((progress.total ? progress.loaded / progress.total : progress.loaded) * 100)
@@ -463,7 +364,6 @@ export default function SettingsPage({
       if (translationCheckGenerationRef.current === generation) setTranslationChecking(false)
     })
   }
-
   return (
     <section className="settings-page" aria-label="应用设置">
       <div className="settings-page-body">
@@ -543,7 +443,6 @@ export default function SettingsPage({
               </div>
             </div>
           </>}
-
           {section === 'groups' && <>
             <div className="settings-section-head"><div><h1>分组管理</h1><p>按用途整理账户；删除分组会保留账户与邮件。</p></div><button data-ui="ST13" className="settings-button is-primary" type="button" onClick={() => groupInputRef.current?.focus()}><Plus size={15} />新建分组</button></div>
             <button className="settings-ungrouped" type="button" onClick={() => showGroupAccounts('ungrouped')}><Folder size={21} /><span><strong>未分组账户</strong><small>查看账户并整理所属分组</small></span><b>{accountsQuery.isSuccess ? accounts.filter(a => !a.group_id).length : '—'} 个</b></button>
@@ -593,7 +492,6 @@ export default function SettingsPage({
               void run('groups', '创建分组', async () => { await api.createGroup({ name: groupName.trim() }); setGroupName(''); await refreshOrganization() }, '分组已创建')
             }}><label className="settings-field"><span>新分组名称</span><input ref={groupInputRef} value={groupName} onChange={event => setGroupName(event.target.value)} placeholder="新分组名" maxLength={128} required disabled={pendingGroups} /></label><button type="submit" className="settings-button is-primary" disabled={pendingGroups}>创建</button></form>
           </>}
-
           {section === 'general' && <>
             <div className="settings-section-head"><div><h1>通用</h1><p>管理外观、时间与同步设置，以及登录安全。</p></div></div>
             <section className="settings-card"><h2>外观</h2><p>外观偏好仅应用于当前浏览器或桌面客户端。</p>
@@ -618,31 +516,14 @@ export default function SettingsPage({
               ) : (
                 <div className="settings-sender-allowlist" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {allowedSenders.map((s) => (
-                    <div
-                      key={s.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '8px 12px',
-                        border: '1px solid var(--line)',
-                        borderRadius: 6,
-                        background: 'var(--surface-2)',
-                      }}
-                    >
+                    <div key={s.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', border: '1px solid var(--line)', borderRadius: 6, background: 'var(--surface-2)', }} >
                       <div style={{ display: 'flex', flexDirection: 'column' }}>
                         <strong style={{ fontSize: 13 }}>{s.from_address}</strong>
                         <small style={{ color: 'var(--muted)', fontSize: 11 }}>
                           已放行
                         </small>
                       </div>
-                      <button
-                        type="button"
-                        className="settings-button is-danger"
-                        style={{ fontSize: 12, padding: '4px 8px' }}
-                        aria-label={`移除 ${s.from_address} 放行`}
-                        onClick={() => void handleRemoveSender(s.id, s.from_address)}
-                      >
+                      <button type="button" className="settings-button is-danger" style={{ fontSize: 12, padding: '4px 8px' }} aria-label={`移除 ${s.from_address} 放行`} onClick={() => void handleRemoveSender(s.id, s.from_address)} >
                         移除
                       </button>
                     </div>
@@ -662,9 +543,7 @@ export default function SettingsPage({
                 if (timezone.trim() !== (saved.app_timezone || '')) patch.app_timezone = timezone.trim()
                 if (timeoutSeconds.trim() !== (saved.mail_fetch_timeout_seconds || '')) patch.mail_fetch_timeout_seconds = timeoutSeconds.trim()
                 if (!Object.keys(patch).length) { report('general', '没有改动'); return }
-                if (patch.app_timezone) {
-                  try { new Intl.DateTimeFormat('zh-CN', { timeZone: patch.app_timezone }).format() } catch { report('general', '请输入有效时区，例如 Asia/Shanghai 或 UTC', true); return }
-                }
+                if (patch.app_timezone) { try { new Intl.DateTimeFormat('zh-CN', { timeZone: patch.app_timezone }).format() } catch { report('general', '请输入有效时区，例如 Asia/Shanghai 或 UTC', true); return } }
                 const timeoutPatch = patch.mail_fetch_timeout_seconds
                 if (timeoutPatch !== undefined && (!Number.isFinite(Number(timeoutPatch)) || Number(timeoutPatch) <= 0)) { report('general', '拉信超时必须为正数', true); return }
                 void run('general', '保存设置', async () => { await api.updateSettings(patch); await qc.invalidateQueries({ queryKey: queryKeys.settings }); setGeneralDraft({}) }, '设置已保存')

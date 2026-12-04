@@ -8,11 +8,6 @@ import { copyTextToClipboard } from '../lib/clipboard'
 import { Select, Combobox } from '../design-system/Select'
 import { getDesktopPlatform } from '../lib/desktopShell'
 import CredentialHelp from './credential_help'
-
-/**
- * Device-code expiry countdown. It owns its 1s ticker so each tick
- * re-renders only this text node, not the whole account dialog (A124).
- */
 export function DeviceCodeCountdown({ expiresAt }: { expiresAt: number }) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -21,8 +16,6 @@ export function DeviceCodeCountdown({ expiresAt }: { expiresAt: number }) {
   }, [])
   return <>{Math.max(0, Math.ceil(expiresAt - now / 1000))}</>
 }
-
-/** Native modal traps focus; cleanup restores the control that opened it. */
 export default function AccountDialog({ account, groups, groupsAvailable, onClose, onSaved }: {
   account?: AccountSummary
   groups: GroupItem[]
@@ -47,11 +40,6 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
   const manualVendor = useRef(!!account)
   const connectionEdited = useRef(false)
   const [username, setUsername] = useState(account?.imap_config?.imap_user || '')
-  // p057: progressive disclosure — most providers use the email address as
-  // the IMAP login name (backend falls back to email when imap_user is
-  // unset), so the field stays hidden unless the user opts into a custom
-  // login name. Editing an account whose stored imap_user differs from its
-  // email auto-enables the toggle so the distinct value stays visible.
   const [useCustomUsername, setUseCustomUsername] = useState(() => {
     const stored = account?.imap_config?.imap_user
     return !!stored && stored !== account?.email
@@ -72,21 +60,16 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
   const flowRef = useRef<string | null>(null)
   const devicePollNotBeforeRef = useRef(0)
   const pollInFlightRef = useRef(false)
-  // p056: Microsoft simplified onboarding (add-account only) — two stages:
-  // 'start' shows just email/group + the authorize button; 'paste' guides
-  // the user to paste the full localhost redirect URL back for exchange.
   const [msStage, setMsStage] = useState<'start' | 'paste'>('start')
   const [msRedirectUrl, setMsRedirectUrl] = useState('')
   const [msError, setMsError] = useState('')
   const [msRedirectUri, setMsRedirectUri] = useState(MICROSOFT_DEFAULT_REDIRECT_URI)
   const [msAuthUrl, setMsAuthUrl] = useState('')
-
   const updateOauthFlow = (next: (OAuthFlowStatusOut & { auth_url?: string }) | null) => {
     if (flowRef.current !== next?.flow_id) devicePollNotBeforeRef.current = 0
     flowRef.current = next?.flow_id || null
     setOauthFlow(next)
   }
-
   const clearActiveFlow = (cancelRemote = true) => {
     const id = flowRef.current
     flowRef.current = null
@@ -94,16 +77,12 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
     setOauthFlow(null)
     setPopupBlockedUrl('')
     setCopyTip('')
-    if (cancelRemote && id && typeof api.cancelOAuthFlow === 'function') {
-      void api.cancelOAuthFlow(id).catch(() => {})
-    }
+    if (cancelRemote && id && typeof api.cancelOAuthFlow === 'function') { void api.cancelOAuthFlow(id).catch(() => {}) }
   }
-
   const handleClose = () => {
     clearActiveFlow(true)
     onClose()
   }
-
   const changeVendor = (next: Vendor, manual = true) => {
     if (manual) manualVendor.current = true
     if (next === vendor) return
@@ -115,7 +94,6 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
     if (!connectionEdited.current) { setHost(vendors[next].host); setPort('993'); setSsl(true) }
   }
   const [groupId, setGroupId] = useState(account?.group_id || '')
-
   useEffect(() => {
     const dialog = dialogRef.current!
     const previousFocus = document.activeElement
@@ -126,7 +104,6 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
       if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus()
     }
   }, [])
-
   useEffect(() => {
     let cancelled = false
     if (typeof api.getActiveOAuthFlow === 'function') {
@@ -153,7 +130,6 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
     }
     return () => { cancelled = true }
   }, [account])
-
   useEffect(() => {
     if (provider === 'imap') return
     let cancelled = false
@@ -161,20 +137,11 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
       void api.getOAuthMetadata(oauthProvider).then(meta => {
         if (cancelled || !meta || typeof meta.callback_path !== 'string') return
         setOauthMeta(meta)
-        if (!account && !flowRef.current && !clientTypeEdited.current && (meta.default_client_type === 'public' || meta.default_client_type === 'confidential')) {
-          setClientType(meta.default_client_type)
-        }
+        if (!account && !flowRef.current && !clientTypeEdited.current && (meta.default_client_type === 'public' || meta.default_client_type === 'confidential')) { setClientType(meta.default_client_type) }
       }).catch(() => {})
     }
     return () => { cancelled = true }
   }, [provider, account, oauthProvider])
-
-  // Poll dependencies are narrowed to the flow's identity fields: keying
-  // the effect on the whole oauthFlow object rebuilt the 1s timer on every
-  // poll response. Polling is serial (recursive setTimeout, next check is
-  // scheduled only after the previous one settles) with an in-flight
-  // guard, so focus events and slow responses cannot stack concurrent
-  // status requests.
   const flowId = oauthFlow?.flow_id
   const flowStatus = oauthFlow?.status
   const flowMethod = oauthFlow?.method
@@ -200,9 +167,7 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
           if (!account && next.verified_email) setEmail(next.verified_email)
           setPopupBlockedUrl('')
           setStatus('')
-        } else if ((next.status === 'failed' || next.status === 'expired') && next.error) {
-          setStatus(next.error)
-        }
+        } else if ((next.status === 'failed' || next.status === 'expired') && next.error) { setStatus(next.error) }
       } catch (err) {
         if (!stopped && flowMethod === 'device_code' && err && typeof err === 'object') {
           const apiError = err as ApiError
@@ -226,7 +191,6 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
       window.removeEventListener('focus', onFocus)
     }
   }, [flowId, flowStatus, flowMethod, account, oauthLabel])
-
   const startOAuth = async () => {
     if (busyRef.current) return
     setStatus('')
@@ -276,15 +240,10 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
       })
       if (device) return
       const isDesktop = getDesktopPlatform() !== null || oauthMeta?.runtime_mode === 'desktop'
-      // 'noopener' as a window feature is the primary guard (assigning
-      // opener=null afterwards silently fails in some browsers); the
-      // assignment below stays as a fallback for engines ignoring it.
       const opened = typeof window.open === 'function' ? window.open(started.auth_url, '_blank', 'noopener') : null
       if (opened && typeof opened === 'object') {
         try { opened.opener = null } catch { /* ignore */ }
-      } else if (!isDesktop) {
-        setPopupBlockedUrl(started.auth_url)
-      }
+      } else if (!isDesktop) { setPopupBlockedUrl(started.auth_url) }
     } catch (err) {
       setStatus(errorMessage(err, `发起 ${oauthLabel} 登录授权失败`))
     } finally {
@@ -292,24 +251,9 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
       setBusy(false)
     }
   }
-
-  // The client id both steps of the simplified flow must agree on: the
-  // user's own id when typed, otherwise the effective id the backend
-  // reports via OAuth metadata (MICROSOFT_CLIENT_ID env override applied
-  // server-side), otherwise the built-in public client. Authorizing with
-  // the hardcoded id while the backend exchanged with its env override
-  // made the token exchange fail with a client mismatch.
   const msEffectiveClientId = oauth.client_id.trim() || oauthMeta?.microsoft_client_id || MICROSOFT_PUBLIC_CLIENT_ID
-
-  // p056 handlers: build the authorize URL per spec 4.2 and open it in a new
-  // tab; there is deliberately no MAIL_CORE_PUBLIC_ORIGIN / Client Secret
-  // gate on this path — the built-in public client needs neither.
   const openMicrosoftAuth = () => {
-    const url = buildMicrosoftAuthorizeUrl({
-      clientId: msEffectiveClientId,
-      redirectUri: msRedirectUri.trim() || MICROSOFT_DEFAULT_REDIRECT_URI,
-      email: email.trim(),
-    })
+    const url = buildMicrosoftAuthorizeUrl({ clientId: msEffectiveClientId, redirectUri: msRedirectUri.trim() || MICROSOFT_DEFAULT_REDIRECT_URI, email: email.trim(), })
     setMsAuthUrl(url)
     const opened = typeof window.open === 'function' ? window.open(url, '_blank', 'noopener') : null
     if (opened && typeof opened === 'object') {
@@ -319,7 +263,6 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
     setStatus('')
     setMsStage('paste')
   }
-
   const submitMicrosoftExchange = async () => {
     if (busyRef.current) return
     if (!msRedirectUrl.trim()) {
@@ -334,13 +277,7 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
       await api.exchangeMicrosoftRedirectUrl({
         redirected_url: msRedirectUrl.trim(),
         ...(groupId && groupsAvailable ? { group_id: groupId } : {}),
-        // Always send the id the authorize step actually used (never
-        // omitted), so the backend exchanges with that same id instead
-        // of resolving its own default.
         client_id: msEffectiveClientId,
-        // And the redirect_uri the authorize step actually used, so the
-        // backend sends it verbatim instead of deriving it from the
-        // pasted URL (derivation cannot preserve a trailing slash).
         redirect_uri: msRedirectUri.trim() || MICROSOFT_DEFAULT_REDIRECT_URI,
       })
       saved = true
@@ -353,12 +290,7 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
       setBusy(false)
     }
   }
-
   const oauthAuthorized = provider !== 'imap' && oauthFlow?.status === 'authorized'
-  // Simplified Microsoft onboarding replaces the flat OAuth form only for
-  // adding an account. Editing/reauthorizing an existing Graph account —
-  // and completing an OAuth flow restored from elsewhere — keeps the
-  // existing flow-based form below.
   const showMicrosoftSimplified = !account && vendor === 'microsoft' && provider === 'graph' && !oauthFlow
   const displayedRedirectUri = oauthFlow?.redirect_uri || oauthMeta?.redirect_uri || oauthMeta?.callback_path || `/api/accounts/oauth/callback/${oauthProvider}`
   const isGoogleImap = vendor === 'google' && provider === 'imap'
@@ -366,7 +298,6 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
   const imapPortSslFields = <div className="settings-fields"><label className="settings-field" htmlFor="account-imap-port"><span>端口</span><input id="account-imap-port" name="imap_port" type="number" min={1} max={65535} required value={port} onChange={event => { connectionEdited.current = true; setPort(event.target.value) }} /></label><label className="settings-checkbox"><input id="account-imap-ssl" name="use_ssl" type="checkbox" checked={ssl} onChange={event => { connectionEdited.current = true; setSsl(event.target.checked); if (port === '993' && !event.target.checked) setPort('143'); else if (port === '143' && event.target.checked) setPort('993') }} />SSL / TLS</label></div>
   const imapUsernameField = <><label className="settings-checkbox" htmlFor="account-use-custom-username"><input id="account-use-custom-username" type="checkbox" checked={useCustomUsername} onChange={event => setUseCustomUsername(event.target.checked)} />使用自定义登录名</label>{useCustomUsername && <label className="settings-field" htmlFor="account-username"><span>IMAP 登录名</span><input id="account-username" value={username} onChange={event => setUsername(event.target.value)} placeholder={email || '默认完整邮箱地址'} /></label>}</>
   const imapPasswordField = <label className="settings-field" htmlFor="account-password"><span>{isGoogleImap ? '应用专用密码（16 位）' : vendors[vendor].credential}</span><input id="account-password" name="mailbox-password" type="password" autoComplete="new-password" value={password} required={!account} onChange={event => setPassword(event.target.value)} placeholder={account ? '留空保持已保存密码不变' : isGoogleImap ? '请输入 16 位应用专用密码' : '邮箱服务商提供的密码或授权码'} /></label>
-
   return <dialog className="settings-dialog" ref={dialogRef} aria-labelledby="account-dialog-title" onCancel={event => {
     event.preventDefault()
     if (!busyRef.current || status) handleClose()
@@ -393,10 +324,6 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
       let credentials: Record<string, unknown> = {}
       if (provider === 'imap' && password) credentials = { password }
       if (provider !== 'imap' && !oauthAuthorized) credentials = Object.fromEntries(Object.entries(oauth).filter(([, value]) => value !== ''))
-      // p057 payload: with the custom-login toggle off, a new account omits
-      // imap_user entirely (backend falls back to email); editing an account
-      // that stored one sends '' — the existing clear convention, which the
-      // backend treats as removing imap_user.
       const config = {
         ...(provider === 'imap' ? { imap_host: host.trim(), imap_port: Number(port), use_ssl: ssl, ...(useCustomUsername && username.trim() ? { imap_user: username.trim() } : account?.imap_config?.imap_user ? { imap_user: '' } : {}) } : {}),
         ...(!account || vendor !== initialVendor ? { provider_profile: vendor } : {}),

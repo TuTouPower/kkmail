@@ -19,8 +19,6 @@ import { previewText } from '../lib/previewText'
 import { useMailStore } from '../store/mailStore'
 import { getDesktopPlatform } from '../lib/desktopShell'
 import { mapWithConcurrency } from '../lib/concurrency'
-
-/** Server-side search kicks in from this many characters. */
 export const SEARCH_MIN_CHARS = 2
 export const SEARCH_DEBOUNCE_MS = 250
 const LIST_LIMIT = 100
@@ -29,30 +27,20 @@ const MESSAGE_ROW_GAP = 4
 const MESSAGE_ROW_SLOT_HEIGHT = MESSAGE_ROW_HEIGHT + MESSAGE_ROW_GAP
 const MESSAGE_LIST_OVERSCAN = 8
 const FALLBACK_MESSAGE_LIST_HEIGHT = 600
-
-/** Whether query meets CJK threshold (1+ CJK char). */
 function isCjkTrigger(q: string): boolean {
   const trimmed = q.trim()
   return trimmed.length >= 1 && /[\u4e00-\u9fa5]/.test(trimmed)
 }
-
-/** Whether query meets search threshold (1+ CJK char or 2+ ascii chars). */
 function isSearchTrigger(q: string): boolean {
   const trimmed = q.trim()
-  if (isCjkTrigger(trimmed)) {
-    return true
-  }
+  if (isCjkTrigger(trimmed)) { return true }
   return trimmed.length >= SEARCH_MIN_CHARS
 }
-
-/** Max simultaneous per-account folder-stats requests in the all-accounts view (A69). */
 export const FOLDER_STATS_CONCURRENCY = 8
-
 function sumKnownCounts(counts: Array<number | null>): number | null {
   if (!counts.length || counts.some((count) => count === null)) return null
   return counts.reduce<number>((sum, count) => sum + (count ?? 0), 0)
 }
-
 const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarToggleRef?: Ref<HTMLButtonElement> }) {
   const view = useMailStore((s) => s.view)
   const selectedKey = useMailStore((s) => s.selectedKey)
@@ -75,39 +63,29 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const selectAll = useMailStore((s) => s.selectAll)
   const clearSelected = useMailStore((s) => s.clearSelected)
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
-
   const [searchInput, setSearchInput] = useState(search)
   const [isComposing, setIsComposing] = useState(false)
-
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- sync local input when shared navigation search changes.
     setSearchInput(search)
   }, [search])
-
   useEffect(() => {
     if (searchInput === search) return
     if (isComposing) return
-
     const trimmed = searchInput.trim()
     if (!trimmed) {
       setSearch('')
       return
     }
-
     if (isCjkTrigger(trimmed)) {
       setSearch(searchInput)
       return
     }
-
-    const timer = setTimeout(() => {
-      setSearch(searchInput)
-    }, SEARCH_DEBOUNCE_MS)
+    const timer = setTimeout(() => { setSearch(searchInput) }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(timer)
   }, [searchInput, search, isComposing, setSearch])
-
   const accountsQuery = useQuery({ queryKey: queryKeys.accounts, queryFn: fetchAccounts })
   const accounts = accountsQuery.data || []
-
   const viewScope = resolveViewScope(view)
   const accountId = viewScope.accountId
   const groupId = viewScope.groupId
@@ -118,12 +96,10 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const term = search.trim()
   const searching = isSearchTrigger(term)
   const listScope = accountScope(accountId)
-
   interface InboxPageData {
     items: MailItem[]
     next_cursor: string | null
   }
-
   interface SearchPageData {
     items: MailItem[]
     next_cursor: string | null
@@ -132,11 +108,9 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     unread_total: number | null
   }
   type SearchPageCursor = { cursor?: string; offset?: number }
-
   const is_unread = effectiveFilter === 'unread' ? false : undefined
   const is_flagged = listFilter === 'flagged' ? true : undefined
   const sortOrder = sortNewest ? 'desc' : 'asc'
-
   const inboxInfiniteQuery = useInfiniteQuery<InboxPageData, Error, { pages: InboxPageData[]; pageParams: (string | null)[] }, readonly unknown[], string | null>({
     queryKey: queryKeys.inbox(listScope, effectiveFilter, folderRole, sortOrder, folderId, groupId),
     queryFn: async ({ pageParam, signal }) => {
@@ -152,17 +126,13 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
         cursor: pageParam || undefined,
         signal,
       })
-      return {
-        items: page.items.filter(hasMailId).map(mailCoreToMailItem),
-        next_cursor: page.next_cursor ?? null,
-      }
+      return { items: page.items.filter(hasMailId).map(mailCoreToMailItem), next_cursor: page.next_cursor ?? null, }
     },
     initialPageParam: null,
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? null,
     enabled: !searching,
     retry: false,
   })
-
   const searchInfiniteQuery = useInfiniteQuery<SearchPageData, Error, { pages: SearchPageData[]; pageParams: SearchPageCursor[] }, readonly unknown[], SearchPageCursor>({
     queryKey: queryKeys.search(term, listScope, groupId, folderId, folderRole, effectiveFilter),
     queryFn: async ({ pageParam, signal }) => {
@@ -195,7 +165,6 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     enabled: searching,
     retry: false,
   })
-
   const folderStatsScope = groupId ? `group:${groupId}` : accountId ? `account:${accountId}` : 'all'
   const folderStatsQuery = useQuery({
     queryKey: ['mail-core', 'folder-stats', folderStatsScope, folderRole, folderId ?? ''],
@@ -207,17 +176,12 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
           const isFaulty = acc && (acc.credential_state === 'invalid' || acc.connectivity_state === 'unreachable') && item.total_count === null
           return !isFaulty
         })
-        return {
-          total: activeAccounts.length ? sumKnownCounts(activeAccounts.map((item) => item.total_count)) : 0,
-          unread: stats.total_unread,
-        }
+        return { total: activeAccounts.length ? sumKnownCounts(activeAccounts.map((item) => item.total_count)) : 0, unread: stats.total_unread, }
       }
       if (accountId) {
         const stats = await apiRequest<AccountFolderStatsOut>(`/api/mail/accounts/${encodeURIComponent(accountId)}/folder-stats`, { signal }).catch(() => null)
         if (!stats) return null
-        if (stats.folders.length === 0) {
-          return { total: null, unread: null }
-        }
+        if (stats.folders.length === 0) { return { total: null, unread: null } }
         const targetFolders = folderId
           ? stats.folders.filter((f: AccountFolderStatsItemOut) => String(f.folder_id) === folderId)
           : stats.folders.filter((f: AccountFolderStatsItemOut) => f.role === folderRole && f.selectable !== false)
@@ -230,11 +194,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       if (enabledAccounts.length === 0) return { total: 0, unread: 0 }
       const globalStats = await fetchGlobalStats(signal, undefined, folderRole, true).catch(() => null)
       if (globalStats) {
-        if (globalStats.folder_stats_by_account) {
-          for (const [accId, folders] of Object.entries(globalStats.folder_stats_by_account)) {
-            queryClient.setQueryData(['mail-core', 'account-folders', accId], folders)
-          }
-        }
+        if (globalStats.folder_stats_by_account) { for (const [accId, folders] of Object.entries(globalStats.folder_stats_by_account)) { queryClient.setQueryData(['mail-core', 'account-folders', accId], folders) } }
         const enabledSet = new Set(enabledAccounts.map((a) => a.id))
         const activeItems = globalStats.accounts.filter((item) => {
           if (!enabledSet.has(item.account_id)) return false
@@ -242,10 +202,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
           const isFaulty = acc && (acc.credential_state === 'invalid' || acc.connectivity_state === 'unreachable') && item.total_count === null
           return !isFaulty
         })
-        return {
-          total: activeItems.length ? sumKnownCounts(activeItems.map((item) => item.total_count)) : 0,
-          unread: globalStats.total_unread,
-        }
+        return { total: activeItems.length ? sumKnownCounts(activeItems.map((item) => item.total_count)) : 0, unread: globalStats.total_unread, }
       }
       const statsList = await mapWithConcurrency(enabledAccounts, FOLDER_STATS_CONCURRENCY, async (a) => {
         const res = await apiRequest<AccountFolderStatsOut>(`/api/mail/accounts/${encodeURIComponent(a.id)}/folder-stats`, { signal }).catch(() => null)
@@ -259,9 +216,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       for (const { account: a, stats: s } of statsList) {
         if (!s) return null
         const isFaulty = (a.credential_state === 'invalid' || a.connectivity_state === 'unreachable') && s.folders.length === 0
-        if (isFaulty) {
-          continue
-        }
+        if (isFaulty) { continue }
         if (s.folders.length === 0) {
           totalUnknown = true
           unreadUnknown = true
@@ -279,9 +234,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     },
     enabled: (Boolean(groupId) || Boolean(accountId) || accounts.length > 0) && !searching,
   })
-
   const active = searching ? searchInfiniteQuery : inboxInfiniteQuery
-
   const raw: MailItem[] = useMemo(() => {
     const pages = (searching ? searchInfiniteQuery.data?.pages : inboxInfiniteQuery.data?.pages) || []
     const all = pages.flatMap((p) => p.items)
@@ -295,18 +248,12 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     }
     return deduped
   }, [searching, searchInfiniteQuery.data, inboxInfiniteQuery.data])
-
   const hasMore = Boolean(searching ? searchInfiniteQuery.hasNextPage : inboxInfiniteQuery.hasNextPage)
   const loadingMore = Boolean(searching ? searchInfiniteQuery.isFetchingNextPage : inboxInfiniteQuery.isFetchingNextPage)
   const firstSearchPage = searchInfiniteQuery.data?.pages?.[0]
   const totalCount = searching ? (firstSearchPage?.total ?? null) : (folderStatsQuery.data?.total ?? null)
   const serverUnread = searching ? (firstSearchPage?.unread_total ?? null) : (folderStatsQuery.data?.unread ?? null)
-  const totalUnknown = !searching && (
-    folderStatsQuery.isError ||
-    folderStatsQuery.data === null ||
-    folderStatsQuery.data === undefined ||
-    folderStatsQuery.data.total === null
-  )
+  const totalUnknown = !searching && (folderStatsQuery.isError || folderStatsQuery.data === null || folderStatsQuery.data === undefined || folderStatsQuery.data.total === null)
   const unreadUnknown = searching ? raw.some((m) => m.is_read === null) : (
     folderStatsQuery.isError ||
     folderStatsQuery.data === null ||
@@ -314,19 +261,15 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     folderStatsQuery.data.unread === null
   )
   const unreadCount = unreadUnknown ? null : searching ? (serverUnread ?? raw.filter((m) => m.is_read === false).length) : serverUnread ?? 0
-
   const [actionStatus, setActionStatus] = useState('')
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   const messageListRef = useRef<HTMLDivElement | null>(null)
   const [messageListScrollTop, setMessageListScrollTop] = useState(0)
   const [messageListHeight, setMessageListHeight] = useState(FALLBACK_MESSAGE_LIST_HEIGHT)
-
   useEffect(() => {
     const element = messageListRef.current
     if (!element) return
-    const updateHeight = () => {
-      setMessageListHeight(element.clientHeight || FALLBACK_MESSAGE_LIST_HEIGHT)
-    }
+    const updateHeight = () => { setMessageListHeight(element.clientHeight || FALLBACK_MESSAGE_LIST_HEIGHT) }
     updateHeight()
     if (typeof ResizeObserver === 'undefined') {
       window.addEventListener('resize', updateHeight)
@@ -336,61 +279,34 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-
-  // fetchNextPage is a bound method on the persistent query observer, so it
-  // stays referentially stable across renders; depending on the whole query
-  // result objects would recreate this callback (and resubscribe the
-  // IntersectionObserver below) on every result identity change (A126).
   const searchFetchNextPage = searchInfiniteQuery.fetchNextPage
   const inboxFetchNextPage = inboxInfiniteQuery.fetchNextPage
   const handleLoadMore = useCallback(async () => {
     if (loadingMore || !hasMore) return
     try {
-      if (searching) {
-        await searchFetchNextPage()
-      } else {
-        await inboxFetchNextPage()
-      }
+      if (searching) { await searchFetchNextPage() } else { await inboxFetchNextPage() }
     } catch (err) {
       setActionStatus(errorMessage(err, '加载更多失败'))
     }
   }, [loadingMore, hasMore, searching, searchFetchNextPage, inboxFetchNextPage])
-
   useEffect(() => {
     const sentinel = sentinelRef.current
     if (!sentinel || !hasMore || loadingMore) return
     if (typeof IntersectionObserver === 'undefined') return
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          void handleLoadMore()
-        }
-      },
-      { rootMargin: '200px' }
-    )
+    const observer = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) { void handleLoadMore() } }, { rootMargin: '200px' })
     observer.observe(sentinel)
     return () => observer.disconnect()
   }, [hasMore, loadingMore, handleLoadMore])
-
   const scrollRafRef = useRef<number | null>(null)
   const pendingScrollTopRef = useRef(0)
-
-  // Cancel a coalesced scroll update on unmount.
   useEffect(() => () => {
     if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current)
     scrollRafRef.current = null
   }, [])
-
   const handleScroll = useCallback(
     (e: React.UIEvent<HTMLDivElement>) => {
       const { scrollTop, scrollHeight, clientHeight } = e.currentTarget
-      if (scrollHeight - scrollTop - clientHeight < 150) {
-        void handleLoadMore()
-      }
-      // F4: coalesce scroll bursts into one state update per animation
-      // frame. messageListScrollTop feeds the virtualWindow memo, so an
-      // unthrottled setState re-sliced the window on every scroll event.
+      if (scrollHeight - scrollTop - clientHeight <150) { void handleLoadMore() }
       pendingScrollTopRef.current = scrollTop
       if (scrollRafRef.current === null) {
         scrollRafRef.current = requestAnimationFrame(() => {
@@ -402,7 +318,6 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     },
     [handleLoadMore],
   )
-
   const visible = useMemo(() => {
     return raw
       .filter((m) => {
@@ -412,49 +327,33 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       })
       .sort((a, b) => compareMailDates(a.date, b.date, sortNewest))
   }, [raw, favoriteCategory, listFilter, sortNewest])
-
   const virtualWindow = useMemo(() => {
     const firstVisible = Math.min(visible.length, Math.floor(messageListScrollTop / MESSAGE_ROW_SLOT_HEIGHT))
     const start = Math.max(0, firstVisible - MESSAGE_LIST_OVERSCAN)
     const visibleCount = Math.max(1, Math.ceil(messageListHeight / MESSAGE_ROW_SLOT_HEIGHT))
-    const end = Math.min(
-      visible.length,
-      firstVisible + visibleCount + MESSAGE_LIST_OVERSCAN,
-    )
+    const end = Math.min(visible.length, firstVisible + visibleCount + MESSAGE_LIST_OVERSCAN,)
     return { start, end, items: visible.slice(start, end) }
   }, [visible, messageListHeight, messageListScrollTop])
-
   const loading = active.isLoading && !active.data
   const failure = active.error ? errorMessage(active.error, '加载邮件失败') : ''
   const isUnreadView = favoriteCategory === 'unread' || listFilter === 'unread'
-  const displayTotal = isUnreadView
-    ? unreadCount
-    : (totalCount !== null ? Math.max(totalCount, visible.length) : visible.length)
-  const countLabel = loading
-    ? '正在拉取邮件…'
-    : `${(isUnreadView ? unreadUnknown : totalUnknown) ? '—' : displayTotal ?? '—'} 封邮件 · ${unreadUnknown ? '—' : unreadCount} 封未读`
+  const displayTotal = isUnreadView ? unreadCount : (totalCount !== null ? Math.max(totalCount, visible.length) : visible.length)
+  const countLabel = loading ? '正在拉取邮件…' : `${(isUnreadView ? unreadUnknown : totalUnknown) ? '—' : displayTotal ?? '—'} 封邮件 · ${unreadUnknown ? '—' : unreadCount} 封未读`
   const selecting = selectedIds.length > 0
-
   const title = listTitle(view, listFilter)
-
   const [contextMenu, setContextMenu] = useState<{
     x: number
     y: number
     mail: MailItem
   } | null>(null)
-
   useEffect(() => {
     if (!contextMenu) return
     function handlePointerDown(e: MouseEvent) {
       const target = e.target as HTMLElement | null
-      if (!target?.closest('.context-menu')) {
-        setContextMenu(null)
-      }
+      if (!target?.closest('.context-menu')) { setContextMenu(null) }
     }
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        setContextMenu(null)
-      }
+      if (e.key === 'Escape') { setContextMenu(null) }
     }
     window.addEventListener('pointerdown', handlePointerDown)
     window.addEventListener('keydown', handleKeyDown)
@@ -463,7 +362,6 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       window.removeEventListener('keydown', handleKeyDown)
     }
   }, [contextMenu])
-
   async function handleToggleRead(m: MailItem) {
     setContextMenu(null)
     try {
@@ -472,7 +370,6 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       setActionStatus(errorMessage(err, '标记失败'))
     }
   }
-
   async function handleToggleFlag(m: MailItem) {
     setContextMenu(null)
     try {
@@ -481,7 +378,6 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       setActionStatus(errorMessage(err, '标记失败'))
     }
   }
-
   async function handleTrash(m: MailItem) {
     setContextMenu(null)
     if (!confirmAction(`将「${m.subject}」移到废纸篓？`)) return
@@ -494,25 +390,12 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       setActionStatus(errorMessage(err, '删除失败'))
     }
   }
-
   async function markAll() {
     const unreadKeys = raw.filter((m) => m.is_read === false).map(mailKey)
     const finishReadMutation = await beginReadMutation()
-    // Revision-guarded rollback (A149): reverting unconditionally would
-    // clobber read states that a concurrent single-message operation or a
-    // sync update legitimately changed while mark-all was in flight.
-    const rollbackOptimisticRead = unreadKeys.length
-      ? applyCachedReadStateWithRollback(unreadKeys, true, false)
-      : null
+    const rollbackOptimisticRead = unreadKeys.length ? applyCachedReadStateWithRollback(unreadKeys, true, false) : null
     try {
-      await postMailCoreMarkAllRead({
-        accountId,
-        groupId,
-        folder_role: folderId ? undefined : folderRole,
-        folder_id: folderId,
-        is_flagged: is_flagged,
-        ...(searching ? { q: term } : {}),
-      })
+      await postMailCoreMarkAllRead({ accountId, groupId, folder_role: folderId ? undefined : folderRole, folder_id: folderId, is_flagged: is_flagged, ...(searching ? { q: term } : {}), })
       rollbackOptimisticRead?.commit()
       await Promise.all([invalidateMailListQueries(), invalidateMailStatsQueries()])
       setActionStatus('')
@@ -524,23 +407,15 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       await finishReadMutation()
     }
   }
-
   function prefetchMessageDetail(messageId: string) {
     if (import.meta.env.MODE === 'test' || !messageId) return
-    void queryClient.prefetchQuery({
-      queryKey: ['detail', 'mail-core', messageId],
-      queryFn: async ({ signal }) => mailCoreToMailDetail(await fetchMailCoreMessage(messageId, signal)),
-    })
+    void queryClient.prefetchQuery({ queryKey: ['detail', 'mail-core', messageId], queryFn: async ({ signal }) => mailCoreToMailDetail(await fetchMailCoreMessage(messageId, signal)), })
   }
-
   function openMessage(m: MailItem) {
     setSelectedKey(mailKey(m))
     if (window.innerWidth <= MOBILE_MAX_WIDTH) setMobileView('detail')
-    if (m.is_read === false) {
-      markReadOptimistic([m]).catch((err) => setActionStatus(`标记已读失败：${errorMessage(err)}`))
-    }
+    if (m.is_read === false) { markReadOptimistic([m]).catch((err) => setActionStatus(`标记已读失败：${errorMessage(err)}`)) }
   }
-
   interface SyncGeneration {
     id: number
     active: boolean
@@ -562,43 +437,21 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     setCurrentGeneration(next.id)
     return next
   }, [])
-  const updateSyncView = (generation: SyncGeneration, update: (prev: SyncViewState) => SyncViewState) => {
-    setSyncView((prev) => (generation.active ? update(prev) : prev))
-  }
-  const equalProgress = (a: SyncViewState['progress'], b: SyncViewState['progress']) =>
-    a === b || (!!a && !!b && a.text === b.text && a.isError === b.isError)
-  const setProgressFor = (generation: SyncGeneration, next: SyncViewState['progress']) => {
-    updateSyncView(generation, (prev) => (equalProgress(prev.progress, next) ? prev : { ...prev, progress: next }))
-  }
+  const updateSyncView = (generation: SyncGeneration, update: (prev: SyncViewState) => SyncViewState) => { setSyncView((prev) => (generation.active ? update(prev) : prev)) }
+  const equalProgress = (a: SyncViewState['progress'], b: SyncViewState['progress']) => a === b || (!!a && !!b && a.text === b.text && a.isError === b.isError)
+  const setProgressFor = (generation: SyncGeneration, next: SyncViewState['progress']) => { updateSyncView(generation, (prev) => (equalProgress(prev.progress, next) ? prev : { ...prev, progress: next })) }
   const syncViewIsCurrent = syncView.generationId === currentGeneration
   const isSyncing = syncViewIsCurrent && syncView.isSyncing
   const syncProgress = syncViewIsCurrent ? syncView.progress : null
   const syncFailure = syncViewIsCurrent ? syncView.failure : null
-
-  useEffect(() => useMailStore.subscribe((state, prev) => {
-    if (state.view !== prev.view) bumpGeneration()
-  }), [bumpGeneration])
-
-  useEffect(() => () => {
-    generationRef.current.active = false
-  }, [])
-
-  /**
-   * Immediate sync of the current view scope: the list query and the sync
-   * intent both come from one view-scope resolver, so the sync target is
-   * exactly the data the view displays. The button spins until the single
-   * plan reaches a terminal state; background targets keep it running.
-   */
+  useEffect(() => useMailStore.subscribe((state, prev) => { if (state.view !== prev.view) bumpGeneration() }), [bumpGeneration])
+  useEffect(() => () => { generationRef.current.active = false }, [])
   async function syncCurrentScope() {
     if (isSyncing) return
     const generation = bumpGeneration()
     setSyncView({ generationId: generation.id, isSyncing: true, progress: null, failure: null })
     try {
-      const plan = await api.createSyncIntent({
-        client_request_id: newSyncClientRequestId(),
-        trigger: 'manual',
-        scope: syncScopeForView(viewScope),
-      })
+      const plan = await api.createSyncIntent({ client_request_id: newSyncClientRequestId(), trigger: 'manual', scope: syncScopeForView(viewScope), })
       const note = zeroTargetNote(plan.zero_target_reason)
       if (note && plan.state !== 'failed') {
         setProgressFor(generation, { text: note, isError: false })
@@ -608,31 +461,20 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
         isCancelled: () => !generation.active,
         onProgress: (current) => {
           const progress = syncPlanProgress(current)
-          setProgressFor(
-            generation,
-            progress.total > 0 ? { text: `正在同步 ${progress.satisfied}/${progress.total}`, isError: false } : null,
-          )
+          setProgressFor(generation, progress.total > 0 ? { text: `正在同步 ${progress.satisfied}/${progress.total}`, isError: false } : null,)
         },
       })
       if (cancelled || !generation.active) return
       const failure = syncPlanFailureDetail(finalPlan)
       if (failure) updateSyncView(generation, (prev) => ({ ...prev, failure: `立即同步失败：${failure}` }))
       setProgressFor(generation, null)
-      await Promise.all([
-        invalidateMailListQueries(),
-        invalidateMailStatsQueries(),
-        queryClient.invalidateQueries({ queryKey: queryKeys.accounts }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.stats }),
-      ])
+      await Promise.all([ invalidateMailListQueries(), invalidateMailStatsQueries(), queryClient.invalidateQueries({ queryKey: queryKeys.accounts }), queryClient.invalidateQueries({ queryKey: queryKeys.stats }), ])
     } catch (err) {
-      if (generation.active) {
-        updateSyncView(generation, (prev) => ({ ...prev, failure: `立即同步失败：${errorMessage(err)}` }))
-      }
+      if (generation.active) { updateSyncView(generation, (prev) => ({ ...prev, failure: `立即同步失败：${errorMessage(err)}` })) }
     } finally {
       updateSyncView(generation, (prev) => ({ ...prev, isSyncing: false }))
     }
   }
-
   async function deleteSelected() {
     const chosen = visible.filter((m) => selectedIdSet.has(mailKey(m)))
     if (!chosen.length) return
@@ -643,7 +485,6 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     removeCachedMail(ok.map(mailKey))
     clearSelected()
     if (failed.length) {
-      // Keep failed items selected so the user can retry.
       selectAll(failed.map(mailKey))
       const first = results.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined
       setActionStatus(`${failed.length} 封删除失败：${errorMessage(first?.reason)}`)
@@ -652,7 +493,6 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     }
     await Promise.all([invalidateMailListQueries(), invalidateMailStatsQueries()])
   }
-
   return (
     <section className="list-pane" aria-label="邮件列表">
       <div className="list-header">
@@ -679,14 +519,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
             </div>
           </div>
           <div className="list-primary-actions">
-            <button
-              data-ui="ML03"
-              className={`list-primary-btn ${isSyncing ? 'loading' : ''}`}
-              title="立即同步"
-              aria-label="立即同步"
-              disabled={isSyncing}
-              onClick={syncCurrentScope}
-            >
+            <button data-ui="ML03" className={`list-primary-btn ${isSyncing ? 'loading' : ''}`} title="立即同步" aria-label="立即同步" disabled={isSyncing} onClick={syncCurrentScope} >
               <RefreshCw size={16} className={isSyncing ? 'spin' : ''} />
             </button>
           </div>
@@ -733,31 +566,13 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
         ) : (
           <div className="list-controls">
             <div className="segmented" role="tablist" aria-label="筛选">
-              <button
-                data-ui="ML20"
-                role="tab"
-                aria-selected={listFilter === 'all'}
-                className={`segment-btn ${listFilter === 'all' ? 'active' : ''}`}
-                onClick={() => setListFilter('all')}
-              >
+              <button data-ui="ML20" role="tab" aria-selected={listFilter === 'all'} className={`segment-btn ${listFilter === 'all' ? 'active' : ''}`} onClick={() => setListFilter('all')} >
                 全部
               </button>
-              <button
-                data-ui="ML21"
-                role="tab"
-                aria-selected={listFilter === 'unread'}
-                className={`segment-btn ${listFilter === 'unread' ? 'active' : ''}`}
-                onClick={() => setListFilter('unread')}
-              >
+              <button data-ui="ML21" role="tab" aria-selected={listFilter === 'unread'} className={`segment-btn ${listFilter === 'unread' ? 'active' : ''}`} onClick={() => setListFilter('unread')} >
                 未读
               </button>
-              <button
-                data-ui="ML22"
-                role="tab"
-                aria-selected={listFilter === 'flagged'}
-                className={`segment-btn ${listFilter === 'flagged' ? 'active' : ''}`}
-                onClick={() => setListFilter('flagged')}
-              >
+              <button data-ui="ML22" role="tab" aria-selected={listFilter === 'flagged'} className={`segment-btn ${listFilter === 'flagged' ? 'active' : ''}`} onClick={() => setListFilter('flagged')} >
                 已标记
               </button>
             </div>
@@ -780,11 +595,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       {actionStatus && actionStatus.includes('失败') && <div role="status" className="list-note error">{actionStatus}</div>}
       {syncFailure && <div role="status" className="list-note error">{syncFailure}</div>}
       {syncProgress && (
-        <div
-          role="status"
-          className={`list-note ${syncProgress.isError ? 'error' : ''}`}
-          data-testid="sync-progress"
-        >
+        <div role="status" className={`list-note ${syncProgress.isError ? 'error' : ''}`} data-testid="sync-progress" >
           {syncProgress.text}
         </div>
       )}
@@ -827,15 +638,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
                   }
                 }}
               >
-                <button
-                  className="message-check"
-                  role="checkbox"
-                  aria-checked={checked}
-                  aria-label={`选择邮件：${m.subject}`}
-                  onClick={(e) => { e.stopPropagation(); toggleSelected(key) }}
-                  onKeyDown={(e) => e.stopPropagation()}
-                  title="选择邮件"
-                >
+                <button className="message-check" role="checkbox" aria-checked={checked} aria-label={`选择邮件：${m.subject}`} onClick={(e) => { e.stopPropagation(); toggleSelected(key) }} onKeyDown={(e) => e.stopPropagation()} title="选择邮件" >
                   {checked && <Check size={12} />}
                 </button>
                 <div className="message-content">
@@ -863,24 +666,10 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
         {!loading && (
           <div className="list-footer" style={{ padding: '16px', textAlign: 'center' }}>
             {hasMore && (
-              <div
-                ref={sentinelRef}
-                className="list-sentinel"
-                style={{ height: 1, width: '100%', pointerEvents: 'none' }}
-              />
+              <div ref={sentinelRef} className="list-sentinel" style={{ height: 1, width: '100%', pointerEvents: 'none' }} />
             )}
             {loadingMore ? (
-              <div
-                className="list-loading-more"
-                style={{
-                  fontSize: 12,
-                  color: 'var(--muted)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  justifyContent: 'center',
-                }}
-              >
+              <div className="list-loading-more" style={{ fontSize: 12, color: 'var(--muted)', display: 'inline-flex', alignItems: 'center', gap: 6, justifyContent: 'center', }} >
                 <RefreshCw size={13} className="spin" />
                 <span>正在加载更多邮件…</span>
               </div>
@@ -893,12 +682,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
         )}
       </div>
       {contextMenu && (
-        <div
-          className="context-menu"
-          role="menu"
-          style={{ top: contextMenu.y, left: contextMenu.x }}
-          onClick={(e) => e.stopPropagation()}
-        >
+        <div className="context-menu" role="menu" style={{ top: contextMenu.y, left: contextMenu.x }} onClick={(e) => e.stopPropagation()} >
           <button
             type="button"
             className="context-menu-item"
@@ -912,37 +696,17 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
             <ExternalLink size={14} />
             <span>打开</span>
           </button>
-
           <div className="context-menu-separator" />
-
-          <button
-            type="button"
-            className="context-menu-item"
-            role="menuitem"
-            onClick={() => handleToggleRead(contextMenu.mail)}
-          >
+          <button type="button" className="context-menu-item" role="menuitem" onClick={() => handleToggleRead(contextMenu.mail)} >
             {contextMenu.mail.is_read ? <Mail size={14} /> : <MailOpen size={14} />}
             <span>{contextMenu.mail.is_read ? '标为未读' : '标为已读'}</span>
           </button>
-
-          <button
-            type="button"
-            className="context-menu-item"
-            role="menuitem"
-            onClick={() => handleToggleFlag(contextMenu.mail)}
-          >
+          <button type="button" className="context-menu-item" role="menuitem" onClick={() => handleToggleFlag(contextMenu.mail)} >
             <Flag size={14} />
             <span>{contextMenu.mail.is_flagged ? '取消旗标' : '标记旗标'}</span>
           </button>
-
           <div className="context-menu-separator" />
-
-          <button
-            type="button"
-            className="context-menu-item danger"
-            role="menuitem"
-            onClick={() => handleTrash(contextMenu.mail)}
-          >
+          <button type="button" className="context-menu-item danger" role="menuitem" onClick={() => handleTrash(contextMenu.mail)} >
             <Trash2 size={14} />
             <span>移到废纸篓</span>
           </button>
@@ -951,5 +715,4 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     </section>
   )
 })
-
 export default MessageList
