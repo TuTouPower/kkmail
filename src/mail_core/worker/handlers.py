@@ -1,4 +1,3 @@
-"""Job dispatch table for the worker process."""
 from __future__ import annotations
 import logging
 import math

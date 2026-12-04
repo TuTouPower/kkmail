@@ -1,4 +1,3 @@
-"""Per-install secret bootstrap for a single-user data directory (desktop / local)."""
 from __future__ import annotations
 import base64
 import contextlib

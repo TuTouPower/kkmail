@@ -1,4 +1,3 @@
-"""Crash-safe blob and credential secret key rotation."""
 from __future__ import annotations
 import logging
 import os

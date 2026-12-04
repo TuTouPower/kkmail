@@ -1,4 +1,3 @@
-"""Configurable email-body translation service (t103)."""
 from __future__ import annotations
 import json
 import re

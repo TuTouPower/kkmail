@@ -1,4 +1,3 @@
-"""Global mail-provider outbound connection budget (repair design §7 / R11)."""
 from __future__ import annotations
 import contextlib
 import logging

@@ -1,4 +1,3 @@
-"""Sync-layer context lineage and structured failure classification."""
 from __future__ import annotations
 import logging
 import uuid

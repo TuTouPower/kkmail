@@ -1,4 +1,3 @@
-"""Structured allowlist failure model and single-source classification (t091)."""
 from __future__ import annotations
 import errno
 import http.client

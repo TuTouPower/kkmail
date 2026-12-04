@@ -1,4 +1,3 @@
-"""Folder reconcile after a complete scan — only then may deletes be applied."""
 from __future__ import annotations
 import contextlib
 import logging

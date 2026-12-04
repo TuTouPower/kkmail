@@ -1,4 +1,3 @@
-"""Error redaction for persisted job errors and logs."""
 from __future__ import annotations
 import logging
 import re

@@ -1,4 +1,3 @@
-"""In-process outbox dispatcher with subscriber fan-out."""
 from __future__ import annotations
 import asyncio
 import logging

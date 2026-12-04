@@ -1,4 +1,3 @@
-"""Streaming chunked AES-256-GCM encryption for blobs (KKMS wire format)."""
 from __future__ import annotations
 import base64
 import binascii

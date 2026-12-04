@@ -1,4 +1,3 @@
-"""Low-level IMAP remote ID, mailbox quoting, COPYUID, and FLAGS wire primitives."""
 from __future__ import annotations
 from collections.abc import Sequence
 import imaplib

@@ -1,4 +1,3 @@
-"""Independent worker process — claims jobs with SKIP LOCKED."""
 from __future__ import annotations
 import logging
 import math

@@ -1,4 +1,3 @@
-"""Microsoft Graph provider adapter — Delta query, $batch writeback, & inline MIME support."""
 from __future__ import annotations
 import inspect
 import uuid

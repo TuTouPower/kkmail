@@ -1,4 +1,3 @@
-"""Separate backup-key streaming AES-256-GCM encryption (KKBK wire format)."""
 from __future__ import annotations
 import os
 import struct

@@ -1,4 +1,3 @@
-"""Server-controlled Microsoft device polling, shared durable flow and final save."""
 from __future__ import annotations
 import copy
 import math

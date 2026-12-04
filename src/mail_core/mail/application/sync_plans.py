@@ -1,4 +1,3 @@
-"""Sync plan application service: one user intent -> one observable SyncPlan."""
 from __future__ import annotations
 import threading
 import time

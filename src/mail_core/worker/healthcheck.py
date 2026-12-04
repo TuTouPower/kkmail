@@ -1,4 +1,3 @@
-"""Healthcheck CLI command for container probes (t095 AC-005)."""
 from __future__ import annotations
 import math
 import os

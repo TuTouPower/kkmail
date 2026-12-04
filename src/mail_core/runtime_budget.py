@@ -1,4 +1,3 @@
-"""Single source of truth for the single-host runtime concurrency budget (t095)."""
 from __future__ import annotations
 DEFAULT_TOTAL_SLOTS = 8
 DEFAULT_BACKGROUND_START_SLOT = 2

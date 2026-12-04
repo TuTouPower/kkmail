@@ -1,4 +1,3 @@
-"""Pure IDLE seat policy: no I/O, no database, no threads."""
 from __future__ import annotations
 import random
 import uuid

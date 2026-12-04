@@ -1,4 +1,3 @@
-"""Thread linking — Message-ID / In-Reply-To / References (architecture §12.3)."""
 from __future__ import annotations
 import re
 import uuid

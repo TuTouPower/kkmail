@@ -1,4 +1,3 @@
-"""Unified mandatory HTTP(S) outbound gateway over the shared dialer."""
 from __future__ import annotations
 import http.client
 import socket

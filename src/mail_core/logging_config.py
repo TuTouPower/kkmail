@@ -1,4 +1,3 @@
-"""Structured logging with contextual trace_id and automatic sensitive-data redaction."""
 from __future__ import annotations
 import contextvars
 import logging

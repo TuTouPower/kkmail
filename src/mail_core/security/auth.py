@@ -1,4 +1,3 @@
-"""mail-core authentication: Cookie session + Bearer API keys + CSRF."""
 from __future__ import annotations
 import hashlib
 import json

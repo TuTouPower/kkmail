@@ -1,4 +1,3 @@
-"""Content-addressed encrypted blob store."""
 from __future__ import annotations
 import hashlib
 import os

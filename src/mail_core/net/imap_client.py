@@ -1,4 +1,3 @@
-"""imaplib adapters routed through the unified outbound dialer."""
 from __future__ import annotations
 import imaplib
 import ssl

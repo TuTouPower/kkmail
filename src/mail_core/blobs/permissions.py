@@ -1,4 +1,3 @@
-"""Controlled normalization of application-private data permissions."""
 from __future__ import annotations
 import argparse
 import json

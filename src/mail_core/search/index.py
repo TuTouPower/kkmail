@@ -1,4 +1,3 @@
-"""Maintain message_search rows for FTS + trigram with bounded Top-K & keyset search."""
 from __future__ import annotations
 import base64
 import uuid

@@ -1,4 +1,3 @@
-"""Apply incremental DeltaPage under fencing; drive sync_folder_delta jobs with inline MIME co-fetch."""
 from __future__ import annotations
 import logging
 import uuid

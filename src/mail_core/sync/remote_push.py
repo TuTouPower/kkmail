@@ -1,4 +1,3 @@
-"""Push pending remote_operations with session reuse, per-op fencing, and causal intent shielding."""
 from __future__ import annotations
 import logging
 import uuid

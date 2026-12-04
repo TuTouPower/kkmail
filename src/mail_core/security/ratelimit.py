@@ -1,4 +1,3 @@
-"""In-process failed-login limiter keyed by the verified request client address."""
 from __future__ import annotations
 import logging
 import math

@@ -1,4 +1,3 @@
-"""Resolve opaque credential_ref values. Never log secrets."""
 from __future__ import annotations
 import copy
 import json

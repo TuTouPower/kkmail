@@ -1,4 +1,3 @@
-"""Bounded per-endpoint negative-dial circuit breaker and half-open bulkhead."""
 from __future__ import annotations
 import threading
 import time

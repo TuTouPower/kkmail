@@ -1,4 +1,3 @@
-"""OAuth2 token refresh + Bearer HTTP transport for Graph."""
 from __future__ import annotations
 import json
 import logging

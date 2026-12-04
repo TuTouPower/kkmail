@@ -1,4 +1,3 @@
-"""Account and group application services and DTOs (architecture layer boundary)."""
 from __future__ import annotations
 import logging
 import uuid

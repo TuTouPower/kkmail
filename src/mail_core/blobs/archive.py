@@ -1,4 +1,3 @@
-"""MIME parser, hot/cold body cache, and bounded cold-blob archive pipeline."""
 from __future__ import annotations
 import email
 import email.errors
@@ -287,19 +286,19 @@ def _upsert_parsed_body_and_index(session: Any, *, msg_record: Message, plain_te
         if stale_ids:
             session.execute(delete(MessageBody).where(MessageBody.message_id.in_(stale_ids)))
 
+def _safe_parse_mime(mime_bytes: bytes):
+    try:
+        p, h, a = parse_mime_content(mime_bytes)
+        return (p, h, a, None)
+    except MimeParseError as exc:
+        return (exc.partial_plain, exc.partial_html, exc.attachments, str(exc)[:2000])
+    except Exception as exc:
+        return (None, None, [], safe_error(exc)[:2000])
+
 def ingest_inline_mime(session: Any, *, message: Message, mime_bytes: bytes) -> bool:
     if not mime_bytes:
         return False
-    try:
-        plain_text, html_text, parsed_attachments = parse_mime_content(mime_bytes)
-        parse_err = None
-    except MimeParseError as parse_exc:
-        plain_text = parse_exc.partial_plain
-        html_text = parse_exc.partial_html
-        parsed_attachments = parse_exc.attachments
-        parse_err = str(parse_exc)[:2000]
-    except Exception as exc:
-        plain_text, html_text, parsed_attachments, parse_err = (None, None, [], safe_error(exc)[:2000])
+    plain_text, html_text, parsed_attachments, parse_err = _safe_parse_mime(mime_bytes)
     if parsed_attachments:
         message.has_attachments = True
     _upsert_parsed_body_and_index(session, msg_record=message, plain_text=plain_text, html_text=html_text, parse_err=parse_err, is_hot_only=True, mime_bytes=mime_bytes)
@@ -698,16 +697,7 @@ def run_archive_batch(*, account_id: uuid.UUID | None, worker_id: str, store: Cr
         if mid not in _heartbeat_active():
             done_ids.add(mid)
             continue
-        try:
-            plain_text, html_text, parsed_attachments = parse_mime_content(mime)
-            parse_err = None
-        except MimeParseError as parse_exc:
-            plain_text = parse_exc.partial_plain
-            html_text = parse_exc.partial_html
-            parsed_attachments = parse_exc.attachments
-            parse_err = str(parse_exc)[:2000]
-        except Exception as parse_exc:
-            plain_text, html_text, parsed_attachments, parse_err = (None, None, [], safe_error(parse_exc)[:2000])
+        plain_text, html_text, parsed_attachments, parse_err = _safe_parse_mime(mime)
         mime_digest = hashlib.sha256(mime).hexdigest()
         att_digests = [hashlib.sha256(att['data']).hexdigest() for att in parsed_attachments]
         needed_bytes = 0 if blob_store.exists(mime_digest) else estimate_encrypted_size(len(mime))

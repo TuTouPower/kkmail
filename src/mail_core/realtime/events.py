@@ -1,4 +1,3 @@
-"""Canonical SSE wire event names (architecture §13)."""
 from __future__ import annotations
 from mail_core.mail.domain.enums import OutboxEventType
 SSE_WIRE_EVENTS: frozenset[str] = frozenset((e.value for e in OutboxEventType))

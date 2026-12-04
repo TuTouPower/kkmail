@@ -1,4 +1,3 @@
-"""Signed URL generation and validation for inline image attachments (t066)."""
 from __future__ import annotations
 import hashlib
 import uuid

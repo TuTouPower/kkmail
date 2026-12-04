@@ -1,4 +1,3 @@
-"""Worker job queue claim, deduplication, backoff, and target settlement."""
 from __future__ import annotations
 import os
 import uuid

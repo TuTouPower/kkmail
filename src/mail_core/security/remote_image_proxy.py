@@ -1,4 +1,3 @@
-"""Security and transport layer for the zero-egress remote image proxy."""
 from __future__ import annotations
 import hashlib
 import re

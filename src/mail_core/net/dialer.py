@@ -1,4 +1,3 @@
-"""Unified outbound TCP, Pin-IP SSRF, dual-stack fallback, TLS & proxy dialer."""
 from __future__ import annotations
 import errno
 import ipaddress

@@ -1,4 +1,3 @@
-"""Clean-slate database baseline classification, schema verification, and migration execution."""
 from __future__ import annotations
 import logging
 import os

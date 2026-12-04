@@ -1,4 +1,3 @@
-"""IMAP IDLE inbox watcher runtime (t061 AC-001..AC-007, t100)."""
 from __future__ import annotations
 import json
 import logging

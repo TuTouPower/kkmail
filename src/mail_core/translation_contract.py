@@ -1,4 +1,3 @@
-"""Single source of truth for the email-body translation pipeline contract (t110)."""
 from __future__ import annotations
 import math
 import re

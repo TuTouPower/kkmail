@@ -1,4 +1,3 @@
-"""Sealed backup package creation, verification, and cross-volume-safe restore."""
 from __future__ import annotations
 import errno
 import hashlib
@@ -244,14 +243,17 @@ def _restore_database_identity(url: str) -> tuple[str, str, int, str]:
         host = '127.0.0.1'
     return ('postgresql', host, port, parsed.database)
 
-def _read_database_identity(url: str) -> DatabaseIdentity:
+def _pg_connect(url: str):
     dsn, password = _libpq_dsn_and_password(url)
     import psycopg
     kw: dict = {'autocommit': True, 'connect_timeout': 5}
     if password is not None:
         kw['password'] = password
+    return psycopg.connect(dsn, **kw)
+
+def _read_database_identity(url: str) -> DatabaseIdentity:
     try:
-        with psycopg.connect(dsn, **kw) as conn, conn.cursor() as cur:
+        with _pg_connect(url) as conn, conn.cursor() as cur:
             cur.execute('SELECT oid, datname FROM pg_database WHERE datname = current_database()')
             row = cur.fetchone()
             if not row:
@@ -276,13 +278,8 @@ def _read_target_identity(target_database_url: str) -> DatabaseIdentity | None:
         return None
 
 def _assert_target_database_is_empty(target_database_url: str) -> None:
-    dsn, password = _libpq_dsn_and_password(target_database_url)
-    import psycopg
-    kw: dict = {'autocommit': True, 'connect_timeout': 5}
-    if password is not None:
-        kw['password'] = password
     try:
-        with psycopg.connect(dsn, **kw) as conn, conn.cursor() as cur:
+        with _pg_connect(target_database_url) as conn, conn.cursor() as cur:
             cur.execute("SELECT (SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')), (SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'), (SELECT count(*) FROM pg_catalog.pg_extension WHERE extname <> 'plpgsql')")
             row = cur.fetchone()
             if row and any((int(c or 0) > 0 for c in row)):
@@ -883,13 +880,8 @@ def _verify_restored_state(target_database_url: str, target_blobs: Path, invento
     _verify_published_blob_files(target_blobs, inventory)
     if not db_reachable:
         return
-    dsn, password = _libpq_dsn_and_password(target_database_url)
-    import psycopg
-    kw: dict = {'autocommit': True, 'connect_timeout': 5}
-    if password is not None:
-        kw['password'] = password
     try:
-        with psycopg.connect(dsn, **kw) as conn, conn.cursor() as cur:
+        with _pg_connect(target_database_url) as conn, conn.cursor() as cur:
             cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')")
             tables = {str(r[0]) for r in cur.fetchall()}
             missing = sorted(_RESTORE_REQUIRED_TABLES - tables)

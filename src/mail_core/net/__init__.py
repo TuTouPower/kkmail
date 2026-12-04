@@ -1,4 +1,3 @@
-"""Unified outbound network transport, proxy tunnels, Pin-IP SSRF, and bulkhead."""
 from mail_core.net.bulkhead import EndpointBulkhead, EndpointCircuitOpenError, EndpointKey, configure_default_bulkhead, default_bulkhead
 from mail_core.net.dialer import DEFAULT_CONNECT_TIMEOUT_S, DEFAULT_IO_TIMEOUT_S, DEFAULT_PER_ATTEMPT_TIMEOUT_S, connect_ips_with_fallback, default_connect_timeout_s, default_per_attempt_timeout_s, dial_stream, wrap_tls_socket
 from mail_core.net.http_client import urlopen_outbound

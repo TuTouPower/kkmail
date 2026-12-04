@@ -1,4 +1,3 @@
-"""PostgreSQL LISTEN thread that wakes the outbox dispatcher."""
 from __future__ import annotations
 import logging
 import threading

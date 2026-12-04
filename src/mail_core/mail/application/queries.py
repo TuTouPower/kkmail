@@ -1,4 +1,3 @@
-"""Read models: unified inbox, materialized folder stats, keyset message lists."""
 from __future__ import annotations
 import base64
 import re
@@ -43,7 +42,7 @@ class MessagePage:
     next_cursor: str | None
 
 class InvalidCursor(ValueError):
-    """Cursor token is malformed."""
+    pass
 
 def encode_cursor(sort_time: datetime | None, message_id: uuid.UUID) -> str:
     timestamp = sort_time.isoformat() if sort_time is not None else ''

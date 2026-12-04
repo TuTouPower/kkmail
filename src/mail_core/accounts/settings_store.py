@@ -1,4 +1,3 @@
-"""Non-secret app settings. Passwords/tokens must never be stored or returned here."""
 from __future__ import annotations
 import math
 import zoneinfo

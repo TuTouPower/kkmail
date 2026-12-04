@@ -1,4 +1,3 @@
-"""SQLAlchemy engine/session helpers for mail-core."""
 from __future__ import annotations
 import os
 import threading

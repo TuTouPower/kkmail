@@ -1,4 +1,3 @@
-"""Shared private-directory, file-mode, fsync, and cleanup primitives."""
 from __future__ import annotations
 import os
 import shutil

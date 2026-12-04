@@ -1,4 +1,3 @@
-"""Application service for remote image allowlists (t066)."""
 from __future__ import annotations
 import re
 import uuid

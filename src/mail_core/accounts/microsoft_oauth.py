@@ -1,4 +1,3 @@
-"""Microsoft Graph authorization protocol and verified account identity."""
 from __future__ import annotations
 import json
 import math

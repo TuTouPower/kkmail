@@ -1,4 +1,3 @@
-"""Transient queue retention contract (t094 AC-003 / AC-007)."""
 from __future__ import annotations
 from dataclasses import dataclass
 from datetime import timedelta

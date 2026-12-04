@@ -1,4 +1,3 @@
-"""Filesystem liveness stamp for container probes (t095 AC-005)."""
 from __future__ import annotations
 import json
 import os

@@ -1,4 +1,3 @@
-"""Worker heartbeat persistence and status checks."""
 from __future__ import annotations
 import json
 import logging

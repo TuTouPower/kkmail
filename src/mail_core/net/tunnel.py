@@ -1,4 +1,3 @@
-"""HTTP/HTTPS CONNECT, SOCKS5/SOCKS5h, and TLS-in-TLS proxy tunnel helpers."""
 from __future__ import annotations
 import base64
 import ipaddress

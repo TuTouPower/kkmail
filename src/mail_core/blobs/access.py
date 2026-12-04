@@ -1,4 +1,3 @@
-"""Attachment / blob access helpers (architecture §10.2 / M5)."""
 from __future__ import annotations
 import re
 import uuid

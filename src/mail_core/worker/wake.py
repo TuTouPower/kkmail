@@ -1,4 +1,3 @@
-"""PostgreSQL LISTEN thread on mail_core_jobs that wakes the worker main loop."""
 from __future__ import annotations
 import logging
 import threading

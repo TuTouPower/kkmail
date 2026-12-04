@@ -1,4 +1,3 @@
-"""Export and verify a container-private sealed backup package."""
 from __future__ import annotations
 import argparse
 import json

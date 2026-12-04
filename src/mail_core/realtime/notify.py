@@ -1,4 +1,3 @@
-"""PostgreSQL LISTEN/NOTIFY wake helpers for the outbox dispatcher."""
 from __future__ import annotations
 import logging
 import threading
