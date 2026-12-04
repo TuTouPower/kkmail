@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Mail, MailOpen, Trash2, Flag, ArrowLeft, RefreshCw, Sun, Moon, Languages } from 'lucide-react'
-import { findCachedMail, flagOptimistic, invalidateMailListQueries, invalidateMailStatsQueries, isMailListQueryKey, setReadOptimistic, queryClient, removeCachedMail, type MailDetail, type MailItem } from '../api/queries'
+import { adjacentCachedMailIds, findCachedMail, flagOptimistic, invalidateMailListQueries, invalidateMailStatsQueries, isMailListQueryKey, setReadOptimistic, queryClient, removeCachedMail, type MailDetail, type MailItem } from '../api/queries'
 import {
   allowMessageRemoteImages,
   allowSenderRemoteImages,
@@ -153,6 +153,18 @@ const MessageReader = memo(function MessageReader() {
       error: errorMessage(detailQuery.error, '未知详情错误'),
     })
   }, [detailQuery.error, selected?.id])
+
+  useEffect(() => {
+    if (!detailQuery.isSuccess || !selectedKey) return
+    const neighbors = adjacentCachedMailIds(selectedKey)
+    if (import.meta.env.MODE === 'test') return
+    for (const neighborId of neighbors) {
+      void queryClient.prefetchQuery({
+        queryKey: ['detail', 'mail-core', neighborId],
+        queryFn: async ({ signal }) => mailCoreToMailDetail(await fetchMailCoreMessage(neighborId, signal)),
+      })
+    }
+  }, [detailQuery.isSuccess, selectedKey])
 
   const detail = detailQuery.data
   const senderDisplay = detail?.from || selected?.from || ''
@@ -357,8 +369,8 @@ const MessageReader = memo(function MessageReader() {
   // classification (for the iframe path); a plain-text body is rendered
   // as text and must not pay for — or be altered by — that pipeline.
   const preparedMailHtml = useMemo(
-    () => (displayBody && html ? prepareMailHtml(displayBody, detail?.attachments, detail?.remote_images) : null),
-    [displayBody, html, detail?.attachments, detail?.remote_images],
+    () => (displayBody && html ? prepareMailHtml(displayBody, detail?.attachments, detail?.remote_images, detail?.color_scheme_hint) : null),
+    [displayBody, html, detail?.attachments, detail?.remote_images, detail?.color_scheme_hint],
   )
   const mailThemeClass = html ? preparedMailHtml?.classification ?? 'plain' : 'plain'
 

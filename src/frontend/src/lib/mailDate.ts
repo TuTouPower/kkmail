@@ -17,12 +17,25 @@ export function parseMailDate(value?: string | null): number {
   return Date.parse(value)
 }
 
-/** Newest-first comparator; unparsable dates sort last. */
-export function compareMailDates(a?: string | null, b?: string | null, newestFirst = true): number {
+/** Newest-first comparator; unparsable dates sort last, with deterministic ID tie-breaker. */
+export function compareMailDates(
+  a?: string | null,
+  b?: string | null,
+  newestFirst = true,
+  idA?: string,
+  idB?: string,
+): number {
   const ta = parseMailDate(a)
   const tb = parseMailDate(b)
   const na = Number.isNaN(ta)
   const nb = Number.isNaN(tb)
-  if (na || nb) return na === nb ? 0 : na ? 1 : -1
-  return newestFirst ? tb - ta : ta - tb
+  if (na || nb) {
+    if (na !== nb) return na ? 1 : -1
+  } else if (ta !== tb) {
+    return newestFirst ? tb - ta : ta - tb
+  }
+  if (idA !== undefined && idB !== undefined && idA !== idB) {
+    return newestFirst ? (idB > idA ? 1 : -1) : (idA > idB ? 1 : -1)
+  }
+  return 0
 }

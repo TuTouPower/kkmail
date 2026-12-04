@@ -45,6 +45,7 @@ export interface MailDetail {
   body?: string
   body_type?: 'html' | 'text'
   parse_error?: string | null
+  color_scheme_hint?: string | null
   is_archived?: boolean | null
   archive_state?: string | null
   archive_has_error?: boolean
@@ -133,9 +134,18 @@ export const queryKeys = {
     if (sortPart) key.push(sortPart)
     return key as unknown as readonly string[]
   },
-  search: (q: string, accountId: string = ALL_ACCOUNTS, groupId?: string | null, folderId?: string | null) => {
+  search: (
+    q: string,
+    accountId: string = ALL_ACCOUNTS,
+    groupId?: string | null,
+    folderId?: string | null,
+    folderRole: string = 'inbox',
+    filter?: string,
+  ) => {
     const key: string[] = ['mail-core', 'search', groupId ? `group:${groupId}` : accountScope(accountId)]
     if (folderId) key.push(`folder:${folderId}`)
+    else if (folderRole && folderRole !== 'inbox') key.push(`role:${folderRole}`)
+    if (filter && filter !== 'all') key.push(filter)
     key.push(q)
     return key as unknown as readonly string[]
   },
@@ -320,11 +330,43 @@ export function findCachedMail(key: string | null): MailItem | undefined {
   return undefined
 }
 
+/** Return up to two adjacent message IDs (previous and next) from the active cached list. */
+export function adjacentCachedMailIds(key: string | null): string[] {
+  if (!key) return []
+  for (const q of orderedMailListQueries()) {
+    const items = extractItemsFromCache(q.state.data)
+    const idx = items.findIndex((m) => m && typeof m.id === 'string' && m.id.trim() && mailKey(m) === key)
+    if (idx >= 0) {
+      const neighbors = [items[idx - 1]?.id, items[idx + 1]?.id].filter((id): id is string => Boolean(id && id.trim()))
+      return [...new Set(neighbors)]
+    }
+  }
+  return []
+}
+
 function patchCachedMail(keys: Iterable<string>, patch: Partial<MailItem>) {
   const wanted = new Set(keys)
   queryClient.setQueriesData({ predicate: (query) => isMailListQueryKey(query.queryKey) }, (oldData) =>
     updateItemsInCache(oldData, (list) =>
       list.map((m) => (m && typeof m.id === 'string' && m.id.trim() && wanted.has(mailKey(m)) ? { ...m, ...patch } : m)),
+    ),
+  )
+}
+
+/** Patch cached message rows in-place by message UUID (O(1) SSE state delta). */
+export function patchCachedMailByIds(ids: Iterable<string>, patch: Partial<MailItem>) {
+  const wanted = new Set(ids)
+  if (!wanted.size) return
+  if (patch.is_read !== undefined) {
+    for (const item of buildCachedMailIndex().values()) {
+      if (wanted.has(item.id) && item.is_read !== patch.is_read) {
+        updateCachedReadStatistics(item, item.is_read, patch.is_read)
+      }
+    }
+  }
+  queryClient.setQueriesData({ predicate: (query) => isMailListQueryKey(query.queryKey) }, (oldData) =>
+    updateItemsInCache(oldData, (list) =>
+      list.map((m) => (m && typeof m.id === 'string' && wanted.has(m.id) ? { ...m, ...patch } : m)),
     ),
   )
 }
@@ -349,6 +391,15 @@ export function removeCachedMail(keys: Iterable<string>) {
   const gone = new Set(keys)
   queryClient.setQueriesData({ predicate: (query) => isMailListQueryKey(query.queryKey) }, (oldData) =>
     updateItemsInCache(oldData, (list) => list.filter((m) => !m || typeof m.id !== 'string' || !m.id.trim() || !gone.has(mailKey(m)))),
+  )
+}
+
+/** Drop messages from every cached list by message UUID (SSE message.removed). */
+export function removeCachedMailByIds(ids: Iterable<string>) {
+  const gone = new Set(ids)
+  if (!gone.size) return
+  queryClient.setQueriesData({ predicate: (query) => isMailListQueryKey(query.queryKey) }, (oldData) =>
+    updateItemsInCache(oldData, (list) => list.filter((m) => !m || typeof m.id !== 'string' || !gone.has(m.id))),
   )
 }
 

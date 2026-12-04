@@ -338,15 +338,20 @@ export function prepareMailHtml(
   html: string,
   attachments?: InlineAttachmentCandidate[],
   remoteImages?: RemoteImageMapping[],
+  serverColorHint?: string | null,
 ): PreparedMailHtml {
   let rewritten = rewriteCidImages(html, attachments)
   if (remoteImages && remoteImages.length > 0) {
     rewritten = rewriteRemoteImages(rewritten, remoteImages)
   }
   const sanitizedHtml = sanitizeMailHtml(rewritten)
+  const classification: MailHtmlClassification =
+    serverColorHint === 'dark' || serverColorHint === 'light'
+      ? serverColorHint
+      : classifySanitizedMailHtml(sanitizedHtml)
   return {
     sanitizedHtml,
-    classification: classifySanitizedMailHtml(sanitizedHtml),
+    classification,
   }
 }
 

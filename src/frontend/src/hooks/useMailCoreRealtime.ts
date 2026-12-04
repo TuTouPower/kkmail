@@ -1,6 +1,14 @@
 import { useEffect } from 'react'
 import { subscribeMailCoreStream } from '../api/sseStream'
-import { invalidateMailListQueries, invalidateMailStatsQueries, queryClient, queryKeys } from '../api/queries'
+import {
+  invalidateMailListQueries,
+  invalidateMailStatsQueries,
+  patchCachedMailByIds,
+  queryClient,
+  queryKeys,
+  removeCachedMailByIds,
+  type MailItem,
+} from '../api/queries'
 import { UNAUTHORIZED_EVENT } from '../api/client'
 
 /** Events that mean cached message lists may be stale. */
@@ -121,6 +129,17 @@ export function createThrottledInvalidator(qc: typeof queryClient, delayMs = REA
     if (type === 'message.upserted' || type === 'message.removed') {
       const ids = extractMessageIds(data)
       if (ids.length) {
+        if (qc === queryClient) {
+          if (type === 'message.removed') {
+            removeCachedMailByIds(ids)
+          } else if (data && typeof data === 'object') {
+            const obj = data as Record<string, unknown>
+            const patch: Partial<MailItem> = {}
+            if (typeof obj.is_read === 'boolean') patch.is_read = obj.is_read
+            if (typeof obj.is_flagged === 'boolean') patch.is_flagged = obj.is_flagged
+            if (Object.keys(patch).length > 0) patchCachedMailByIds(ids, patch)
+          }
+        }
         for (const id of ids) detailIdsToInvalidate.add(id)
       } else {
         invalidateAllDetails = true
@@ -187,6 +206,9 @@ export function useMailCoreRealtime(enabled: boolean): void {
     const onOnline = () => {
       throttler.handleRecovery()
     }
+    const onWake = () => {
+      throttler.handleRecovery()
+    }
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         throttler.handleRecovery()
@@ -194,6 +216,7 @@ export function useMailCoreRealtime(enabled: boolean): void {
     }
 
     window.addEventListener('online', onOnline)
+    window.addEventListener('kkmail:wake', onWake)
     document.addEventListener('visibilitychange', onVisibilityChange)
 
     const unsubscribe = subscribeMailCoreStream(
@@ -227,6 +250,7 @@ export function useMailCoreRealtime(enabled: boolean): void {
 
     return () => {
       window.removeEventListener('online', onOnline)
+      window.removeEventListener('kkmail:wake', onWake)
       document.removeEventListener('visibilitychange', onVisibilityChange)
       unsubscribe()
       throttler.cancel()

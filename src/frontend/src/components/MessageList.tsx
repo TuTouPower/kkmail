@@ -6,7 +6,7 @@ import { syncPlanFailureDetail, syncPlanProgress, waitForSyncPlan, zeroTargetNot
 import { accountScope, applyCachedReadStateWithRollback, beginReadMutation, fetchAccounts, flagOptimistic, invalidateMailListQueries, invalidateMailStatsQueries, markReadOptimistic, setReadOptimistic, queryClient, queryKeys, removeCachedMail, type MailItem } from '../api/queries'
 import { resolveViewScope, syncScopeForView } from '../lib/viewScope'
 import { newSyncClientRequestId } from '../lib/syncClientId'
-import { fetchGlobalStats, fetchMailCoreInbox, fetchMailCoreSearch, mailCoreToMailItem, postMailCoreMarkAllRead, postMailCoreMessageTrash } from '../api/mailCore'
+import { fetchGlobalStats, fetchMailCoreInbox, fetchMailCoreMessage, fetchMailCoreSearch, mailCoreToMailDetail, mailCoreToMailItem, postMailCoreMarkAllRead, postMailCoreMessageTrash } from '../api/mailCore'
 import type { AccountFolderStatsItemOut, AccountFolderStatsOut } from '../api/schemaTypes'
 import { hasMailId, mailKey } from '../lib/mailKey'
 import { MOBILE_MAX_WIDTH, useIsWide } from '../lib/viewport'
@@ -126,9 +126,12 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
 
   interface SearchPageData {
     items: MailItem[]
+    next_cursor: string | null
     next_offset: number | null
     total: number
+    unread_total: number | null
   }
+  type SearchPageCursor = { cursor?: string; offset?: number }
 
   const is_unread = effectiveFilter === 'unread' ? false : undefined
   const is_flagged = listFilter === 'flagged' ? true : undefined
@@ -160,18 +163,35 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     retry: false,
   })
 
-  const searchInfiniteQuery = useInfiniteQuery<SearchPageData, Error, { pages: SearchPageData[]; pageParams: number[] }, readonly unknown[], number>({
-    queryKey: queryKeys.search(term, listScope, groupId, folderId),
+  const searchInfiniteQuery = useInfiniteQuery<SearchPageData, Error, { pages: SearchPageData[]; pageParams: SearchPageCursor[] }, readonly unknown[], SearchPageCursor>({
+    queryKey: queryKeys.search(term, listScope, groupId, folderId, folderRole, effectiveFilter),
     queryFn: async ({ pageParam, signal }) => {
-      const page = await fetchMailCoreSearch(term, { accountId, groupId, folderId, limit: LIST_LIMIT, offset: pageParam, signal })
+      const page = await fetchMailCoreSearch(term, {
+        accountId,
+        groupId,
+        folderId,
+        folderRole: folderId ? undefined : (folderRole !== 'inbox' ? folderRole : undefined),
+        is_read: is_unread,
+        is_flagged: is_flagged,
+        cursor: pageParam.cursor,
+        limit: LIST_LIMIT,
+        offset: pageParam.offset ?? 0,
+        signal,
+      })
       return {
         items: page.items.filter(hasMailId).map(mailCoreToMailItem),
+        next_cursor: page.next_cursor ?? null,
         next_offset: page.next_offset ?? null,
         total: page.total,
+        unread_total: typeof page.unread_total === 'number' ? page.unread_total : null,
       }
     },
-    initialPageParam: 0,
-    getNextPageParam: (lastPage) => lastPage.next_offset ?? null,
+    initialPageParam: { offset: 0 },
+    getNextPageParam: (lastPage) => {
+      if (lastPage.next_cursor) return { cursor: lastPage.next_cursor, offset: lastPage.next_offset ?? 0 }
+      if (lastPage.next_offset !== null && lastPage.next_offset !== undefined) return { offset: lastPage.next_offset }
+      return null
+    },
     enabled: searching,
     retry: false,
   })
@@ -207,6 +227,26 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
         }
       }
       const enabledAccounts = accounts.filter((account) => account.sync_enabled !== false)
+      if (enabledAccounts.length === 0) return { total: 0, unread: 0 }
+      const globalStats = await fetchGlobalStats(signal, undefined, folderRole, true).catch(() => null)
+      if (globalStats) {
+        if (globalStats.folder_stats_by_account) {
+          for (const [accId, folders] of Object.entries(globalStats.folder_stats_by_account)) {
+            queryClient.setQueryData(['mail-core', 'account-folders', accId], folders)
+          }
+        }
+        const enabledSet = new Set(enabledAccounts.map((a) => a.id))
+        const activeItems = globalStats.accounts.filter((item) => {
+          if (!enabledSet.has(item.account_id)) return false
+          const acc = enabledAccounts.find((a) => a.id === item.account_id)
+          const isFaulty = acc && (acc.credential_state === 'invalid' || acc.connectivity_state === 'unreachable') && item.total_count === null
+          return !isFaulty
+        })
+        return {
+          total: activeItems.length ? sumKnownCounts(activeItems.map((item) => item.total_count)) : 0,
+          unread: globalStats.total_unread,
+        }
+      }
       const statsList = await mapWithConcurrency(enabledAccounts, FOLDER_STATS_CONCURRENCY, async (a) => {
         const res = await apiRequest<AccountFolderStatsOut>(`/api/mail/accounts/${encodeURIComponent(a.id)}/folder-stats`, { signal }).catch(() => null)
         return { account: a, stats: res }
@@ -258,8 +298,9 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
 
   const hasMore = Boolean(searching ? searchInfiniteQuery.hasNextPage : inboxInfiniteQuery.hasNextPage)
   const loadingMore = Boolean(searching ? searchInfiniteQuery.isFetchingNextPage : inboxInfiniteQuery.isFetchingNextPage)
-  const totalCount = searching ? (searchInfiniteQuery.data?.pages?.[0]?.total ?? null) : (folderStatsQuery.data?.total ?? null)
-  const serverUnread = searching ? null : (folderStatsQuery.data?.unread ?? null)
+  const firstSearchPage = searchInfiniteQuery.data?.pages?.[0]
+  const totalCount = searching ? (firstSearchPage?.total ?? null) : (folderStatsQuery.data?.total ?? null)
+  const serverUnread = searching ? (firstSearchPage?.unread_total ?? null) : (folderStatsQuery.data?.unread ?? null)
   const totalUnknown = !searching && (
     folderStatsQuery.isError ||
     folderStatsQuery.data === null ||
@@ -272,7 +313,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     folderStatsQuery.data === undefined ||
     folderStatsQuery.data.unread === null
   )
-  const unreadCount = unreadUnknown ? null : searching ? raw.filter((m) => m.is_read === false).length : serverUnread ?? 0
+  const unreadCount = unreadUnknown ? null : searching ? (serverUnread ?? raw.filter((m) => m.is_read === false).length) : serverUnread ?? 0
 
   const [actionStatus, setActionStatus] = useState('')
   const sentinelRef = useRef<HTMLDivElement | null>(null)
@@ -470,6 +511,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
         folder_role: folderId ? undefined : folderRole,
         folder_id: folderId,
         is_flagged: is_flagged,
+        ...(searching ? { q: term } : {}),
       })
       rollbackOptimisticRead?.commit()
       await Promise.all([invalidateMailListQueries(), invalidateMailStatsQueries()])
@@ -481,6 +523,14 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     } finally {
       await finishReadMutation()
     }
+  }
+
+  function prefetchMessageDetail(messageId: string) {
+    if (import.meta.env.MODE === 'test' || !messageId) return
+    void queryClient.prefetchQuery({
+      queryKey: ['detail', 'mail-core', messageId],
+      queryFn: async ({ signal }) => mailCoreToMailDetail(await fetchMailCoreMessage(messageId, signal)),
+    })
   }
 
   function openMessage(m: MailItem) {
@@ -759,6 +809,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
                 aria-label={`邮件：${m.subject || '（无主题）'}，来自 ${displayName(m.from)}`}
                 className={`message-row apple-card ${selectedKey === key ? 'selected' : ''} ${m.is_read === false ? 'unread' : ''} ${checked ? 'checked' : ''}`}
                 style={{ height: MESSAGE_ROW_HEIGHT, width: "100%", flex: "none" }}
+                onPointerEnter={() => prefetchMessageDetail(m.id)}
                 onClick={() => openMessage(m)}
                 onContextMenu={(e) => {
                   e.preventDefault()

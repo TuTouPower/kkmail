@@ -20,4 +20,9 @@ describe('mail dates', () => {
       '2026-10-20T00:00:00Z', '2026-10-21T00:00:00Z', null,
     ])
   })
+  it('breaks equal or missing date ties deterministically by message ID when provided', () => {
+    expect(compareMailDates('2026-10-20T00:00:00Z', '2026-10-20T00:00:00Z', true, 'id-1', 'id-2')).toBeGreaterThan(0)
+    expect(compareMailDates('2026-10-20T00:00:00Z', '2026-10-20T00:00:00Z', false, 'id-1', 'id-2')).toBeLessThan(0)
+    expect(compareMailDates(null, null, true, 'id-1', 'id-2')).toBeGreaterThan(0)
+  })
 })

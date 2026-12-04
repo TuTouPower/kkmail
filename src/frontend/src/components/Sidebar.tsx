@@ -578,6 +578,11 @@ function Sidebar() {
     queryFn: async ({ signal }) => {
       try {
         const response = await fetchGlobalStats(signal)
+        if (response.folder_stats_by_account) {
+          for (const [accId, folders] of Object.entries(response.folder_stats_by_account)) {
+            queryClient.setQueryData(['mail-core', 'account-folders', accId], folders)
+          }
+        }
         const byAccount = new Map(response.accounts
           .filter((entry) => enabledAccountIds.has(entry.account_id))
           .map((entry) => [entry.account_id, entry.unread_count] as const))

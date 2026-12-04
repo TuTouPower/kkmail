@@ -300,3 +300,24 @@ it('restores the cached null read state when a stale false item mutation fails',
   await expect(setReadOptimistic([{ ...item, is_read: false }], true)).rejects.toThrow()
   expect(queryClient.getQueryData<MailItem[]>(key)?.[0].is_read).toBeNull()
 })
+
+it('patches, removes, and extracts adjacent message IDs in O(1) across cached lists', async () => {
+  const { adjacentCachedMailIds, patchCachedMailByIds, removeCachedMailByIds } = await import('./queries')
+  const items: MailItem[] = [
+    { id: 'adj-1', subject: '1', from: 'a@x.test', accountEmail: 'a@x.test', is_read: false, is_flagged: false, has_attachments: false },
+    { id: 'adj-2', subject: '2', from: 'a@x.test', accountEmail: 'a@x.test', is_read: false, is_flagged: false, has_attachments: false },
+    { id: 'adj-3', subject: '3', from: 'a@x.test', accountEmail: 'a@x.test', is_read: false, is_flagged: false, has_attachments: false },
+  ]
+  const key = queryKeys.inbox('adj-scope')
+  const q = queryClient.getQueryCache().build(queryClient, { queryKey: key })
+  q.setData(items, { updatedAt: Date.now() + 50_000, manual: true })
+
+  expect(adjacentCachedMailIds('adj-2')).toEqual(['adj-1', 'adj-3'])
+  expect(adjacentCachedMailIds('adj-1')).toEqual(['adj-2'])
+
+  patchCachedMailByIds(['adj-2'], { is_read: true, is_flagged: true })
+  expect(queryClient.getQueryData<MailItem[]>(key)?.[1]).toMatchObject({ id: 'adj-2', is_read: true, is_flagged: true })
+
+  removeCachedMailByIds(['adj-2'])
+  expect(queryClient.getQueryData<MailItem[]>(key)?.map((m) => m.id)).toEqual(['adj-1', 'adj-3'])
+})
