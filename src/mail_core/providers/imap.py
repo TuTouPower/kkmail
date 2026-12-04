@@ -1,7 +1,5 @@
 """IMAP provider adapter with persistent session reuse & charset fault isolation."""
-
 from __future__ import annotations
-
 import base64
 import email
 import email.header
@@ -20,120 +18,32 @@ from dataclasses import dataclass, field
 from datetime import timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Sequence
-
-from mail_core.net import (
-    DialedIMAP4,
-    DialedIMAP4_SSL,
-    EndpointBulkhead,
-    OutboundSecurityPolicy,
-    ProxyConfig,
-    default_bulkhead,
-    parse_proxy_url,
-    resolve_outbound_proxy,
-)
-from mail_core.providers.base import (
-    DeltaChange,
-    DeltaPage,
-    FolderStatus,
-    IdleNotSupportedError,
-    MetadataPage,
-    RateLimitHint,
-    ReconcileAction,
-    RemoteFolder,
-    RemoteMessageMeta,
-    RemoteOperationResult,
-)
+from mail_core.net import DialedIMAP4, DialedIMAP4_SSL, EndpointBulkhead, OutboundSecurityPolicy, ProxyConfig, default_bulkhead, parse_proxy_url, resolve_outbound_proxy
+from mail_core.providers.base import DeltaChange, DeltaPage, FolderStatus, IdleNotSupportedError, MetadataPage, RateLimitHint, ReconcileAction, RemoteFolder, RemoteMessageMeta, RemoteOperationResult
 from mail_core.providers.http import CursorInvalidError
-from mail_core.providers.imap_wire import (
-    _IMAP_REMOTE_SEP,
-    _copyuid_remote_state,
-    _copyuid_remote_states,
-    _extract_copyuid_texts,
-    _get_server_uidvalidity,
-    _parse_fetch_flags,
-    _parse_uids_flags_from_response,
-    _quote_mailbox,
-    _uid_sequence_index,
-    _uid_sequence_value,
-    format_imap_remote_id,
-    imap_uid_for_command,
-    parse_imap_remote_id,
-)
+from mail_core.providers.imap_wire import _IMAP_REMOTE_SEP, _copyuid_remote_state, _copyuid_remote_states, _extract_copyuid_texts, _get_server_uidvalidity, _parse_fetch_flags, _parse_uids_flags_from_response, _quote_mailbox, _uid_sequence_index, _uid_sequence_value, format_imap_remote_id, imap_uid_for_command, parse_imap_remote_id
 from mail_core.providers.imap_writeback import execute_imap_writeback_batch
 from mail_core.security.redact import safe_error
-
-log = logging.getLogger("mail_core.providers.imap")
-
-_IMAP_ID_FIELDS = {"name": "kkmail", "version": "3.0.20", "vendor": "kkmail"}
+log = logging.getLogger('mail_core.providers.imap')
+_IMAP_ID_FIELDS = {'name': 'kkmail', 'version': '3.0.20', 'vendor': 'kkmail'}
 _IMAP_ID_ARGUMENT = '("name" "kkmail" "version" "3.0.20" "vendor" "kkmail")'
 _IMAP_COMMANDS_LOCK = threading.Lock()
 with _IMAP_COMMANDS_LOCK:
-    imaplib.Commands.setdefault("ID", ("AUTH", "SELECTED"))
-    imaplib.Commands.setdefault("IDLE", ("SELECTED",))
-
-_STATUS_ITEM_FIELDS = {
-    "MESSAGES": "messages",
-    "UIDNEXT": "uidnext",
-    "UNSEEN": "unseen",
-    "HIGHESTMODSEQ": "highestmodseq",
-}
-_FOLDER_ROLE = {
-    "INBOX": "inbox",
-    "收件箱": "inbox",
-    "Junk": "junk",
-    "Junk Email": "junk",
-    "Spam": "junk",
-    "垃圾邮件": "junk",
-    "Trash": "trash",
-    "Deleted": "trash",
-    "Deleted Items": "trash",
-    "Deleted Messages": "trash",
-    "已删除": "trash",
-    "已删除邮件": "trash",
-    "废纸篓": "trash",
-    "Bin": "trash",
-    "Sent": "sent",
-    "Sent Items": "sent",
-    "Sent Messages": "sent",
-    "Sent Mail": "sent",
-    "已发送": "sent",
-    "已发送邮件": "sent",
-    "已发邮件": "sent",
-    "Drafts": "drafts",
-    "草稿": "drafts",
-    "草稿箱": "drafts",
-    "Archive": "archive",
-    "Archives": "archive",
-    "归档": "archive",
-    "All Mail": "all",
-    "所有邮件": "all",
-    "Starred": "flagged",
-    "已加星标": "flagged",
-    "Important": "important",
-    "重要": "important",
-}
+    imaplib.Commands.setdefault('ID', ('AUTH', 'SELECTED'))
+    imaplib.Commands.setdefault('IDLE', ('SELECTED',))
+_STATUS_ITEM_FIELDS = {'MESSAGES': 'messages', 'UIDNEXT': 'uidnext', 'UNSEEN': 'unseen', 'HIGHESTMODSEQ': 'highestmodseq'}
+_FOLDER_ROLE = {'INBOX': 'inbox', '收件箱': 'inbox', 'Junk': 'junk', 'Junk Email': 'junk', 'Spam': 'junk', '垃圾邮件': 'junk', 'Trash': 'trash', 'Deleted': 'trash', 'Deleted Items': 'trash', 'Deleted Messages': 'trash', '已删除': 'trash', '已删除邮件': 'trash', '废纸篓': 'trash', 'Bin': 'trash', 'Sent': 'sent', 'Sent Items': 'sent', 'Sent Messages': 'sent', 'Sent Mail': 'sent', '已发送': 'sent', '已发送邮件': 'sent', '已发邮件': 'sent', 'Drafts': 'drafts', '草稿': 'drafts', '草稿箱': 'drafts', 'Archive': 'archive', 'Archives': 'archive', '归档': 'archive', 'All Mail': 'all', '所有邮件': 'all', 'Starred': 'flagged', '已加星标': 'flagged', 'Important': 'important', '重要': 'important'}
 _FOLDER_ROLE_LOWER = {k.lower(): v for k, v in _FOLDER_ROLE.items()}
-_SPECIAL_USE_ROLE = {
-    "\\sent": "sent",
-    "\\drafts": "drafts",
-    "\\trash": "trash",
-    "\\junk": "junk",
-    "\\archive": "archive",
-    "\\all": "all",
-    "\\important": "important",
-    "\\flagged": "flagged",
-    "\\starred": "flagged",
-}
+_SPECIAL_USE_ROLE = {'\\sent': 'sent', '\\drafts': 'drafts', '\\trash': 'trash', '\\junk': 'junk', '\\archive': 'archive', '\\all': 'all', '\\important': 'important', '\\flagged': 'flagged', '\\starred': 'flagged'}
 _IDLE_EOF = object()
 _BULKHEAD_UNSET: Any = object()
-
 
 def _parse_status_items(data: Any) -> FolderStatus | None:
     for raw in data or ():
         if raw is None:
             continue
-        text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
-        match = re.search(r"\(([^()]*)\)", text)
+        text = raw.decode('utf-8', 'replace') if isinstance(raw, (bytes, bytearray)) else str(raw)
+        match = re.search('\\(([^()]*)\\)', text)
         if not match:
             continue
         tokens = match.group(1).split()
@@ -145,23 +55,22 @@ def _parse_status_items(data: Any) -> FolderStatus | None:
                 values[field_name] = int(raw_val) if raw_val is not None else None
             except ValueError:
                 values[field_name] = None
-        if any(v is not None for v in values.values()):
+        if any((v is not None for v in values.values())):
             return FolderStatus(**values)
     return None
 
-
 class IdleSessionDisconnected(ConnectionError):
-    """The IDLE watch connection dropped or the server said BYE."""
-
+    pass
 
 class ImapIdleSession:
+
     def __init__(self, client: Any):
         self._client = client
-        self._lines: "queue.Queue[Any]" = queue.Queue()
+        self._lines: 'queue.Queue[Any]' = queue.Queue()
         self._abort_lock = threading.Lock()
         self._close_lock = threading.Lock()
         self._closed = False
-        self._reader = threading.Thread(target=self._pump, name="imap-idle-reader", daemon=True)
+        self._reader = threading.Thread(target=self._pump, name='imap-idle-reader', daemon=True)
         self._reader.start()
 
     @property
@@ -179,7 +88,7 @@ class ImapIdleSession:
         except Exception:
             self._lines.put(_IDLE_EOF)
 
-    def _next_line_until(self, *, deadline: float, slice_s: float, stop_event: threading.Event | None = None) -> Any:
+    def _next_line_until(self, *, deadline: float, slice_s: float, stop_event: threading.Event | None=None) -> Any:
         while True:
             if stop_event is not None and stop_event.is_set():
                 return None
@@ -192,32 +101,31 @@ class ImapIdleSession:
                 if self._closed:
                     return _IDLE_EOF
 
-    def wait_for_change(self, *, timeout_s: float, stop_event: threading.Event, slice_s: float = 0.25) -> str:
+    def wait_for_change(self, *, timeout_s: float, stop_event: threading.Event, slice_s: float=0.25) -> str:
         if self._closed:
-            raise IdleSessionDisconnected("session closed")
+            raise IdleSessionDisconnected('session closed')
         client = self._client
         tag = client._new_tag()
         tag_b = tag.encode() if isinstance(tag, str) else tag
         try:
-            client.send(tag_b + b" IDLE\r\n")
+            client.send(tag_b + b' IDLE\r\n')
         except (OSError, ValueError):
-            raise IdleSessionDisconnected("connection closed sending IDLE") from None
+            raise IdleSessionDisconnected('connection closed sending IDLE') from None
         try:
             first = self._next_line_until(deadline=time.monotonic() + 10.0, slice_s=slice_s, stop_event=stop_event)
         except queue.Empty:
-            raise IdleSessionDisconnected("no IDLE continuation response") from None
+            raise IdleSessionDisconnected('no IDLE continuation response') from None
         if first is None:
-            return "stopped"
+            return 'stopped'
         if first is _IDLE_EOF:
-            return "stopped" if stop_event.is_set() else (_ for _ in ()).throw(IdleSessionDisconnected("connection closed before IDLE continuation"))
-        if not first.startswith(b"+"):
-            raise IdleSessionDisconnected(f"unexpected IDLE response: {first!r}")
-
+            return 'stopped' if stop_event.is_set() else (_ for _ in ()).throw(IdleSessionDisconnected('connection closed before IDLE continuation'))
+        if not first.startswith(b'+'):
+            raise IdleSessionDisconnected(f'unexpected IDLE response: {first!r}')
         deadline = time.monotonic() + timeout_s
-        outcome = "timeout"
+        outcome = 'timeout'
         while True:
             if stop_event.is_set():
-                outcome = "stopped"
+                outcome = 'stopped'
                 break
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -226,34 +134,34 @@ class ImapIdleSession:
                 line = self._lines.get(timeout=min(slice_s, remaining))
             except queue.Empty:
                 if self._closed:
-                    return "stopped" if stop_event.is_set() else (_ for _ in ()).throw(IdleSessionDisconnected("connection closed during IDLE"))
+                    return 'stopped' if stop_event.is_set() else (_ for _ in ()).throw(IdleSessionDisconnected('connection closed during IDLE'))
                 continue
             if line is _IDLE_EOF:
-                return "stopped" if stop_event.is_set() else (_ for _ in ()).throw(IdleSessionDisconnected("connection closed during IDLE"))
+                return 'stopped' if stop_event.is_set() else (_ for _ in ()).throw(IdleSessionDisconnected('connection closed during IDLE'))
             stripped = line.strip()
-            if stripped.startswith(b"* BYE"):
-                raise IdleSessionDisconnected(f"server BYE during IDLE: {stripped!r}")
-            if stripped.startswith(b"*") and any(t in stripped for t in (b" EXISTS", b" EXPUNGE", b" FETCH")):
-                outcome = "changed"
+            if stripped.startswith(b'* BYE'):
+                raise IdleSessionDisconnected(f'server BYE during IDLE: {stripped!r}')
+            if stripped.startswith(b'*') and any((t in stripped for t in (b' EXISTS', b' EXPUNGE', b' FETCH'))):
+                outcome = 'changed'
                 break
         try:
-            client.send(b"DONE\r\n")
+            client.send(b'DONE\r\n')
         except (OSError, ValueError):
-            if outcome == "stopped":
-                return "stopped"
-            raise IdleSessionDisconnected("connection closed sending DONE") from None
-        done_deadline = time.monotonic() + (1.0 if outcome == "stopped" else 10.0)
+            if outcome == 'stopped':
+                return 'stopped'
+            raise IdleSessionDisconnected('connection closed sending DONE') from None
+        done_deadline = time.monotonic() + (1.0 if outcome == 'stopped' else 10.0)
         while True:
             try:
                 line = self._next_line_until(deadline=done_deadline, slice_s=slice_s)
             except queue.Empty:
-                if outcome == "stopped":
-                    return "stopped"
-                raise IdleSessionDisconnected("timed out waiting for DONE response") from None
+                if outcome == 'stopped':
+                    return 'stopped'
+                raise IdleSessionDisconnected('timed out waiting for DONE response') from None
             if line is _IDLE_EOF:
-                if outcome == "stopped":
-                    return "stopped"
-                raise IdleSessionDisconnected("connection closed while ending IDLE")
+                if outcome == 'stopped':
+                    return 'stopped'
+                raise IdleSessionDisconnected('connection closed while ending IDLE')
             if line.strip().startswith(tag_b):
                 break
         return outcome
@@ -264,7 +172,7 @@ class ImapIdleSession:
                 return
             self._closed = True
             self._lines.put(_IDLE_EOF)
-            sock = getattr(self._client, "sock", None)
+            sock = getattr(self._client, 'sock', None)
             if sock is not None:
                 for fn in (lambda: sock.shutdown(socket.SHUT_RDWR), sock.close):
                     try:
@@ -277,69 +185,65 @@ class ImapIdleSession:
             self.abort()
             self._reader.join(timeout=2.0)
             if not self._reader.is_alive():
-                file_obj = getattr(self._client, "_file", None)
-                if file_obj is None and not isinstance(self._client, imaplib.IMAP4):
-                    file_obj = getattr(self._client, "file", None)
-                if file_obj is not None and callable(getattr(file_obj, "close", None)):
+                file_obj = getattr(self._client, '_file', None)
+                if file_obj is None and (not isinstance(self._client, imaplib.IMAP4)):
+                    file_obj = getattr(self._client, 'file', None)
+                if file_obj is not None and callable(getattr(file_obj, 'close', None)):
                     try:
                         file_obj.close()
                     except Exception:
                         pass
 
-
 def _send_imap_id(client: imaplib.IMAP4):
-    if callable(getattr(client, "id", None)):
+    if callable(getattr(client, 'id', None)):
         return client.id(dict(_IMAP_ID_FIELDS))
-    if callable(getattr(client, "_simple_command", None)):
-        return client._simple_command("ID", _IMAP_ID_ARGUMENT)
+    if callable(getattr(client, '_simple_command', None)):
+        return client._simple_command('ID', _IMAP_ID_ARGUMENT)
     return None
-
 
 def decode_mutf7(s: str) -> str:
     res: list[str] = []
     i = 0
     while i < len(s):
-        if s[i] == "&":
-            end = s.find("-", i + 1)
+        if s[i] == '&':
+            end = s.find('-', i + 1)
             if end == -1:
                 res.append(s[i:])
                 break
-            chunk = s[i + 1 : end]
+            chunk = s[i + 1:end]
             if not chunk:
-                res.append("&")
+                res.append('&')
             else:
-                b64 = chunk.replace(",", "/")
+                b64 = chunk.replace(',', '/')
                 try:
-                    res.append(base64.b64decode(b64 + ("=" * (-len(b64) % 4))).decode("utf-16-be"))
+                    res.append(base64.b64decode(b64 + '=' * (-len(b64) % 4)).decode('utf-16-be'))
                 except Exception:
-                    res.append(s[i : end + 1])
+                    res.append(s[i:end + 1])
             i = end + 1
         else:
             res.append(s[i])
             i += 1
-    return "".join(res)
-
+    return ''.join(res)
 
 def _decode_chunk_bytes(chunk: bytes, charset: str | None) -> str:
-    if charset and str(charset).lower() not in ("unknown-8bit", "default"):
+    if charset and str(charset).lower() not in ('unknown-8bit', 'default'):
         try:
-            return chunk.decode(charset, errors="strict")
+            return chunk.decode(charset, errors='strict')
         except (LookupError, UnicodeDecodeError):
             try:
-                return chunk.decode(charset, errors="replace")
+                return chunk.decode(charset, errors='replace')
             except LookupError:
                 pass
-    for enc in ("utf-8", "gb18030", "big5"):
+    for enc in ('utf-8', 'gb18030', 'big5'):
         try:
             return chunk.decode(enc)
         except UnicodeDecodeError:
             continue
-    return chunk.decode("utf-8", errors="replace")
-
+    return chunk.decode('utf-8', errors='replace')
 
 def _decode_header(raw: str | email.header.Header | bytes | None) -> str:
     if not raw:
-        return ""
+        return ''
     if isinstance(raw, bytes):
         return _decode_chunk_bytes(raw, None)
     try:
@@ -349,97 +253,86 @@ def _decode_header(raw: str | email.header.Header | bytes | None) -> str:
     out: list[str] = []
     for chunk, charset in parts:
         if isinstance(chunk, bytes):
-            if (charset is None or str(charset).lower() == "unknown-8bit") and b"=?" in chunk and b"?=" in chunk:
+            if (charset is None or str(charset).lower() == 'unknown-8bit') and b'=?' in chunk and (b'?=' in chunk):
                 try:
-                    for sub_chunk, sub_charset in email.header.decode_header(chunk.decode("latin1")):
+                    for sub_chunk, sub_charset in email.header.decode_header(chunk.decode('latin1')):
                         if isinstance(sub_chunk, bytes):
                             out.append(_decode_chunk_bytes(sub_chunk, sub_charset))
                         else:
-                            sub_b = (
-                                sub_chunk.encode("utf-8", errors="surrogateescape")
-                                if any(0xD800 <= ord(c) <= 0xDFFF for c in sub_chunk)
-                                else sub_chunk.encode("latin1")
-                            )
+                            sub_b = sub_chunk.encode('utf-8', errors='surrogateescape') if any((55296 <= ord(c) <= 57343 for c in sub_chunk)) else sub_chunk.encode('latin1')
                             out.append(_decode_chunk_bytes(sub_b, sub_charset))
                     continue
                 except Exception:
                     pass
             out.append(_decode_chunk_bytes(chunk, charset))
         elif isinstance(chunk, str):
-            if any(0xD800 <= ord(c) <= 0xDFFF for c in chunk):
-                out.append(_decode_chunk_bytes(chunk.encode("utf-8", errors="surrogateescape"), charset))
+            if any((55296 <= ord(c) <= 57343 for c in chunk)):
+                out.append(_decode_chunk_bytes(chunk.encode('utf-8', errors='surrogateescape'), charset))
             else:
                 out.append(chunk)
-    return "".join(out)
-
+    return ''.join(out)
 
 def _parse_from(value: str) -> tuple[str, str | None]:
-    name, addr = email.utils.parseaddr(value or "")
-    return (addr or value or "", name or None)
-
+    name, addr = email.utils.parseaddr(value or '')
+    return (addr or value or '', name or None)
 
 def _check_uidvalidity(cursor: dict[str, Any] | None, uidvalidity: int | None) -> None:
     if uidvalidity is None:
         return
-    prev = (cursor or {}).get("uidvalidity")
+    prev = (cursor or {}).get('uidvalidity')
     if prev is not None and int(prev) != int(uidvalidity):
-        raise CursorInvalidError(f"UIDVALIDITY changed: was {prev}, now {uidvalidity}", status=None)
-
+        raise CursorInvalidError(f'UIDVALIDITY changed: was {prev}, now {uidvalidity}', status=None)
 
 def _unescape_imap_quoted(text: str) -> str:
-    return re.sub(r"\\(.)", r"\1", text)
-
+    return re.sub('\\\\(.)', '\\1', text)
 
 def _is_mailbox_noselect(c: imaplib.IMAP4, folder_remote_id: str) -> bool:
-    if not hasattr(c, "list"):
+    if not hasattr(c, 'list'):
         return False
     try:
-        typ, data = c.list("", _quote_mailbox(folder_remote_id))
-        if typ == "OK" and data:
+        typ, data = c.list('', _quote_mailbox(folder_remote_id))
+        if typ == 'OK' and data:
             for raw in data:
                 if not raw:
                     continue
-                line = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
-                m = re.search(r"\(([^)]*)\)", line)
-                if m and ({"\\noselect", "\\nonexistent"} & {f.strip().lower() for f in m.group(1).split()}):
+                line = raw.decode('utf-8', errors='replace') if isinstance(raw, bytes) else str(raw)
+                m = re.search('\\(([^)]*)\\)', line)
+                if m and {'\\noselect', '\\nonexistent'} & {f.strip().lower() for f in m.group(1).split()}:
                     return True
     except Exception:
         pass
     return False
 
-
 def _search_uids(data: Any) -> list[int]:
     uids: list[int] = []
     for chunk in data or ():
         if isinstance(chunk, tuple):
-            chunk = chunk[0] if chunk else b""
+            chunk = chunk[0] if chunk else b''
         if not chunk:
             continue
-        for token in (chunk.split() if isinstance(chunk, (bytes, str)) else str(chunk).split()):
-            text = token.decode("ascii", errors="ignore") if isinstance(token, bytes) else str(token)
+        for token in chunk.split() if isinstance(chunk, (bytes, str)) else str(chunk).split():
+            text = token.decode('ascii', errors='ignore') if isinstance(token, bytes) else str(token)
             try:
                 uids.append(int(text))
             except ValueError:
                 continue
     return uids
 
-
 def _uid_from_fetch_blob(flags_blob: tuple[Any, ...]) -> int | None:
     if not flags_blob:
         return None
     meta_b = flags_blob[0]
-    meta = meta_b.decode("utf-8", errors="replace") if isinstance(meta_b, bytes) else str(meta_b)
-    m = re.search(r"\bUID\s+(\d+)", meta, flags=re.IGNORECASE)
+    meta = meta_b.decode('utf-8', errors='replace') if isinstance(meta_b, bytes) else str(meta_b)
+    m = re.search('\\bUID\\s+(\\d+)', meta, flags=re.IGNORECASE)
     return int(m.group(1)) if m else None
-
 
 def _fetch_flags_for_uid(c: Any, uid_str: str) -> tuple[bool, bool | None, bool | None] | None:
     try:
         target = int(uid_str)
-        typ, data = c.uid("FETCH", uid_str, "(FLAGS UID)")
+        typ, data = c.uid('FETCH', uid_str, '(FLAGS UID)')
     except Exception:
         return None
-    if typ != "OK":
+    if typ != 'OK':
         return None
     for blob in data or ():
         if blob is None:
@@ -447,16 +340,15 @@ def _fetch_flags_for_uid(c: Any, uid_str: str) -> tuple[bool, bool | None, bool 
         meta_b = blob[0] if isinstance(blob, tuple) else blob
         if not isinstance(meta_b, (bytes, str)):
             continue
-        meta = meta_b.decode("utf-8", errors="replace") if isinstance(meta_b, bytes) else str(meta_b)
-        m = re.search(r"\bUID\s+(\d+)", meta, flags=re.IGNORECASE)
+        meta = meta_b.decode('utf-8', errors='replace') if isinstance(meta_b, bytes) else str(meta_b)
+        m = re.search('\\bUID\\s+(\\d+)', meta, flags=re.IGNORECASE)
         if m is not None and int(m.group(1)) == target:
             is_read, is_flagged = _parse_fetch_flags(meta)
-            return True, is_read, is_flagged
-    return False, None, None
-
+            return (True, is_read, is_flagged)
+    return (False, None, None)
 
 def _parse_gm_labels(meta_s: str) -> tuple[str, ...] | None:
-    match = re.search(r"\bX-GM-LABELS\s*\(", meta_s, re.IGNORECASE)
+    match = re.search('\\bX-GM-LABELS\\s*\\(', meta_s, re.IGNORECASE)
     if match is None:
         return None
     index = match.end()
@@ -470,7 +362,7 @@ def _parse_gm_labels(meta_s: str) -> tuple[str, ...] | None:
             if escaped:
                 buf.append(ch)
                 escaped = False
-            elif ch == "\\":
+            elif ch == '\\':
                 escaped = True
             elif ch == '"':
                 quoted = False
@@ -478,116 +370,85 @@ def _parse_gm_labels(meta_s: str) -> tuple[str, ...] | None:
                 buf.append(ch)
         elif ch == '"':
             quoted = True
-        elif ch == "(":
+        elif ch == '(':
             depth += 1
             buf.append(ch)
-        elif ch == ")":
+        elif ch == ')':
             depth -= 1
             if depth == 0:
-                tok = "".join(buf).strip()
+                tok = ''.join(buf).strip()
                 if tok:
                     labels.append(tok)
                 closed = True
                 break
             buf.append(ch)
         elif ch.isspace():
-            tok = "".join(buf).strip()
+            tok = ''.join(buf).strip()
             if tok:
                 labels.append(tok)
             buf = []
         else:
             buf.append(ch)
         index += 1
-    return tuple(labels) if (closed and not quoted and depth == 0) else None
-
+    return tuple(labels) if closed and (not quoted) and (depth == 0) else None
 
 def _has_gm_labels(c: Any) -> bool:
     try:
         typ, data = c.capability()
     except Exception:
         return False
-    if typ != "OK":
+    if typ != 'OK':
         return False
-    blob = b" ".join(chunk if isinstance(chunk, bytes) else str(chunk).encode() for chunk in (data or ()))
-    return b"X-GM-EXT-1" in blob.upper()
+    blob = b' '.join((chunk if isinstance(chunk, bytes) else str(chunk).encode() for chunk in data or ()))
+    return b'X-GM-EXT-1' in blob.upper()
 
-
-def _parse_message_meta_from_fetch(
-    flags_blob: tuple[Any, ...],
-    uid_fallback: int,
-    folder_remote_id: str,
-    uidvalidity: int,
-    labels: tuple[str, ...] | None = None,
-) -> RemoteMessageMeta | None:
+def _parse_message_meta_from_fetch(flags_blob: tuple[Any, ...], uid_fallback: int, folder_remote_id: str, uidvalidity: int, labels: tuple[str, ...] | None=None) -> RemoteMessageMeta | None:
     meta_b = flags_blob[0]
-    header_b = flags_blob[1] if len(flags_blob) > 1 else b""
-    meta_s = meta_b.decode("utf-8", errors="replace") if isinstance(meta_b, bytes) else str(meta_b)
-    m_uid = re.search(r"\bUID\s+(\d+)", meta_s)
+    header_b = flags_blob[1] if len(flags_blob) > 1 else b''
+    meta_s = meta_b.decode('utf-8', errors='replace') if isinstance(meta_b, bytes) else str(meta_b)
+    m_uid = re.search('\\bUID\\s+(\\d+)', meta_s)
     uid = int(m_uid.group(1)) if m_uid else uid_fallback
     is_read, is_flagged = _parse_fetch_flags(meta_s)
     headers = email.message_from_bytes(header_b) if isinstance(header_b, bytes) else email.message_from_string(str(header_b))
-
-    subject = _decode_header(headers.get("Subject"))
-    addr, name = _parse_from(_decode_header(headers.get("From")))
-    to_raw = ", ".join(_decode_header(h) for h in (headers.get_all("To") or []))
-    cc_raw = ", ".join(_decode_header(h) for h in (headers.get_all("Cc") or []))
-    to_addrs = tuple(a for _, a in email.utils.getaddresses([to_raw]) if a) if to_raw else ()
-    cc_addrs = tuple(a for _, a in email.utils.getaddresses([cc_raw]) if a) if cc_raw else ()
-
-    internal_date = re.search(r'\bINTERNALDATE\s+"([^"]+)"', meta_s, flags=re.IGNORECASE)
+    subject = _decode_header(headers.get('Subject'))
+    addr, name = _parse_from(_decode_header(headers.get('From')))
+    to_raw = ', '.join((_decode_header(h) for h in headers.get_all('To') or []))
+    cc_raw = ', '.join((_decode_header(h) for h in headers.get_all('Cc') or []))
+    to_addrs = tuple((a for _, a in email.utils.getaddresses([to_raw]) if a)) if to_raw else ()
+    cc_addrs = tuple((a for _, a in email.utils.getaddresses([cc_raw]) if a)) if cc_raw else ()
+    internal_date = re.search('\\bINTERNALDATE\\s+"([^"]+)"', meta_s, flags=re.IGNORECASE)
     try:
         sort_time = parsedate_to_datetime(internal_date.group(1)) if internal_date else None
         if sort_time is not None and sort_time.tzinfo is None:
             sort_time = sort_time.replace(tzinfo=timezone.utc)
     except (TypeError, ValueError, OverflowError):
         sort_time = None
-    m_size = re.search(r"\bRFC822\.SIZE\s+(\d+)", meta_s, flags=re.IGNORECASE)
+    m_size = re.search('\\bRFC822\\.SIZE\\s+(\\d+)', meta_s, flags=re.IGNORECASE)
     size_bytes = int(m_size.group(1)) if m_size else None
 
     def _hdr(hname: str) -> str | None:
         val = headers.get(hname)
-        s = _decode_header(val).strip() if val is not None else ""
+        s = _decode_header(val).strip() if val is not None else ''
         return s or None
-
-    return RemoteMessageMeta(
-        remote_id=format_imap_remote_id(folder_remote_id, int(uidvalidity or 0), uid),
-        subject=subject,
-        from_address=addr,
-        from_name=name,
-        sort_time=sort_time,
-        is_read=is_read,
-        has_attachments=None,
-        is_flagged=is_flagged,
-        internet_message_id=_hdr("Message-ID"),
-        size_bytes=size_bytes,
-        uid=uid,
-        to_addresses=to_addrs,
-        cc_addresses=cc_addrs,
-        in_reply_to=_hdr("In-Reply-To"),
-        references=_hdr("References"),
-        labels=labels,
-    )
-
+    return RemoteMessageMeta(remote_id=format_imap_remote_id(folder_remote_id, int(uidvalidity or 0), uid), subject=subject, from_address=addr, from_name=name, sort_time=sort_time, is_read=is_read, has_attachments=None, is_flagged=is_flagged, internet_message_id=_hdr('Message-ID'), size_bytes=size_bytes, uid=uid, to_addresses=to_addrs, cc_addresses=cc_addrs, in_reply_to=_hdr('In-Reply-To'), references=_hdr('References'), labels=labels)
 
 class _ImapFlagFetchError(RuntimeError):
-    """A MODSEQ flag FETCH did not return a complete usable result."""
-
+    pass
 
 def _match_known_folder_role(name: str, remote_id: str, *, delim: str | None, parent_remote_id: str | None) -> str:
     candidates: list[str] = [name, remote_id]
-    if (parent_remote_id or "").lower() == "[gmail]" or name.lower().startswith("[gmail]/") or remote_id.lower().startswith("[gmail]/"):
+    if (parent_remote_id or '').lower() == '[gmail]' or name.lower().startswith('[gmail]/') or remote_id.lower().startswith('[gmail]/'):
         for val in (name, remote_id):
             low = val.lower()
-            if low.startswith("[gmail]/"):
+            if low.startswith('[gmail]/'):
                 candidates.append(val[8:])
-            elif delim and low.startswith(f"[gmail]{delim}".lower()):
-                candidates.append(val[len(f"[Gmail]{delim}") :])
+            elif delim and low.startswith(f'[gmail]{delim}'.lower()):
+                candidates.append(val[len(f'[Gmail]{delim}'):])
     for cand in candidates:
         mapped = _FOLDER_ROLE.get(cand) or _FOLDER_ROLE_LOWER.get(cand.lower())
         if mapped is not None:
             return mapped
-    return "other"
-
+    return 'other'
 
 @dataclass
 class ImapProvider:
@@ -605,7 +466,7 @@ class ImapProvider:
     security_policy: OutboundSecurityPolicy | None = None
     bulkhead: Any = field(default=_BULKHEAD_UNSET, repr=False)
     client_factory: Any = field(default=None, repr=False)
-    traffic_class: Any = "foreground"
+    traffic_class: Any = 'foreground'
     permit_factory: Any = None
     supports_inline_mime_prefetch: bool = field(default=True, init=False, repr=False)
     _active_client: Any = field(default=None, init=False, repr=False)
@@ -617,30 +478,20 @@ class ImapProvider:
         return default_bulkhead() if self.bulkhead is _BULKHEAD_UNSET else self.bulkhead
 
     def _resolved_proxy(self) -> ProxyConfig | None:
-        return resolve_outbound_proxy(
-            self.host,
-            int(self.port),
-            explicit_proxy=self.outbound_proxy,
-            explicit_no_proxy=self.no_proxy,
-            proxy_mode=self.proxy_mode,
-            protocol="imap",
-        )
+        return resolve_outbound_proxy(self.host, int(self.port), explicit_proxy=self.outbound_proxy, explicit_no_proxy=self.no_proxy, proxy_mode=self.proxy_mode, protocol='imap')
 
     def _connect_with_permit(self) -> tuple[Any, Any]:
         from mail_core.providers.connection_slots import acquire_permit
-
         proxy_cfg = self._resolved_proxy()
         bh = self._effective_bulkhead()
         if bh is not None:
             from mail_core.mail.domain.failures import FailurePhase, attach_failure_phase
-
-            endpoint_key = (proxy_cfg.safe_key() if proxy_cfg is not None else "direct", self.host.strip().lower(), int(self.port))
+            endpoint_key = (proxy_cfg.safe_key() if proxy_cfg is not None else 'direct', self.host.strip().lower(), int(self.port))
             try:
                 bh.raise_if_open(endpoint_key)
             except BaseException as exc:
                 attach_failure_phase(exc, FailurePhase.PROXY_CONNECT if proxy_cfg is not None else FailurePhase.TCP_CONNECT, overwrite=True)
                 raise
-
         permit = acquire_permit(self.permit_factory, self.traffic_class)
         try:
             client = self._connect()
@@ -648,7 +499,7 @@ class ImapProvider:
             if permit is not None:
                 permit.release()
             raise
-        return client, permit
+        return (client, permit)
 
     @staticmethod
     def _close_client(client: Any, permit: Any) -> None:
@@ -659,7 +510,7 @@ class ImapProvider:
                 client.close()
             except Exception:
                 pass
-            sock = getattr(client, "sock", None)
+            sock = getattr(client, 'sock', None)
             if sock is not None:
                 try:
                     sock.close()
@@ -670,11 +521,11 @@ class ImapProvider:
 
     def _borrow_client(self) -> tuple[Any, Any, bool]:
         if self._active_client is not None:
-            return self._active_client, None, True
+            return (self._active_client, None, True)
         c, permit = self._connect_with_permit()
-        return c, permit, False
+        return (c, permit, False)
 
-    def _return_client(self, c: Any, permit: Any, borrowed: bool, *, broken: bool = False) -> None:
+    def _return_client(self, c: Any, permit: Any, borrowed: bool, *, broken: bool=False) -> None:
         if borrowed:
             if broken:
                 self.close_session()
@@ -688,7 +539,7 @@ class ImapProvider:
 
     def close_session(self) -> None:
         if self._active_client is not None:
-            client, permit = self._active_client, self._session_permit
+            client, permit = (self._active_client, self._session_permit)
             self._active_client = None
             self._session_permit = None
             self._current_folder = None
@@ -700,50 +551,37 @@ class ImapProvider:
             try:
                 proxy_summary = parse_proxy_url(self.outbound_proxy).safe_key()
             except Exception:
-                proxy_summary = "<invalid>"
-        return (
-            f"ImapProvider(host={self.host!r}, port={self.port}, username={self.username!r}, "
-            f"password=***, use_ssl={self.use_ssl}, timeout={self.timeout}, "
-            f"proxy={proxy_summary!r}, proxy_mode={self.proxy_mode!r})"
-        )
+                proxy_summary = '<invalid>'
+        return f'ImapProvider(host={self.host!r}, port={self.port}, username={self.username!r}, password=***, use_ssl={self.use_ssl}, timeout={self.timeout}, proxy={proxy_summary!r}, proxy_mode={self.proxy_mode!r})'
 
     def _open_client(self, io_timeout: float) -> imaplib.IMAP4:
         if self.client_factory is not None:
             if self.use_ssl:
                 return self.client_factory(self.host, self.port, ssl_context=ssl.create_default_context(), timeout=io_timeout)
             return self.client_factory(self.host, self.port, timeout=io_timeout)
-        common = {
-            "timeout": io_timeout,
-            "connect_timeout": self.connect_timeout,
-            "per_attempt_timeout": self.per_attempt_timeout,
-            "proxy": self._resolved_proxy(),
-            "security_policy": self.security_policy,
-            "bulkhead": self._effective_bulkhead(),
-        }
+        common = {'timeout': io_timeout, 'connect_timeout': self.connect_timeout, 'per_attempt_timeout': self.per_attempt_timeout, 'proxy': self._resolved_proxy(), 'security_policy': self.security_policy, 'bulkhead': self._effective_bulkhead()}
         return DialedIMAP4_SSL(self.host, self.port, ssl_context=ssl.create_default_context(), **common) if self.use_ssl else DialedIMAP4(self.host, self.port, **common)
 
     @staticmethod
     def _raise_if_permanent_auth_rejection(exc: imaplib.IMAP4.error) -> None:
         msg = str(exc)
-        rc = re.search(r"\[([A-Z0-9-]+)(?:\s|\])", msg, re.IGNORECASE)
-        code = rc.group(1).upper() if rc else ""
+        rc = re.search('\\[([A-Z0-9-]+)(?:\\s|\\])', msg, re.IGNORECASE)
+        code = rc.group(1).upper() if rc else ''
         upper_msg = msg.upper()
-        temp_lockout = any(m in upper_msg for m in ("TOO MANY LOGIN", "TEMPORARILY", "LOCKED", "TRY AGAIN", "RATE LIMIT"))
-        if (code in ("EXPIRED", "AUTHENTICATIONFAILED", "AUTHORIZATIONFAILED") or "AUTHENTICATIONFAILED" in upper_msg or "INVALID CREDENTIALS" in upper_msg) and not temp_lockout:
+        temp_lockout = any((m in upper_msg for m in ('TOO MANY LOGIN', 'TEMPORARILY', 'LOCKED', 'TRY AGAIN', 'RATE LIMIT')))
+        if (code in ('EXPIRED', 'AUTHENTICATIONFAILED', 'AUTHORIZATIONFAILED') or 'AUTHENTICATIONFAILED' in upper_msg or 'INVALID CREDENTIALS' in upper_msg) and (not temp_lockout):
             from mail_core.mail.domain.failures import FailurePhase, attach_failure_phase
             from mail_core.providers.http import PermanentAuthError
-
-            raise attach_failure_phase(PermanentAuthError(f"IMAP authentication rejected permanently: {msg}"), FailurePhase.AUTH, overwrite=True) from exc
+            raise attach_failure_phase(PermanentAuthError(f'IMAP authentication rejected permanently: {msg}'), FailurePhase.AUTH, overwrite=True) from exc
 
     def _connect(self) -> imaplib.IMAP4:
         from mail_core.mail.domain.failures import FailurePhase, attach_failure_phase
-
         try:
             client = self._open_client(float(self.timeout))
         except BaseException as exc:
             attach_failure_phase(exc, FailurePhase.IMAP)
             raise
-        sock = getattr(client, "sock", None)
+        sock = getattr(client, 'sock', None)
         try:
             try:
                 client.login(self.username, self.password)
@@ -770,48 +608,42 @@ class ImapProvider:
         broken = False
         try:
             typ, data = c.list()
-            if typ != "OK":
-                raise RuntimeError(f"IMAP LIST failed: {typ}")
+            if typ != 'OK':
+                raise RuntimeError(f'IMAP LIST failed: {typ}')
             if not data:
-                return [RemoteFolder("INBOX", "INBOX", "inbox")]
+                return [RemoteFolder('INBOX', 'INBOX', 'inbox')]
             folders: list[RemoteFolder] = []
-            list_pat = re.compile(
-                r"\((?P<flags>[^)]*)\)\s+(?:\"(?P<delim>(?:[^\"\\]|\\.)*)\"|(?P<delim_bare>\S+))\s+(?:\"(?P<name>(?:[^\"\\]|\\.)*)\"|(?P<name_bare>.+))\s*$"
-            )
+            list_pat = re.compile('\\((?P<flags>[^)]*)\\)\\s+(?:\\"(?P<delim>(?:[^\\"\\\\]|\\\\.)*)\\"|(?P<delim_bare>\\S+))\\s+(?:\\"(?P<name>(?:[^\\"\\\\]|\\\\.)*)\\"|(?P<name_bare>.+))\\s*$')
             for raw in data:
                 if not raw:
                     continue
-                line = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+                line = raw.decode('utf-8', errors='replace') if isinstance(raw, bytes) else str(raw)
                 m = list_pat.search(line)
                 if m:
-                    flags = [f.strip() for f in m.group("flags").split() if f.strip()]
-                    delim = _unescape_imap_quoted(m.group("delim")) if m.group("delim") is not None else m.group("delim_bare")
-                    if delim == "NIL":
+                    flags = [f.strip() for f in m.group('flags').split() if f.strip()]
+                    delim = _unescape_imap_quoted(m.group('delim')) if m.group('delim') is not None else m.group('delim_bare')
+                    if delim == 'NIL':
                         delim = None
-                    remote_id = _unescape_imap_quoted(m.group("name")) if m.group("name") is not None else (m.group("name_bare") or "").strip()
+                    remote_id = _unescape_imap_quoted(m.group('name')) if m.group('name') is not None else (m.group('name_bare') or '').strip()
                 else:
-                    fm = re.search(r"\(([^)]*)\)", line)
+                    fm = re.search('\\(([^)]*)\\)', line)
                     flags = fm.group(1).split() if fm else []
                     delim = None
-                    fb = re.search(r' "?"?([^"]+)"?\s*$', line)
-                    remote_id = fb.group(1).strip() if fb else line.rsplit(" ", 1)[-1].strip('"')
-
+                    fb = re.search(' "?"?([^"]+)"?\\s*$', line)
+                    remote_id = fb.group(1).strip() if fb else line.rsplit(' ', 1)[-1].strip('"')
                 flag_lower = {f.lower() for f in flags}
-                if "\\nonexistent" in flag_lower:
+                if '\\nonexistent' in flag_lower:
                     continue
-                selectable = "\\noselect" not in flag_lower
+                selectable = '\\noselect' not in flag_lower
                 name = decode_mutf7(remote_id)
                 parent_remote_id = remote_id.rsplit(delim, 1)[0] if delim and delim in remote_id else None
-
-                if remote_id.upper() == "INBOX" or name.upper() == "INBOX":
-                    role = "inbox"
+                if remote_id.upper() == 'INBOX' or name.upper() == 'INBOX':
+                    role = 'inbox'
                 else:
-                    role = next((r for fl, r in _SPECIAL_USE_ROLE.items() if fl in flag_lower), None) or _match_known_folder_role(
-                        name, remote_id, delim=delim, parent_remote_id=parent_remote_id
-                    )
+                    role = next((r for fl, r in _SPECIAL_USE_ROLE.items() if fl in flag_lower), None) or _match_known_folder_role(name, remote_id, delim=delim, parent_remote_id=parent_remote_id)
                 folders.append(RemoteFolder(remote_id=remote_id, name=name, role=role, parent_remote_id=parent_remote_id, selectable=selectable))
-            if not any(f.remote_id.upper() == "INBOX" for f in folders):
-                folders.insert(0, RemoteFolder("INBOX", "INBOX", "inbox"))
+            if not any((f.remote_id.upper() == 'INBOX' for f in folders)):
+                folders.insert(0, RemoteFolder('INBOX', 'INBOX', 'inbox'))
             return folders
         except Exception:
             broken = True
@@ -831,71 +663,57 @@ class ImapProvider:
         try:
             if not borrowed or self._current_folder != folder_remote_id:
                 typ, _ = c.select(_quote_mailbox(folder_remote_id), readonly=True)
-                if typ != "OK":
+                if typ != 'OK':
                     if _is_mailbox_noselect(c, folder_remote_id):
                         return MetadataPage(items=[], next_cursor=None, exhausted=True)
-                    raise RuntimeError(f"select {folder_remote_id} failed: {typ}")
+                    raise RuntimeError(f'select {folder_remote_id} failed: {typ}')
                 self._current_folder = folder_remote_id
-
             uidvalidity = None
-            status = c.status(_quote_mailbox(folder_remote_id), "(UIDVALIDITY)")
-            if status[0] == "OK" and status[1] and status[1][0]:
+            status = c.status(_quote_mailbox(folder_remote_id), '(UIDVALIDITY)')
+            if status[0] == 'OK' and status[1] and status[1][0]:
                 blob = status[1][0].decode() if isinstance(status[1][0], bytes) else str(status[1][0])
-                m = re.search(r"UIDVALIDITY\s+(\d+)", blob)
+                m = re.search('UIDVALIDITY\\s+(\\d+)', blob)
                 if m:
                     uidvalidity = int(m.group(1))
             if uidvalidity is None:
                 if _is_mailbox_noselect(c, folder_remote_id):
                     return MetadataPage(items=[], next_cursor=None, exhausted=True)
-                raise RuntimeError(f"unable to verify UIDVALIDITY for folder {folder_remote_id}; aborting metadata scan")
+                raise RuntimeError(f'unable to verify UIDVALIDITY for folder {folder_remote_id}; aborting metadata scan')
             try:
                 _check_uidvalidity(cursor, uidvalidity)
             except CursorInvalidError:
                 self._metadata_uid_scan = None
                 raise
-
-            start = int((cursor or {}).get("uid_next") or 1)
+            start = int((cursor or {}).get('uid_next') or 1)
             cached = self._metadata_uid_scan
-            if cached is None or cached[0] != folder_remote_id or cached[1] != uidvalidity or cached[2] > start:
+            if cached is None or cached[0] != folder_remote_id or cached[1] != uidvalidity or (cached[2] > start):
                 self._metadata_uid_scan = None
-                typ, data = c.uid("SEARCH", None, f"UID {start}:*")
-                if typ != "OK":
-                    if typ == "NO" and _is_mailbox_noselect(c, folder_remote_id):
+                typ, data = c.uid('SEARCH', None, f'UID {start}:*')
+                if typ != 'OK':
+                    if typ == 'NO' and _is_mailbox_noselect(c, folder_remote_id):
                         return MetadataPage(items=[], next_cursor=None, exhausted=True)
-                    raise RuntimeError(f"UID SEARCH {folder_remote_id} failed: {typ}")
-                uids = sorted(
-                    int(m.group(0))
-                    for chunk in (data or ())
-                    if chunk
-                    for m in re.finditer(rb"\d+", chunk if isinstance(chunk, bytes) else str(chunk).encode())
-                    if int(m.group(0)) >= start
-                )
+                    raise RuntimeError(f'UID SEARCH {folder_remote_id} failed: {typ}')
+                uids = sorted((int(m.group(0)) for chunk in data or () if chunk for m in re.finditer(b'\\d+', chunk if isinstance(chunk, bytes) else str(chunk).encode()) if int(m.group(0)) >= start))
                 self._metadata_uid_scan = (folder_remote_id, uidvalidity, start, uids)
                 cached = self._metadata_uid_scan
-
             try:
-                batch_size = int((cursor or {}).get("page_size") or 50)
+                batch_size = int((cursor or {}).get('page_size') or 50)
             except (TypeError, ValueError):
                 batch_size = 50
             batch_size = 50 if batch_size < 1 else min(500, batch_size)
-
             uid_list = cached[3]
             offset = bisect_left(uid_list, start)
-            batch = uid_list[offset : offset + batch_size]
+            batch = uid_list[offset:offset + batch_size]
             has_more = offset + len(batch) < len(uid_list)
             items: list[RemoteMessageMeta] = []
             if batch:
-                uid_spec = ",".join(str(u) for u in batch)
+                uid_spec = ','.join((str(u) for u in batch))
                 include_labels = _has_gm_labels(c)
-                fetch_fields = (
-                    "(UID FLAGS INTERNALDATE X-GM-LABELS BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)])"
-                    if include_labels
-                    else "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)])"
-                )
-                typ, fetched = c.uid("FETCH", uid_spec, fetch_fields)
-                if typ != "OK":
-                    raise RuntimeError(f"UID FETCH {folder_remote_id} uids={uid_spec} failed: {typ}")
-                blobs = [b for b in (fetched or ()) if isinstance(b, tuple)]
+                fetch_fields = '(UID FLAGS INTERNALDATE X-GM-LABELS BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)])' if include_labels else '(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)])'
+                typ, fetched = c.uid('FETCH', uid_spec, fetch_fields)
+                if typ != 'OK':
+                    raise RuntimeError(f'UID FETCH {folder_remote_id} uids={uid_spec} failed: {typ}')
+                blobs = [b for b in fetched or () if isinstance(b, tuple)]
                 returned_uids: set[int] = set()
                 for idx, blob in enumerate(blobs):
                     f_uid = _uid_from_fetch_blob(blob)
@@ -906,23 +724,22 @@ class ImapProvider:
                     if f_uid not in batch:
                         continue
                     returned_uids.add(f_uid)
-                    labels = _parse_gm_labels(blob[0].decode("utf-8", errors="replace") if isinstance(blob[0], bytes) else str(blob[0])) if include_labels else None
+                    labels = _parse_gm_labels(blob[0].decode('utf-8', errors='replace') if isinstance(blob[0], bytes) else str(blob[0])) if include_labels else None
                     meta = _parse_message_meta_from_fetch(blob, f_uid, folder_remote_id, int(uidvalidity), labels)
                     if meta is not None:
                         items.append(meta)
             if not batch:
                 self._metadata_uid_scan = None
-                return MetadataPage(items=(), next_cursor={"uid_next": start, "uidvalidity": uidvalidity}, exhausted=True)
-
+                return MetadataPage(items=(), next_cursor={'uid_next': start, 'uidvalidity': uidvalidity}, exhausted=True)
             missing = [u for u in batch if u not in returned_uids]
             if missing:
                 self._metadata_uid_scan = None
-                next_uid, exhausted = missing[0], False
+                next_uid, exhausted = (missing[0], False)
             else:
-                next_uid, exhausted = batch[-1] + 1, not has_more
+                next_uid, exhausted = (batch[-1] + 1, not has_more)
                 if exhausted:
                     self._metadata_uid_scan = None
-            return MetadataPage(items=items, next_cursor={"uid_next": next_uid, "uidvalidity": uidvalidity, "page_size": batch_size}, exhausted=exhausted)
+            return MetadataPage(items=items, next_cursor={'uid_next': next_uid, 'uidvalidity': uidvalidity, 'page_size': batch_size}, exhausted=exhausted)
         except CursorInvalidError:
             raise
         except Exception:
@@ -931,65 +748,55 @@ class ImapProvider:
         finally:
             self._return_client(c, permit, borrowed, broken=broken)
 
-    def fetch_mime(self, remote_id: str, *, folder_remote_id: str | None = None) -> bytes:
+    def fetch_mime(self, remote_id: str, *, folder_remote_id: str | None=None) -> bytes:
         parsed = parse_imap_remote_id(remote_id)
         if parsed is not None:
             _uv, folder_from_id, uid = parsed
             if folder_remote_id is not None and folder_remote_id != folder_from_id:
-                raise ValueError(f"IMAP fetch_mime folder_remote_id={folder_remote_id!r} does not match remote_id folder {folder_from_id!r}")
-            folder, uid_str = folder_from_id, str(uid)
+                raise ValueError(f'IMAP fetch_mime folder_remote_id={folder_remote_id!r} does not match remote_id folder {folder_from_id!r}')
+            folder, uid_str = (folder_from_id, str(uid))
         else:
-            folder, uid_str, _uv = folder_remote_id, str(remote_id), None
+            folder, uid_str, _uv = (folder_remote_id, str(remote_id), None)
         if not folder:
-            raise ValueError("IMAP fetch_mime requires folder_remote_id= or a namespaced remote_id (uidvalidity\\x1ffolder\\x1fuid)")
-
+            raise ValueError('IMAP fetch_mime requires folder_remote_id= or a namespaced remote_id (uidvalidity\\x1ffolder\\x1fuid)')
         c, permit, borrowed = self._borrow_client()
         broken = False
         try:
             if not borrowed or self._current_folder != folder:
                 typ, _ = c.select(_quote_mailbox(folder), readonly=True)
-                if typ != "OK":
-                    raise RuntimeError(f"select {folder} failed for fetch_mime")
+                if typ != 'OK':
+                    raise RuntimeError(f'select {folder} failed for fetch_mime')
                 self._current_folder = folder
             if _uv is not None and _uv > 0:
                 srv_uv = _get_server_uidvalidity(c, folder)
                 if srv_uv is not None and srv_uv != _uv:
-                    raise RuntimeError(f"UIDVALIDITY mismatch for {folder}: expected {_uv}, got {srv_uv}")
-            typ, data = c.uid("FETCH", uid_str, "(BODY.PEEK[])")
-            if typ != "OK" or not data or data[0] is None:
-                raise RuntimeError(f"fetch mime {remote_id} failed")
+                    raise RuntimeError(f'UIDVALIDITY mismatch for {folder}: expected {_uv}, got {srv_uv}')
+            typ, data = c.uid('FETCH', uid_str, '(BODY.PEEK[])')
+            if typ != 'OK' or not data or data[0] is None:
+                raise RuntimeError(f'fetch mime {remote_id} failed')
             part = data[0]
             if isinstance(part, tuple) and len(part) > 1:
                 body = part[1]
                 return body if isinstance(body, bytes) else bytes(body)
-            raise RuntimeError("unexpected FETCH payload")
+            raise RuntimeError('unexpected FETCH payload')
         except Exception:
             broken = True
             raise
         finally:
             self._return_client(c, permit, borrowed, broken=broken)
 
-    def _fetch_flags_for_uids(
-        self,
-        c: imaplib.IMAP4,
-        folder_remote_id: str,
-        uidvalidity: int,
-        uids: list[int],
-        *,
-        abort_on_missing_flags: bool = False,
-    ) -> list[DeltaChange]:
+    def _fetch_flags_for_uids(self, c: imaplib.IMAP4, folder_remote_id: str, uidvalidity: int, uids: list[int], *, abort_on_missing_flags: bool=False) -> list[DeltaChange]:
         if not uids:
             return []
-        uid_spec = ",".join(str(u) for u in uids)
+        uid_spec = ','.join((str(u) for u in uids))
         include_labels = _has_gm_labels(c)
-        fetch_fields = "(FLAGS UID X-GM-LABELS)" if include_labels else "(FLAGS UID)"
+        fetch_fields = '(FLAGS UID X-GM-LABELS)' if include_labels else '(FLAGS UID)'
         try:
-            typ, fetched = c.uid("FETCH", uid_spec, fetch_fields)
+            typ, fetched = c.uid('FETCH', uid_spec, fetch_fields)
         except Exception as exc:
-            raise _ImapFlagFetchError(f"IMAP flag FETCH failed for {folder_remote_id}") from exc
-        if typ != "OK" or not fetched:
-            raise _ImapFlagFetchError(f"IMAP flag FETCH failed for {folder_remote_id}")
-
+            raise _ImapFlagFetchError(f'IMAP flag FETCH failed for {folder_remote_id}') from exc
+        if typ != 'OK' or not fetched:
+            raise _ImapFlagFetchError(f'IMAP flag FETCH failed for {folder_remote_id}')
         try:
             expected = set(uids)
             seen: set[int] = set()
@@ -999,48 +806,48 @@ class ImapProvider:
                     continue
                 meta_b = blob[0] if isinstance(blob, tuple) else blob
                 if not isinstance(meta_b, (bytes, str)):
-                    raise _ImapFlagFetchError("IMAP flag FETCH returned an invalid response")
-                meta_s = meta_b.decode("utf-8", errors="replace") if isinstance(meta_b, bytes) else str(meta_b)
-                m_uid = re.search(r"\bUID\s+(\d+)", meta_s)
+                    raise _ImapFlagFetchError('IMAP flag FETCH returned an invalid response')
+                meta_s = meta_b.decode('utf-8', errors='replace') if isinstance(meta_b, bytes) else str(meta_b)
+                m_uid = re.search('\\bUID\\s+(\\d+)', meta_s)
                 if m_uid is None:
-                    if meta_s.strip() in ("", ")"):
+                    if meta_s.strip() in ('', ')'):
                         continue
-                    raise _ImapFlagFetchError("IMAP flag FETCH response omitted UID")
+                    raise _ImapFlagFetchError('IMAP flag FETCH response omitted UID')
                 uid = int(m_uid.group(1))
                 if uid not in expected or uid in seen:
-                    raise _ImapFlagFetchError("IMAP flag FETCH returned an unexpected UID")
+                    raise _ImapFlagFetchError('IMAP flag FETCH returned an unexpected UID')
                 is_read, is_flagged = _parse_fetch_flags(meta_s)
                 seen.add(uid)
                 if is_read is None or is_flagged is None:
                     if abort_on_missing_flags:
-                        raise _ImapFlagFetchError("IMAP flag FETCH response omitted FLAGS")
+                        raise _ImapFlagFetchError('IMAP flag FETCH response omitted FLAGS')
                     continue
-                flags: dict[str, object] = {"is_read": is_read, "is_flagged": is_flagged}
+                flags: dict[str, object] = {'is_read': is_read, 'is_flagged': is_flagged}
                 if include_labels:
                     labels = _parse_gm_labels(meta_s)
                     if labels is not None:
-                        flags["labels"] = labels
-                changes.append(DeltaChange(kind="flag", remote_id=format_imap_remote_id(folder_remote_id, int(uidvalidity), uid), flags=flags))
+                        flags['labels'] = labels
+                changes.append(DeltaChange(kind='flag', remote_id=format_imap_remote_id(folder_remote_id, int(uidvalidity), uid), flags=flags))
             if seen != expected:
-                raise _ImapFlagFetchError("IMAP flag FETCH returned an incomplete UID set")
+                raise _ImapFlagFetchError('IMAP flag FETCH returned an incomplete UID set')
             return changes
         except _ImapFlagFetchError:
             raise
         except Exception as exc:
-            raise _ImapFlagFetchError("IMAP flag FETCH returned an invalid response") from exc
+            raise _ImapFlagFetchError('IMAP flag FETCH returned an invalid response') from exc
 
     def _sweep_existing_flags(self, c: imaplib.IMAP4, folder_remote_id: str, uidvalidity: int, cursor: dict[str, Any]) -> tuple[list[DeltaChange], bool, int]:
-        existing_max = int(cursor.get("uid_next") or 1) - 1
-        after = int(cursor.get("flag_scan_after") or 0)
+        existing_max = int(cursor.get('uid_next') or 1) - 1
+        after = int(cursor.get('flag_scan_after') or 0)
         if existing_max <= 0:
-            return [], True, 0
+            return ([], True, 0)
         try:
-            typ, data = c.uid("SEARCH", None, "ALL")
+            typ, data = c.uid('SEARCH', None, 'ALL')
         except Exception as exc:
-            log.warning("IMAP flag sweep SEARCH failed for %s; skipping this round: %s", folder_remote_id, safe_error(exc))
-            return [], True, after
-        if typ != "OK" or not data:
-            return [], True, after
+            log.warning('IMAP flag sweep SEARCH failed for %s; skipping this round: %s', folder_remote_id, safe_error(exc))
+            return ([], True, after)
+        if typ != 'OK' or not data:
+            return ([], True, after)
         candidates = [u for u in sorted(set(_search_uids(data))) if after < u <= existing_max]
         window = candidates[:200]
         changes: list[DeltaChange] = []
@@ -1048,10 +855,10 @@ class ImapProvider:
             try:
                 changes = self._fetch_flags_for_uids(c, folder_remote_id, uidvalidity, window, abort_on_missing_flags=True)
             except _ImapFlagFetchError as exc:
-                log.warning("IMAP flag sweep FETCH failed for %s; skipping this round: %s", folder_remote_id, safe_error(exc))
-                return [], True, after
+                log.warning('IMAP flag sweep FETCH failed for %s; skipping this round: %s', folder_remote_id, safe_error(exc))
+                return ([], True, after)
         complete = len(candidates) <= len(window)
-        return changes, complete, 0 if complete else window[-1]
+        return (changes, complete, 0 if complete else window[-1])
 
     def delta_changes(self, folder_remote_id: str, cursor: dict[str, Any]) -> DeltaPage:
         c, permit, borrowed = self._borrow_client()
@@ -1059,105 +866,95 @@ class ImapProvider:
         try:
             if not borrowed or self._current_folder != folder_remote_id:
                 typ, _ = c.select(_quote_mailbox(folder_remote_id), readonly=True)
-                if typ != "OK":
+                if typ != 'OK':
                     if _is_mailbox_noselect(c, folder_remote_id):
                         return DeltaPage(changes=(), next_cursor=cursor, exhausted=True)
-                    raise RuntimeError(f"select {folder_remote_id} failed")
+                    raise RuntimeError(f'select {folder_remote_id} failed')
                 self._current_folder = folder_remote_id
-
             highest = None
             try:
-                st = c.status(_quote_mailbox(folder_remote_id), "(HIGHESTMODSEQ UIDVALIDITY)")
-                if st[0] == "OK" and st[1] and st[1][0]:
+                st = c.status(_quote_mailbox(folder_remote_id), '(HIGHESTMODSEQ UIDVALIDITY)')
+                if st[0] == 'OK' and st[1] and st[1][0]:
                     blob = st[1][0].decode() if isinstance(st[1][0], bytes) else str(st[1][0])
-                    m = re.search(r"HIGHESTMODSEQ\s+(\d+)", blob)
+                    m = re.search('HIGHESTMODSEQ\\s+(\\d+)', blob)
                     if m:
                         highest = int(m.group(1))
-                    m2 = re.search(r"UIDVALIDITY\s+(\d+)", blob)
-                    uidvalidity = int(m2.group(1)) if m2 else cursor.get("uidvalidity")
+                    m2 = re.search('UIDVALIDITY\\s+(\\d+)', blob)
+                    uidvalidity = int(m2.group(1)) if m2 else cursor.get('uidvalidity')
                 else:
-                    uidvalidity = cursor.get("uidvalidity")
+                    uidvalidity = cursor.get('uidvalidity')
             except CursorInvalidError:
                 raise
             except Exception as exc:
-                log.warning("could not read IMAP MODSEQ status for %s: %s", folder_remote_id, safe_error(exc))
-                uidvalidity = cursor.get("uidvalidity")
-
+                log.warning('could not read IMAP MODSEQ status for %s: %s', folder_remote_id, safe_error(exc))
+                uidvalidity = cursor.get('uidvalidity')
             _check_uidvalidity(cursor, uidvalidity if uidvalidity is not None else None)
             if uidvalidity is None:
-                raise RuntimeError(f"unable to verify UIDVALIDITY for folder {folder_remote_id}; aborting delta")
+                raise RuntimeError(f'unable to verify UIDVALIDITY for folder {folder_remote_id}; aborting delta')
             uv = int(uidvalidity)
-
             changes: list[DeltaChange] = []
-            since_modseq = int(cursor.get("modseq") or 0)
+            since_modseq = int(cursor.get('modseq') or 0)
             if highest is not None:
                 try:
-                    typ, data = c.uid("SEARCH", None, "MODSEQ", str(since_modseq + 1))
-                    if typ == "OK":
+                    typ, data = c.uid('SEARCH', None, 'MODSEQ', str(since_modseq + 1))
+                    if typ == 'OK':
                         changed_uids = _search_uids(data)
                         if not changed_uids:
-                            return DeltaPage(changes=(), next_cursor={**cursor, "modseq": highest, "uidvalidity": uidvalidity}, exhausted=True)
-                        uid_next = int(cursor.get("uid_next") or 1)
-                        flag_uid_after = int(cursor.get("flag_uid_after") or 0)
-                        new_uids = sorted(u for u in changed_uids if u >= uid_next)
-                        flag_uids = sorted(u for u in changed_uids if u < uid_next and u > flag_uid_after)
-
+                            return DeltaPage(changes=(), next_cursor={**cursor, 'modseq': highest, 'uidvalidity': uidvalidity}, exhausted=True)
+                        uid_next = int(cursor.get('uid_next') or 1)
+                        flag_uid_after = int(cursor.get('flag_uid_after') or 0)
+                        new_uids = sorted((u for u in changed_uids if u >= uid_next))
+                        flag_uids = sorted((u for u in changed_uids if u < uid_next and u > flag_uid_after))
                         batch_flags = flag_uids[:200]
                         has_more_flags = len(flag_uids) > 200
                         if batch_flags:
                             changes.extend(self._fetch_flags_for_uids(c, folder_remote_id, uv, batch_flags, abort_on_missing_flags=True))
-
                         next_cursor = dict(cursor)
-                        next_cursor["uidvalidity"] = uidvalidity
+                        next_cursor['uidvalidity'] = uidvalidity
                         has_more_new = False
                         if new_uids:
                             if not borrowed and c is not None:
                                 self._return_client(c, permit, False)
                                 c = permit = None
-                            page = self.fetch_metadata_page(
-                                folder_remote_id,
-                                {**cursor, "uid_next": min(new_uids), "page_size": min(50, len(new_uids))},
-                            )
-                            changes.extend(DeltaChange(kind="upsert", remote_id=m.remote_id, meta=m) for m in page.items)
-                            p_next = (page.next_cursor or {}).get("uid_next")
+                            page = self.fetch_metadata_page(folder_remote_id, {**cursor, 'uid_next': min(new_uids), 'page_size': min(50, len(new_uids))})
+                            changes.extend((DeltaChange(kind='upsert', remote_id=m.remote_id, meta=m) for m in page.items))
+                            p_next = (page.next_cursor or {}).get('uid_next')
                             if p_next is not None:
-                                next_cursor["uid_next"] = p_next
-                                has_more_new = not page.exhausted or any(u >= p_next for u in new_uids)
+                                next_cursor['uid_next'] = p_next
+                                has_more_new = not page.exhausted or any((u >= p_next for u in new_uids))
                             else:
                                 has_more_new = not page.exhausted
-
                         if has_more_flags:
-                            next_cursor["flag_uid_after"] = batch_flags[-1]
-                            next_cursor["modseq"] = since_modseq
+                            next_cursor['flag_uid_after'] = batch_flags[-1]
+                            next_cursor['modseq'] = since_modseq
                         else:
-                            next_cursor.pop("flag_uid_after", None)
-                            next_cursor["modseq"] = since_modseq if has_more_new else highest
+                            next_cursor.pop('flag_uid_after', None)
+                            next_cursor['modseq'] = since_modseq if has_more_new else highest
                         return DeltaPage(changes=changes, next_cursor=next_cursor, exhausted=not (has_more_flags or has_more_new))
-                    log.warning("IMAP MODSEQ SEARCH failed for %s with status %s; falling back to UID scan", folder_remote_id, typ)
+                    log.warning('IMAP MODSEQ SEARCH failed for %s with status %s; falling back to UID scan', folder_remote_id, typ)
                 except (CursorInvalidError, _ImapFlagFetchError):
                     raise
                 except Exception as exc:
-                    log.warning("IMAP MODSEQ delta failed for %s; falling back to UID scan: %s", folder_remote_id, safe_error(exc))
-
+                    log.warning('IMAP MODSEQ delta failed for %s; falling back to UID scan: %s', folder_remote_id, safe_error(exc))
             flag_changes: list[DeltaChange] = []
             sweep_complete = True
-            flag_scan_after = int(cursor.get("flag_scan_after") or 0)
+            flag_scan_after = int(cursor.get('flag_scan_after') or 0)
             if highest is None and uv > 0:
                 flag_changes, sweep_complete, flag_scan_after = self._sweep_existing_flags(c, folder_remote_id, uv, cursor)
             if not borrowed and c is not None:
                 self._return_client(c, permit, False)
                 c = permit = None
             page = self.fetch_metadata_page(folder_remote_id, cursor)
-            changes = flag_changes + [DeltaChange(kind="upsert", remote_id=m.remote_id, meta=m) for m in page.items]
+            changes = flag_changes + [DeltaChange(kind='upsert', remote_id=m.remote_id, meta=m) for m in page.items]
             next_cursor = dict(page.next_cursor or {})
-            if cursor.get("modseq") is not None:
-                next_cursor["modseq"] = cursor["modseq"]
-            next_cursor["uidvalidity"] = uidvalidity
+            if cursor.get('modseq') is not None:
+                next_cursor['modseq'] = cursor['modseq']
+            next_cursor['uidvalidity'] = uidvalidity
             if highest is None:
                 if sweep_complete:
-                    next_cursor.pop("flag_scan_after", None)
+                    next_cursor.pop('flag_scan_after', None)
                 else:
-                    next_cursor["flag_scan_after"] = flag_scan_after
+                    next_cursor['flag_scan_after'] = flag_scan_after
             return DeltaPage(changes=changes, next_cursor=next_cursor, exhausted=page.exhausted and sweep_complete)
         except CursorInvalidError:
             raise
@@ -1170,19 +967,18 @@ class ImapProvider:
 
     def apply_remote_operations(self, operations: Sequence[Any]) -> Sequence[tuple[Any, RemoteOperationResult]]:
         if self._active_client is not None:
+
             def _connect_borrowed() -> tuple[Any, Any]:
                 self._current_folder = None
-                return self._active_client, None
+                return (self._active_client, None)
 
             def _close_borrowed(_c: Any, _p: Any) -> None:
                 self._current_folder = None
-
             return execute_imap_writeback_batch(operations, connect_fn=_connect_borrowed, close_fn=_close_borrowed)
         return execute_imap_writeback_batch(operations, connect_fn=self._connect_with_permit, close_fn=self._close_client)
 
     def apply_remote_operation(self, op_type: str, desired_state: dict[str, Any]) -> RemoteOperationResult:
         from mail_core.providers.base import RemoteOperationItem
-
         dummy_id = uuid.uuid4()
         return dict(self.apply_remote_operations([RemoteOperationItem(op_id=dummy_id, op_type=op_type, desired_state=desired_state)]))[dummy_id]
 
@@ -1191,28 +987,28 @@ class ImapProvider:
         broken = False
         try:
             typ, _ = c.select(_quote_mailbox(folder_remote_id), readonly=True)
-            if typ != "OK":
+            if typ != 'OK':
                 if _is_mailbox_noselect(c, folder_remote_id):
                     return []
-                raise RuntimeError(f"select {folder_remote_id} failed during reconcile: {typ}")
+                raise RuntimeError(f'select {folder_remote_id} failed during reconcile: {typ}')
             self._current_folder = folder_remote_id
             uidvalidity = 0
-            status = c.status(_quote_mailbox(folder_remote_id), "(UIDVALIDITY)")
-            if status[0] == "OK" and status[1] and status[1][0]:
+            status = c.status(_quote_mailbox(folder_remote_id), '(UIDVALIDITY)')
+            if status[0] == 'OK' and status[1] and status[1][0]:
                 blob = status[1][0].decode() if isinstance(status[1][0], bytes) else str(status[1][0])
-                m = re.search(r"UIDVALIDITY\s+(\d+)", blob)
+                m = re.search('UIDVALIDITY\\s+(\\d+)', blob)
                 if m:
                     uidvalidity = int(m.group(1))
             if uidvalidity <= 0:
-                raise RuntimeError(f"unable to verify UIDVALIDITY for folder {folder_remote_id}; aborting reconcile")
-            typ, data = c.uid("SEARCH", None, "ALL")
-            if typ != "OK":
-                if typ == "NO" and _is_mailbox_noselect(c, folder_remote_id):
+                raise RuntimeError(f'unable to verify UIDVALIDITY for folder {folder_remote_id}; aborting reconcile')
+            typ, data = c.uid('SEARCH', None, 'ALL')
+            if typ != 'OK':
+                if typ == 'NO' and _is_mailbox_noselect(c, folder_remote_id):
                     return []
-                raise RuntimeError(f"UID SEARCH {folder_remote_id} failed during reconcile: {typ}")
+                raise RuntimeError(f'UID SEARCH {folder_remote_id} failed during reconcile: {typ}')
             remote_uids = _search_uids(data)
             remote = {format_imap_remote_id(folder_remote_id, uidvalidity, u) for u in remote_uids} | {str(u) for u in remote_uids}
-            return [ReconcileAction(kind="delete", remote_id=rid) for rid in sorted(set(local_remote_ids) - remote)]
+            return [ReconcileAction(kind='delete', remote_id=rid) for rid in sorted(set(local_remote_ids) - remote)]
         except Exception:
             broken = True
             raise
@@ -1223,8 +1019,8 @@ class ImapProvider:
         c, permit, borrowed = self._borrow_client()
         broken = False
         try:
-            typ, data = c.status(_quote_mailbox(folder_remote_id), "(MESSAGES UIDNEXT UNSEEN HIGHESTMODSEQ)")
-            return _parse_status_items(data) if typ == "OK" else None
+            typ, data = c.status(_quote_mailbox(folder_remote_id), '(MESSAGES UIDNEXT UNSEEN HIGHESTMODSEQ)')
+            return _parse_status_items(data) if typ == 'OK' else None
         except Exception:
             broken = True
             raise
@@ -1241,42 +1037,37 @@ class ImapProvider:
         return ImapIdleSession(client)
 
     def rate_limit_hint(self) -> RateLimitHint:
-        return RateLimitHint(max_requests_per_minute=120, reason="imap default")
-
+        return RateLimitHint(max_requests_per_minute=120, reason='imap default')
 
 def _collect_imap_capabilities(client: Any) -> set[str]:
-    capabilities = {str(cap).upper() for cap in (client.capabilities or ())}
+    capabilities = {str(cap).upper() for cap in client.capabilities or ()}
     try:
         typ, cap_data = client.capability()
-        if typ == "OK" and cap_data and cap_data[0]:
+        if typ == 'OK' and cap_data and cap_data[0]:
             raw = cap_data[0]
-            text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+            text = raw.decode('utf-8', 'replace') if isinstance(raw, (bytes, bytearray)) else str(raw)
             capabilities |= {t.upper() for t in text.split()}
     except Exception:
         pass
     return capabilities
 
-
 def _open_idle_mailbox(client: Any, folder_remote_id: str) -> None:
-    if "IDLE" not in _collect_imap_capabilities(client):
-        raise IdleNotSupportedError("server does not advertise IDLE")
+    if 'IDLE' not in _collect_imap_capabilities(client):
+        raise IdleNotSupportedError('server does not advertise IDLE')
     typ, _ = client.select(_quote_mailbox(folder_remote_id), readonly=True)
-    if typ != "OK":
-        raise IdleNotSupportedError(f"SELECT {folder_remote_id} failed: {typ}")
-    sock = getattr(client, "sock", None)
+    if typ != 'OK':
+        raise IdleNotSupportedError(f'SELECT {folder_remote_id} failed: {typ}')
+    sock = getattr(client, 'sock', None)
     if sock is not None:
         sock.settimeout(None)
-
 
 def _cleanup_failed_idle_client(client: Any, exc: BaseException) -> None:
     if isinstance(exc, Exception):
         from mail_core.providers.connection_slots import is_capacity_error
-
         if not is_capacity_error(exc):
             from mail_core.mail.domain.failures import FailurePhase, attach_failure_phase
-
             attach_failure_phase(exc, FailurePhase.IMAP)
-    sock = getattr(client, "sock", None)
+    sock = getattr(client, 'sock', None)
     if sock is not None:
         try:
             sock.close()
