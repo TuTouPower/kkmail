@@ -3,8 +3,8 @@ import math
 import zoneinfo
 from sqlalchemy import select; from sqlalchemy.orm import Session; from mail_core.mail.storage.models import AppSetting
 from mail_core.net.policy import NetworkSecurityError, OutboundSecurityPolicy, validate_http_url
-from mail_core.translation_contract import MAX_TRANSLATION_MAX_CHARS, MAX_TRANSLATION_TIMEOUT_S, MIN_TRANSLATION_MAX_CHARS, MIN_TRANSLATION_TIMEOUT_S, parse_translation_max_chars, parse_translation_timeout_s
-PUBLIC_SETTING_KEYS = frozenset({'app_timezone', 'mail_fetch_timeout_seconds', 'translation_enabled', 'translation_endpoint', 'translation_model', 'translation_credential_ref', 'translation_max_chars', 'translation_timeout_s'})
+from mail_core.translation_contract import MAX_TRANSLATION_MAX_CHARS, MAX_TRANSLATION_TIMEOUT_S, MIN_TRANSLATION_MAX_CHARS, MIN_TRANSLATION_TIMEOUT_S, PRIVATE_TRANSLATION_ENDPOINT_WRITE_MESSAGE, normalize_translation_endpoint, parse_translation_max_chars, parse_translation_timeout_s
+PUBLIC_SETTING_KEYS = frozenset({'app_timezone', 'mail_fetch_timeout_seconds', 'translation_enabled', 'translation_allow_private_hosts', 'translation_endpoint', 'translation_model', 'translation_credential_ref', 'translation_max_chars', 'translation_timeout_s'})
 MAX_FETCH_TIMEOUT_SECONDS = 600.0; SECRET_SETTING_PREFIXES = ('password', 'secret', 'token', 'api_key', 'client_secret', 'refresh', 'login_password')
 def _is_secret_key(key: str) -> bool: k = key.lower(); return any((p in k for p in SECRET_SETTING_PREFIXES))
 def get_public_settings(session: Session) -> dict[str, str]:
@@ -24,7 +24,7 @@ def _parse_fetch_timeout_seconds(value: str | None) -> float | None:
     return seconds
 def get_fetch_timeout_seconds(session: Session, default: float=30.0) -> float:
     seconds = _parse_fetch_timeout_seconds(get_app_setting(session, 'mail_fetch_timeout_seconds')); return seconds if seconds is not None else default
-TRANSLATION_SETTING_KEYS = frozenset({'translation_enabled', 'translation_endpoint', 'translation_model', 'translation_credential_ref', 'translation_max_chars', 'translation_timeout_s'})
+TRANSLATION_SETTING_KEYS = frozenset({'translation_enabled', 'translation_allow_private_hosts', 'translation_endpoint', 'translation_model', 'translation_credential_ref', 'translation_max_chars', 'translation_timeout_s'})
 def get_translation_settings(session: Session) -> dict[str, str]: return {key: value for key, value in get_public_settings(session).items() if key in TRANSLATION_SETTING_KEYS}
 def update_public_settings(session: Session, patch: dict[str, str]) -> dict[str, str]:
     rejected = sorted((k for k in patch if k not in PUBLIC_SETTING_KEYS or _is_secret_key(k)))
@@ -39,13 +39,27 @@ def update_public_settings(session: Session, patch: dict[str, str]) -> dict[str,
             try: zoneinfo.ZoneInfo(tz_name)
             except Exception: raise ValueError(f'invalid IANA timezone: {tz_name}')
     if 'translation_enabled' in patch and patch['translation_enabled'] not in {'0', '1'}: raise ValueError("translation_enabled must be '0' or '1'")
+    if 'translation_allow_private_hosts' in patch and patch['translation_allow_private_hosts'] not in {'0', '1'}:
+        raise ValueError("translation_allow_private_hosts must be '0' or '1'")
     if 'translation_endpoint' in patch:
-        endpoint = str(patch['translation_endpoint']).strip()
-        if endpoint:
-            policy = OutboundSecurityPolicy.from_config()
-            try: validate_http_url(endpoint, policy=policy)
-            except NetworkSecurityError as exc: raise ValueError(f'invalid translation_endpoint: {exc}') from exc
-        patch = {**patch, 'translation_endpoint': endpoint}
+        raw_endpoint = str(patch['translation_endpoint']).strip()
+        if raw_endpoint:
+            try: normalized = normalize_translation_endpoint(raw_endpoint)
+            except NetworkSecurityError as exc: raise ValueError(f'翻译服务端点地址无效：{exc}') from exc
+            except ValueError as exc: raise ValueError(str(exc)) from exc
+            if 'translation_allow_private_hosts' in patch:
+                allow_private = patch['translation_allow_private_hosts'] == '1'
+            else:
+                stored_allow = get_app_setting(session, 'translation_allow_private_hosts')
+                from mail_core.config import get_config
+                allow_private = (stored_allow == '1') if stored_allow is not None else bool(get_config().translation_allow_private_hosts)
+            base_policy = OutboundSecurityPolicy.from_config()
+            policy = OutboundSecurityPolicy(allow_private_hosts=bool(base_policy.allow_private_hosts or allow_private), allow_cidrs=base_policy.allow_cidrs)
+            try: validate_http_url(normalized, policy=policy)
+            except NetworkSecurityError as exc: raise ValueError(PRIVATE_TRANSLATION_ENDPOINT_WRITE_MESSAGE) from exc
+            patch = {**patch, 'translation_endpoint': normalized}
+        else:
+            patch = {**patch, 'translation_endpoint': ''}
     if 'translation_max_chars' in patch:
         chars = parse_translation_max_chars(patch['translation_max_chars'])
         if chars is None: raise ValueError(f'translation_max_chars must be an integer between {MIN_TRANSLATION_MAX_CHARS} and {MAX_TRANSLATION_MAX_CHARS}')

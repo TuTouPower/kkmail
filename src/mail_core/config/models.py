@@ -22,7 +22,7 @@ class MailCoreConfig:
     idle_quota: int = runtime_budget.DEFAULT_IDLE_QUOTA; idle_max_duration_s: float = 1680.0; idle_backoff_base_s: float = 5.0
     idle_backoff_max_s: float = 300.0; idle_hysteresis_s: float = 300.0; folder_patrol_enabled: bool = True
     folder_patrol_interval_s: float = 1200.0; folder_patrol_max_probes: int = 200; folder_patrol_max_unprobed_s: float = 2400.0
-    translation_enabled: bool = False; translation_endpoint: str = ''; translation_model: str = ''
+    translation_enabled: bool = False; translation_allow_private_hosts: bool = False; translation_endpoint: str = ''; translation_model: str = ''
     translation_api_key_ref: str = 'env:MAIL_CORE_TRANSLATION_API_KEY'; translation_max_chars: int = 20000; translation_timeout_s: float = 30.0
     secret_key: str = ''; session_max_age: int = 30 * 86400; cookie_samesite: str = 'lax'; login_max_failures: int = 10
     login_window_s: float = 300.0; sse_max_connections: int = 128
@@ -84,6 +84,9 @@ class MailCoreConfig:
         self._validate_outbound_settings()
     def _validate_translation_endpoint(self) -> None:
         from mail_core.net.policy import NetworkSecurityError, OutboundSecurityPolicy, parse_allowed_cidrs, validate_http_url
-        policy = OutboundSecurityPolicy(allow_private_hosts=self.allow_private_hosts, allow_cidrs=parse_allowed_cidrs(self.proxy_allow_cidrs))
-        try: validate_http_url(self.translation_endpoint, policy=policy)
+        from mail_core.translation_contract import normalize_translation_endpoint
+        try: normalized = normalize_translation_endpoint(self.translation_endpoint)
+        except (NetworkSecurityError, ValueError) as exc: raise ConfigError(f'invalid translation_endpoint: {exc}') from exc
+        policy = OutboundSecurityPolicy(allow_private_hosts=bool(self.allow_private_hosts or self.translation_allow_private_hosts), allow_cidrs=parse_allowed_cidrs(self.proxy_allow_cidrs))
+        try: validate_http_url(normalized, policy=policy)
         except NetworkSecurityError as exc: raise ConfigError(f'invalid translation_endpoint: {exc}') from exc

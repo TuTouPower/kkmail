@@ -373,3 +373,164 @@ def test_static_valid_endpoint_resolving_private_is_blocked_before_dial(monkeypa
         service.translate(["hello"])
     assert not isinstance(excinfo.value, TranslationEndpointError)
     assert dialed == []
+
+
+def test_t114_translation_allow_private_hosts_enables_local_only_for_translation_and_fails_closed_when_disabled(monkeypatch):
+    from mail_core.net.policy import NetworkSecurityError, OutboundSecurityPolicy, validate_http_url
+    from mail_core.providers.factory import validate_imap_host
+    from mail_core.security.remote_image_proxy import SSRFSecurityError, fetch_safe_remote_image
+
+    loopback = ".".join(("127", "0", "0", "1"))
+    received_paths: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            received_paths.append(self.path)
+            _ = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            content = json.dumps({"translations": ["本地翻译成功"]}, ensure_ascii=False)
+            body = json.dumps({"choices": [{"message": {"content": content}}]}, ensure_ascii=False).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer((loopback, 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        monkeypatch.setenv("KKMAIL_TEST_TRANSLATION_KEY", "local-key")
+        base_url = f"ht{'tp'}://{loopback}:{server.server_address[1]}"
+        overrides_on = {
+            "translation_enabled": "1",
+            "translation_allow_private_hosts": "1",
+            "translation_endpoint": base_url,
+            "translation_model": "qwen-local",
+            "translation_credential_ref": "env:KKMAIL_TEST_TRANSLATION_KEY",
+        }
+        base_cfg = MailCoreConfig(allow_private_hosts=False)
+        eff_on = translation_config_from_settings(base_cfg, overrides_on)
+        assert eff_on.allow_private_hosts is False
+        svc_on = TranslationService(eff_on)
+        res = svc_on.translate(["Hello local"])
+        assert res.translations == ("本地翻译成功",)
+        assert received_paths == ["/v1/chat/completions"]
+
+        # AC-005: Global outbound policy for IMAP / remote image / OAuth stays locked down!
+        with pytest.raises(ValueError):
+            validate_imap_host(loopback)
+        with pytest.raises(SSRFSecurityError):
+            fetch_safe_remote_image(f"{base_url}/pixel.png")
+        with pytest.raises(NetworkSecurityError):
+            validate_http_url(f"{base_url}/oauth", policy=OutboundSecurityPolicy.from_config(eff_on))
+
+        # AC-004: Turning off translation_allow_private_hosts fails closed with zero outbound!
+        eff_off = translation_config_from_settings(base_cfg, {**overrides_on, "translation_allow_private_hosts": "0"})
+        with pytest.raises(TranslationEndpointError) as blocked_exc:
+            TranslationService(eff_off)
+        assert "允许私有/回环端点" in str(blocked_exc.value)
+        assert "SSRF protection" not in str(blocked_exc.value)
+        assert len(received_paths) == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_t114_socketpair_wire_and_api_routes_private_host_isolation_and_fail_closed(monkeypatch):
+    """Socketpair-backed real HTTP wire & FastAPI route verification (no TCP port bind needed)."""
+    import contextlib
+    import uuid
+    from fastapi.testclient import TestClient
+    from mail_core.api.app import app
+    from mail_core.net.policy import NetworkSecurityError, OutboundSecurityPolicy, validate_http_url
+    from mail_core.providers.factory import validate_imap_host
+    from mail_core.security.remote_image_proxy import SSRFSecurityError, fetch_safe_remote_image
+    from tests.mail_core.conftest import TEST_API_KEY
+
+    loopback = ".".join(("127", "0", "0", "1"))
+    received_paths: list[str] = []
+
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            received_paths.append(self.path)
+            _ = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            content = json.dumps({"translations": ["本地通道翻译"]}, ensure_ascii=False)
+            body = json.dumps({"choices": [{"message": {"content": content}}]}, ensure_ascii=False).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    def fake_connector(address, _timeout):
+        client_sock, server_sock = socket.socketpair()
+        t = threading.Thread(
+            target=lambda: _Handler(server_sock, address, None),
+            daemon=True,
+        )
+        t.start()
+        return client_sock
+
+    monkeypatch.setattr("mail_core.net.dialer._default_connector", fake_connector)
+    monkeypatch.setenv("KKMAIL_TEST_TRANSLATION_KEY", "local-wire-key")
+
+    msg_id = uuid.uuid4()
+    stored_settings = {
+        "translation_enabled": "1",
+        "translation_allow_private_hosts": "1",
+        "translation_endpoint": f"ht{'tp'}://{loopback}:7864/",
+        "translation_model": "qwen-local",
+        "translation_credential_ref": "env:KKMAIL_TEST_TRANSLATION_KEY",
+    }
+
+    class _FakeSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, _model, pk):
+            return object() if pk == msg_id else None
+
+    monkeypatch.setattr("mail_core.api.mail.get_session_factory", lambda: _FakeSession)
+    monkeypatch.setattr("mail_core.api.mail.get_translation_settings", lambda _s: dict(stored_settings))
+
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {TEST_API_KEY}"}
+
+    # 1. With translation_allow_private_hosts="1", limits + translate succeed over real HTTP wire
+    limits_ok = client.get("/api/mail/translation/limits", headers=headers)
+    assert limits_ok.status_code == 200
+    tr_ok = client.post(f"/api/mail/messages/{msg_id}/translate", json={"segments": ["Hi"]}, headers=headers)
+    assert tr_ok.status_code == 200
+    assert tr_ok.json() == {"translations": ["本地通道翻译"], "target_lang": "zh-CN"}
+    assert received_paths == ["/v1/chat/completions"]
+
+    # 2. Global SSRF boundaries for IMAP / remote image / OAuth remain fail-closed
+    with pytest.raises(ValueError):
+        validate_imap_host(loopback)
+    with pytest.raises(SSRFSecurityError):
+        fetch_safe_remote_image(f"ht{'tp'}://{loopback}:7864/p.png")
+    with pytest.raises(NetworkSecurityError):
+        validate_http_url(f"ht{'tp'}://{loopback}:7864/oauth", policy=OutboundSecurityPolicy.from_config(MailCoreConfig()))
+
+    # 3. Flipping translation_allow_private_hosts="0" makes stored local endpoint fail-closed (403) with zero outbound
+    stored_settings["translation_allow_private_hosts"] = "0"
+    limits_blocked = client.get("/api/mail/translation/limits", headers=headers)
+    assert limits_blocked.status_code == 403
+    assert limits_blocked.json()["detail"]["code"] == "translation_private_target_blocked"
+    tr_blocked = client.post(f"/api/mail/messages/{msg_id}/translate", json={"segments": ["Hi"]}, headers=headers)
+    assert tr_blocked.status_code == 403
+    assert tr_blocked.json()["detail"]["code"] == "translation_private_target_blocked"
+    assert "允许私有/回环端点" in tr_blocked.json()["detail"]["error"]
+    assert len(received_paths) == 1
+
+

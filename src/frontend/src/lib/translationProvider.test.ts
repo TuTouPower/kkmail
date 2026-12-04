@@ -260,4 +260,21 @@ describe('translationProvider', () => {
     const plan = planServerTranslation(['How are you'], 4, 500)
     expect(() => restoreServerTranslations(plan, ['one'])).toThrow(TranslationRequestError)
   })
+
+  it('t114 AC-004: surfaces distinguishable blocked error on 403 private-target rejection from limits or translate', async () => {
+    stubBrowser('unavailable')
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url)
+      if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
+      if (u === '/api/mail/translation/limits') {
+        return json({ detail: { code: 'translation_private_target_blocked', error: '私有端点已被阻止，请开启允许私有/回环端点' } }, 403)
+      }
+      return json({ detail: 'unexpected' }, 404)
+    }))
+    await expect(translateSegments(['Hello'], 'm-1', new AbortController().signal)).rejects.toMatchObject({
+      kind: 'unavailable',
+      message: '私有端点已被阻止，请开启允许私有/回环端点',
+    })
+  })
 })
+

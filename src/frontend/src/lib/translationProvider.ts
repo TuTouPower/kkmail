@@ -67,7 +67,8 @@ export function restoreServerTranslations(plan: ServerTranslationPlan, translate
     return gaps ? joinLongSegment(parts, gaps) : (parts[0] ?? original) }) }
 function throwIfAborted(signal: AbortSignal): void { if (signal.aborted) throw new DOMException('translation aborted', 'AbortError') }
 function classifyServerFailure(err: unknown): unknown { if (err instanceof TranslationRequestError) return err
-  if (isApiError(err)) { if (err.status === 503) return new TranslationNotConfiguredError()
+  if (isApiError(err)) { if (err.status === 403 || err.code === 'translation_private_target_blocked') { return new TranslationRequestError('unavailable', err.message) }
+    if (err.status === 503) return new TranslationNotConfiguredError()
     if (err.status === 422) { return new TranslationRequestError('input_limit', '正文超出翻译服务限制，请缩短内容后重试。') }
     if (err.code === 'timeout') { return new TranslationRequestError('timeout', '等待翻译服务响应超时，请重试。') }
     if (err.status === 502) { return new TranslationRequestError('unavailable', '翻译服务暂时不可用或超时，请稍后重试。') }
@@ -76,7 +77,10 @@ function classifyServerFailure(err: unknown): unknown { if (err instanceof Trans
 export async function translateSegments(segments: string[], messageId: string, signal: AbortSignal, onProgress?: (progress: TranslationProgress) => void,): Promise<TranslationOutcome> {
   const browser = await translateInBrowser(segments, onProgress)
   if (browser) { return { translations: browser, targetLang: 'zh-CN', engine: 'browser' } }
-  const limits = await fetchTranslationLimits(signal)
+  let limits
+  try { limits = await fetchTranslationLimits(signal) } catch (err) {
+    if (signal.aborted) throw err
+    throw classifyServerFailure(err) }
   const protectedSegments = protectLiterals(segments)
   const plan = planServerTranslation(protectedSegments.segments, limits.max_chars, limits.max_segments)
   if (plan.batches.length > MAX_TRANSLATION_BATCHES) { throw new TranslationRequestError('input_limit', `正文超出单次翻译分批上限（${MAX_TRANSLATION_BATCHES} 批），请缩短内容后重试。`,) }

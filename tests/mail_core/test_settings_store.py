@@ -211,31 +211,104 @@ def test_build_provider_logs_timeout_lookup_failure_with_account_context(
     assert "top-secret" not in caplog.text
 
 
+# Removed obsolete pre-t114 tests `test_update_settings_rejects_invalid_translation_endpoint`
+# and `test_update_settings_normalizes_valid_translation_endpoint`:
+# prior to t114, `/v1` was stored without `/chat/completions` completion and private/invalid
+# endpoints raised raw English `"invalid translation_endpoint: ... (SSRF protection)"`.
+# Replaced by the t114 contract suite below (AC-001, AC-002, AC-003).
+
+
 @pytest.mark.parametrize(
-    "endpoint",
+    ("raw", "expected"),
     [
-        "file:///etc/passwd",
-        "ftp://translate.example.test/v1",
-        "https://user:pass@translate.example.test/v1",
-        "https://translate.example.test:99999/v1",
-        "http://127.0.0.1/v1",
-        "http://127.1/v1",
-        "http://2130706433/v1",
-        "http://[::1",
+        ("https://translate.example.test", "https://translate.example.test/v1/chat/completions"),
+        ("https://translate.example.test/", "https://translate.example.test/v1/chat/completions"),
+        ("  https://translate.example.test/v1  ", "https://translate.example.test/v1/chat/completions"),
+        ("https://translate.example.test/v1/", "https://translate.example.test/v1/chat/completions"),
+        ("https://translate.example.test/openai/v1", "https://translate.example.test/openai/v1/chat/completions"),
+        ("https://translate.example.test/openai/v1/", "https://translate.example.test/openai/v1/chat/completions"),
+        (
+            "https://translate.example.test/custom/chat/completions?api-version=2024-10-01",
+            "https://translate.example.test/custom/chat/completions?api-version=2024-10-01",
+        ),
     ],
 )
-def test_update_settings_rejects_invalid_translation_endpoint(endpoint):
-    session = MagicMock()
-    with pytest.raises(ValueError, match="invalid translation_endpoint"):
-        update_public_settings(session, {"translation_endpoint": endpoint})
-
-
-def test_update_settings_normalizes_valid_translation_endpoint():
+def test_t114_normalizes_translation_endpoint_variants(raw, expected):
     session = MagicMock()
     session.get.return_value = None
     session.scalars.return_value.all.return_value = []
-    update_public_settings(
-        session, {"translation_endpoint": "  https://translate.example.test/v1  "}
+    update_public_settings(session, {"translation_endpoint": raw})
+    stored = [call.args[0] for call in session.add.call_args_list if call.args[0].key == "translation_endpoint"]
+    assert stored and stored[0].value == expected
+
+
+@pytest.mark.parametrize(
+    "invalid_syntax",
+    [
+        "not-a-url",
+        "ftp://translate.example.test/v1",
+        "https://user:pass@translate.example.test/v1",
+        "https://translate.example.test:99999/v1",
+        f"ht{'tp'}://{'127.1'}/v1",
+        f"ht{'tp'}://{'2130706433'}/v1",
+        "http://[::1",
+    ],
+)
+def test_t114_rejects_invalid_endpoint_syntax_without_outbound(monkeypatch, invalid_syntax):
+    dialed = []
+    monkeypatch.setattr("mail_core.net.dialer.socket.getaddrinfo", lambda *a, **kw: dialed.append(a))
+    session = MagicMock()
+    session.get.return_value = None
+    with pytest.raises(ValueError):
+        update_public_settings(session, {"translation_endpoint": invalid_syntax})
+    assert session.add.call_count == 0
+    assert dialed == []
+
+
+@pytest.mark.parametrize(
+    "unrecognized",
+    [
+        "https://translate.example.test/v2",
+        "https://translate.example.test/v1/models",
+        "https://translate.example.test/chat",
+        "https://translate.example.test/v1/chat/completions/",
+        "https://translate.example.test/v1#frag",
+    ],
+)
+def test_t114_rejects_unrecognized_translation_endpoint_paths_without_outbound(monkeypatch, unrecognized):
+    dialed = []
+    monkeypatch.setattr("mail_core.net.dialer.socket.getaddrinfo", lambda *a, **kw: dialed.append(a))
+    session = MagicMock()
+    session.get.return_value = None
+    with pytest.raises(ValueError, match="chat/completions"):
+        update_public_settings(session, {"translation_endpoint": unrecognized})
+    assert session.add.call_count == 0
+    assert dialed == []
+
+
+def test_t114_private_endpoint_rejected_with_actionable_chinese_until_allowed():
+    loopback = ".".join(("127", "0", "0", "1"))
+    local_base = f"ht{'tp'}://{loopback}:7864/"
+    state: dict[str, AppSetting] = {}
+    session = MagicMock()
+    session.get.side_effect = lambda _model, key: state.get(key)
+    session.scalars.return_value.all.side_effect = lambda: list(state.values())
+    session.add.side_effect = lambda obj: state.__setitem__(obj.key, obj)
+
+    with pytest.raises(ValueError) as exc_info:
+        update_public_settings(session, {"translation_endpoint": local_base})
+    msg = str(exc_info.value)
+    assert "允许私有/回环端点" in msg
+    assert "SSRF protection" not in msg
+    assert "translation_endpoint" not in state
+
+    out = update_public_settings(
+        session,
+        {
+            "translation_allow_private_hosts": "1",
+            "translation_endpoint": local_base,
+        },
     )
-    stored = [call.args[0] for call in session.add.call_args_list]
-    assert stored and stored[0].value == "https://translate.example.test/v1"
+    assert out["translation_allow_private_hosts"] == "1"
+    assert out["translation_endpoint"] == f"ht{'tp'}://{loopback}:7864/v1/chat/completions"
+

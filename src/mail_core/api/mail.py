@@ -17,7 +17,7 @@ from mail_core.mail.application.sync_plans import SyncPlanOut, build_plan_report
 from mail_core.mail.storage.models import Attachment, Message, MessageArchiveState
 from mail_core.security.inline_preview import build_inline_image_preview_url, is_supported_inline_image_mime, verify_inline_image_preview_token
 from mail_core.security.remote_image_proxy import RemoteImageFetchError, RemoteImageSizeLimitError, RemoteImageTimeoutError, SSRFSecurityError, UnsupportedImageFormatError, build_remote_image_proxy_url, extract_remote_image_urls, fetch_safe_remote_image, verify_remote_image_proxy_token
-from mail_core.translation import TranslationEndpointError, TranslationInputError, TranslationNotConfigured, TranslationService, TranslationServiceUnavailable, translation_config_from_settings
+from mail_core.translation import TranslationEndpointError, TranslationInputError, TranslationNotConfigured, TranslationPrivateEndpointError, TranslationService, TranslationServiceUnavailable, TranslationTargetBlocked, translation_config_from_settings
 router = APIRouter(prefix='/api/mail', tags=['mail']); preview_router = APIRouter(prefix='/api/mail', tags=['preview']); _MEDIA_TYPE_TOKEN = "[A-Za-z0-9!#$%&'*+.^_`|~-]+"
 _MEDIA_TYPE_PATTERN = re.compile(f'{_MEDIA_TYPE_TOKEN}/{_MEDIA_TYPE_TOKEN}', re.ASCII); MAX_INLINE_PREVIEWS_PER_MESSAGE = 50; MARK_ALL_READ_MAX_BATCHES = 200
 MARK_ALL_READ_MAX_SECONDS = 120.0
@@ -210,6 +210,7 @@ def api_translation_limits() -> TranslationLimitsOut:
     Session = get_session_factory()
     with Session() as session: overrides = get_translation_settings(session)
     try: service = TranslationService(config=translation_config_from_settings(get_config(), overrides))
+    except TranslationPrivateEndpointError as exc: raise HTTPException(403, {'code': 'translation_private_target_blocked', 'error': str(exc)}) from None
     except TranslationEndpointError as exc: raise HTTPException(503, str(exc)) from None
     return TranslationLimitsOut(max_segments=service.max_segments, max_chars=service.max_chars, timeout_s=service.timeout_s)
 @router.post('/messages/{message_id}/translate', response_model=TranslateOut)
@@ -219,6 +220,7 @@ def api_translate_message(message_id: UUID, body: TranslateBody) -> TranslateOut
         if session.get(Message, message_id) is None: raise HTTPException(404, 'message not found')
         overrides = get_translation_settings(session)
     try: service = TranslationService(config=translation_config_from_settings(get_config(), overrides)); result = service.translate(body.segments)
+    except (TranslationPrivateEndpointError, TranslationTargetBlocked) as exc: raise HTTPException(403, {'code': 'translation_private_target_blocked', 'error': str(exc)}) from None
     except (TranslationNotConfigured, TranslationEndpointError) as exc: raise HTTPException(503, str(exc)) from None
     except TranslationInputError as exc: raise HTTPException(422, str(exc)) from None
     except TranslationServiceUnavailable as exc: raise HTTPException(502, str(exc)) from None

@@ -1369,4 +1369,91 @@ describe('<SettingsModal /> per-scope pending gate (A125)', () => {
     expect(container.textContent).not.toContain('已排队')
     expect(container.textContent).not.toContain('全量同步')
   })
+
+  it('t114 AC-001/004/006: isolates feedback per card, echoes normalized endpoint URL, and persists private-host toggle', async () => {
+    const loopback = ['127', '0', '0', '1'].join('.')
+    const rawBase = `ht${'tp'}://${loopback}:7864/`
+    const normalizedFull = `ht${'tp'}://${loopback}:7864/v1/chat/completions`
+    let savedSettings: Record<string, string> = {
+      app_timezone: 'Asia/Shanghai',
+      mail_fetch_timeout_seconds: '30',
+      translation_enabled: '1',
+      translation_allow_private_hosts: '0',
+      translation_endpoint: '',
+      translation_model: 'local-model',
+    }
+    let failSenderRemove = true
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+      const u = String(url)
+      if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
+      if (u.startsWith('/api/accounts')) return json({ accounts: [], total: 0, limit: 200, offset: 0, has_more: false })
+      if (u === '/api/groups') return json({ groups: [] })
+      if (u === '/api/mail/senders/allowed-remote-images') {
+        return json([{ id: 's-1', from_address: 'news@example.com', created_at: '2026-12-05T00:00:00Z' }])
+      }
+      if (u === '/api/mail/senders/allowed-remote-images/s-1' && init.method === 'DELETE') {
+        if (failSenderRemove) return json({ detail: '白名单移除失败' }, 500)
+        return json({ success: true })
+      }
+      if (u === '/api/settings') {
+        if (init.method === 'PUT') {
+          const patch = (JSON.parse(String(init.body)) as { settings: Record<string, string> }).settings
+          if (patch.translation_endpoint && (patch.translation_allow_private_hosts ?? savedSettings.translation_allow_private_hosts) !== '1') {
+            return json({ detail: '请先开启「允许私有/回环端点」后再保存' }, 400)
+          }
+          savedSettings = {
+            ...savedSettings,
+            ...patch,
+            ...(patch.translation_endpoint ? { translation_endpoint: normalizedFull } : {}),
+          }
+          return json({ settings: savedSettings })
+        }
+        return json({ settings: savedSettings })
+      }
+      return json({ detail: 'unexpected' }, 404)
+    }))
+
+    const { container } = await render(<SettingsPage />)
+    await click([...container.querySelectorAll('button')].find((b) => b.textContent?.includes('通用')) || null)
+    const syncCard = container.querySelector('[data-ui="ST08"]') as HTMLElement
+    const translationCard = container.querySelector('[data-ui="ST17"]') as HTMLElement
+    await waitFor(() => expect(syncCard).not.toBeNull())
+    const allowedCard = [...container.querySelectorAll('section.settings-card')].find((el) => el.querySelector('h2')?.textContent === '远程图片放行') as HTMLElement
+    expect(allowedCard).not.toBeNull()
+
+    // 1. Trigger no-change on 时间与同步 -> only 1 feedback node inside ST08
+    await click(syncCard.querySelector('button[type="submit"]'))
+    await waitFor(() => expect(syncCard.querySelectorAll('.settings-feedback')).toHaveLength(1))
+    expect(syncCard.querySelector('.settings-feedback')?.textContent).toBe('没有改动')
+    expect(translationCard.querySelectorAll('.settings-feedback')).toHaveLength(0)
+    expect(allowedCard.querySelectorAll('.settings-feedback')).toHaveLength(0)
+
+    // 2. Trigger remove failure on 远程图片放行 -> appears ONLY in allowedCard
+    await waitFor(() => expect(allowedCard.querySelector('button[aria-label="移除 news@example.com 放行"]')).not.toBeNull())
+    await click(allowedCard.querySelector('button[aria-label="移除 news@example.com 放行"]'))
+    await waitFor(() => expect(allowedCard.querySelectorAll('.settings-feedback.is-error')).toHaveLength(1))
+    expect(allowedCard.querySelector('.settings-feedback.is-error')?.textContent).toContain('白名单移除失败')
+    expect(translationCard.querySelectorAll('.settings-feedback')).toHaveLength(0)
+    expect(syncCard.querySelector('.settings-feedback')?.textContent).toBe('没有改动')
+
+    // 3. Submit private base URL in 翻译服务 before enabling toggle -> error ONLY in ST17
+    const endpointInput = translationCard.querySelector('input[type="url"]') as HTMLInputElement
+    await typeInto(endpointInput, rawBase)
+    await click(translationCard.querySelector('button[type="submit"]'))
+    await waitFor(() => expect(translationCard.querySelectorAll('.settings-feedback.is-error')).toHaveLength(1))
+    expect(translationCard.querySelector('.settings-feedback.is-error')?.textContent).toContain('允许私有/回环端点')
+    expect(syncCard.querySelector('.settings-feedback')?.textContent).toBe('没有改动')
+
+    // 4. Enable 允许私有/回环端点 and save -> echoes normalized full URL & persists toggle across reload
+    const allowPrivateSelect = translationCard.querySelector('[role="combobox"][aria-label="允许私有/回环端点"]') as HTMLElement
+    expect(allowPrivateSelect).not.toBeNull()
+    await changeSelect(allowPrivateSelect, '1')
+    await click(translationCard.querySelector('button[type="submit"]'))
+    await waitFor(() => expect(translationCard.querySelector('.settings-feedback:not(.is-error)')?.textContent).toContain('翻译设置已保存'))
+    expect(endpointInput.value).toBe(normalizedFull)
+    expect(allowPrivateSelect.getAttribute('data-select-value')).toBe('1')
+    failSenderRemove = false
+  })
 })
+

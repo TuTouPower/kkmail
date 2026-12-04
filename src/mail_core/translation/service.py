@@ -7,12 +7,13 @@ import urllib.request
 from collections.abc import Mapping, Sequence; from dataclasses import dataclass, replace; from mail_core.config import MailCoreConfig, get_config
 from mail_core.net.http_client import urlopen_outbound; from mail_core.net.policy import NetworkSecurityError, OutboundSecurityPolicy, parse_allowed_cidrs, validate_http_url
 from mail_core.security.credentials import CredentialStore, get_credential_store
-from mail_core.translation_contract import MAX_TRANSLATION_SEGMENTS, TARGET_LANG, control_characters_present, is_blank_segment, unicode_length
+from mail_core.translation_contract import MAX_TRANSLATION_SEGMENTS, PRIVATE_TRANSLATION_ENDPOINT_USE_MESSAGE, TARGET_LANG, control_characters_present, is_blank_segment, normalize_translation_endpoint, unicode_length
 MAX_SEGMENTS = MAX_TRANSLATION_SEGMENTS; _LITERAL_RE = re.compile('(https?://[^\\s<>]+|www\\.[^\\s<>]+|\\b\\d{4,12}\\b)')
 _SYSTEM_PROMPT = 'You are an email body translation engine. Detect the source language automatically; do not ask the user for it. Translate every item to Simplified Chinese (zh-CN). Reply with a single JSON object of the form {"translations": ["...", "..."]} containing exactly the same number of items in exactly the same order as the input. Copy placeholder tokens such as {{KK0}}, URLs, numbers, verification codes and inline code verbatim. Do not translate subjects, addresses or metadata. Do not add commentary or explanations.'
 class TranslationError(Exception): pass
 class TranslationNotConfigured(TranslationError): pass
 class TranslationEndpointError(TranslationError): pass
+class TranslationPrivateEndpointError(TranslationEndpointError): pass
 class TranslationInputError(TranslationError): pass
 class TranslationServiceUnavailable(TranslationError): pass
 class TranslationTargetBlocked(TranslationServiceUnavailable): pass
@@ -37,6 +38,7 @@ def _restore_literals(text: str, literals: Sequence[tuple[str, str]]) -> str:
 def translation_config_from_settings(base: MailCoreConfig, overrides: Mapping[str, str]) -> MailCoreConfig:
     changes: dict[str, object] = {}
     if 'translation_enabled' in overrides: changes['translation_enabled'] = overrides['translation_enabled'] == '1'
+    if 'translation_allow_private_hosts' in overrides: changes['translation_allow_private_hosts'] = overrides['translation_allow_private_hosts'] == '1'
     for key in ('translation_endpoint', 'translation_model'):
         if key in overrides: changes[key] = overrides[key]
     if 'translation_credential_ref' in overrides: changes['translation_api_key_ref'] = overrides['translation_credential_ref']
@@ -45,13 +47,17 @@ def translation_config_from_settings(base: MailCoreConfig, overrides: Mapping[st
     return replace(base, **changes) if changes else base
 class TranslationService:
     def __init__(self, config: MailCoreConfig | None=None, *, credential_store: CredentialStore | None=None) -> None:
-        self._config = config or get_config(); self._credential_store = credential_store; self._validate_endpoint()
-    def _validate_endpoint(self) -> None:
+        self._config = config or get_config(); self._credential_store = credential_store; self._effective_endpoint = self._validate_endpoint()
+    def _outbound_policy(self) -> OutboundSecurityPolicy:
+        return OutboundSecurityPolicy(allow_private_hosts=bool(self._config.allow_private_hosts or self._config.translation_allow_private_hosts), allow_cidrs=parse_allowed_cidrs(self._config.proxy_allow_cidrs))
+    def _validate_endpoint(self) -> str:
         endpoint = self._config.translation_endpoint.strip()
-        if not endpoint: return
-        policy = OutboundSecurityPolicy(allow_private_hosts=self._config.allow_private_hosts, allow_cidrs=parse_allowed_cidrs(self._config.proxy_allow_cidrs))
-        try: validate_http_url(endpoint, policy=policy)
-        except NetworkSecurityError as exc: raise TranslationEndpointError(f'translation endpoint is invalid: {exc}') from exc
+        if not endpoint: return ''
+        try: normalized = normalize_translation_endpoint(endpoint)
+        except (NetworkSecurityError, ValueError) as exc: raise TranslationEndpointError(f'translation endpoint is invalid: {exc}') from exc
+        try: validate_http_url(normalized, policy=self._outbound_policy())
+        except NetworkSecurityError as exc: raise TranslationPrivateEndpointError(PRIVATE_TRANSLATION_ENDPOINT_USE_MESSAGE) from exc
+        return normalized
     @property
     def target_lang(self) -> str: return TARGET_LANG
     @property
@@ -61,7 +67,7 @@ class TranslationService:
     @property
     def timeout_s(self) -> float: return self._config.translation_timeout_s
     @property
-    def configured(self) -> bool: config = self._config; return bool(config.translation_enabled and config.translation_endpoint.strip() and config.translation_model.strip())
+    def configured(self) -> bool: config = self._config; return bool(config.translation_enabled and self._effective_endpoint and config.translation_model.strip())
     def _api_key(self) -> str:
         if not self.configured: raise TranslationNotConfigured('translation service is not configured')
         store = self._credential_store or get_credential_store()
@@ -85,12 +91,12 @@ class TranslationService:
         if not outbound_indexes: return TranslationResult(translations=tuple(texts), target_lang=TARGET_LANG)
         api_key = self._api_key(); outbound_texts = [texts[index] for index in outbound_indexes]; protected, per_text_literals = _protect_literals(outbound_texts)
         payload = {'model': self._config.translation_model, 'messages': [{'role': 'system', 'content': _SYSTEM_PROMPT}, {'role': 'user', 'content': json.dumps(protected, ensure_ascii=False)}], 'response_format': {'type': 'json_object'}}
-        req = urllib.request.Request(self._config.translation_endpoint, data=json.dumps(payload, ensure_ascii=False).encode('utf-8'), headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {api_key}'}, method='POST')
+        req = urllib.request.Request(self._effective_endpoint, data=json.dumps(payload, ensure_ascii=False).encode('utf-8'), headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {api_key}'}, method='POST')
         try:
-            with urlopen_outbound(req, timeout=self._config.translation_timeout_s, security_policy=OutboundSecurityPolicy(allow_private_hosts=self._config.allow_private_hosts, allow_cidrs=parse_allowed_cidrs(self._config.proxy_allow_cidrs))) as response:
+            with urlopen_outbound(req, timeout=self._config.translation_timeout_s, security_policy=self._outbound_policy()) as response:
                 raw = response.read().decode('utf-8')
         except TranslationError: raise
-        except NetworkSecurityError as exc: raise TranslationTargetBlocked('translation service target is not allowed') from None
+        except NetworkSecurityError: raise TranslationTargetBlocked(PRIVATE_TRANSLATION_ENDPOINT_USE_MESSAGE) from None
         except (TimeoutError, socket.timeout): raise TranslationServiceUnavailable('translation service timed out') from None
         except (urllib.error.URLError, OSError): raise TranslationServiceUnavailable('translation service is unreachable') from None
         except Exception: raise TranslationServiceUnavailable('translation service request failed') from None

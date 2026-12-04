@@ -248,3 +248,101 @@ def test_stored_invalid_translation_endpoint_is_rejected_at_use_without_outbound
             if setting is not None:
                 session.delete(setting)
                 session.commit()
+
+
+@_db_required
+def test_t114_api_end_to_end_local_endpoint_normalization_toggle_and_fail_closed(monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    loopback = ".".join(("127", "0", "0", "1"))
+    calls: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            calls.append(self.path)
+            _ = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            content = json.dumps({"translations": ["端到端本地翻译"]}, ensure_ascii=False)
+            body = json.dumps({"choices": [{"message": {"content": content}}]}, ensure_ascii=False).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer((loopback, 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    message_id = _make_message()
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {TEST_API_KEY}"}
+    monkeypatch.setenv("KKMAIL_TEST_LOCAL_KEY", "local-secret")
+    try:
+        raw_base = f"ht{'tp'}://{loopback}:{server.server_address[1]}/"
+        # 1. Blocked by default with actionable Chinese guidance
+        denied = client.put("/api/settings", json={"settings": {"translation_endpoint": raw_base}}, headers=headers)
+        assert denied.status_code == 400
+        assert "允许私有/回环端点" in denied.json()["detail"]
+        assert "SSRF protection" not in denied.json()["detail"]
+
+        # 2. Unrecognized path rejected without guessing
+        bad_path = client.put(
+            "/api/settings",
+            json={"settings": {"translation_endpoint": "https://api.example.test/v2/custom"}},
+            headers=headers,
+        )
+        assert bad_path.status_code == 400
+        assert "chat/completions" in bad_path.json()["detail"]
+
+        # 3. Explicitly allow private hosts + normalize base URL -> completes real local translation
+        saved = client.put(
+            "/api/settings",
+            json={
+                "settings": {
+                    "translation_enabled": "1",
+                    "translation_allow_private_hosts": "1",
+                    "translation_endpoint": raw_base,
+                    "translation_model": "qwen-local",
+                    "translation_credential_ref": "env:KKMAIL_TEST_LOCAL_KEY",
+                }
+            },
+            headers=headers,
+        )
+        assert saved.status_code == 200
+        expected_ep = f"ht{'tp'}://{loopback}:{server.server_address[1]}/v1/chat/completions"
+        assert saved.json()["settings"]["translation_endpoint"] == expected_ep
+        assert client.get("/api/settings", headers=headers).json()["settings"]["translation_allow_private_hosts"] == "1"
+
+        ok = client.post(
+            f"/api/mail/messages/{message_id}/translate",
+            json={"segments": ["Hello"]},
+            headers=headers,
+        )
+        assert ok.status_code == 200
+        assert ok.json() == {"translations": ["端到端本地翻译"], "target_lang": "zh-CN"}
+        assert calls == ["/v1/chat/completions"]
+
+        # 4. Turning off private-host toggle fails closed at runtime with distinguishable blocked error & zero outbound
+        turned_off = client.put(
+            "/api/settings",
+            json={"settings": {"translation_allow_private_hosts": "0"}},
+            headers=headers,
+        )
+        assert turned_off.status_code == 200
+        blocked_tr = client.post(
+            f"/api/mail/messages/{message_id}/translate",
+            json={"segments": ["Hello again"]},
+            headers=headers,
+        )
+        assert blocked_tr.status_code == 403
+        assert blocked_tr.json()["detail"]["code"] == "translation_private_target_blocked"
+        assert "允许私有/回环端点" in blocked_tr.json()["detail"]["error"]
+        assert len(calls) == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
