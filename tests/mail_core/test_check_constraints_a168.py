@@ -19,7 +19,7 @@ from mail_core.mail.domain.enums import ArchiveState
 import mail_core.mail.storage.models  # noqa: F401  (register tables)
 
 VERSIONS = Path(__file__).resolve().parents[2] / "src" / "mail_core" / "db" / "alembic" / "versions"
-BASELINE = VERSIONS / "20261107_0001_unified_baseline.py"
+BASELINE = VERSIONS / "20261204_0001_clean_slate_baseline.py"
 
 EXPECTED = {
     "message_archive_state": "ck_message_archive_state_state_valid",
@@ -53,8 +53,8 @@ def test_reserved_bytes_check_is_positive():
 
 
 def test_migration_adds_same_named_constraints_in_baseline():
-    assert BASELINE.is_file(), "unified baseline missing"
+    assert BASELINE.is_file(), "clean-slate baseline missing"
     text = BASELINE.read_text(encoding="utf-8")
-    assert 'revision: str = "20261107_0001"' in text
+    assert 'revision: str = "20261204_0001"' in text
     for name in EXPECTED.values():
         assert name in text

@@ -92,17 +92,15 @@ def test_scheduler_source_has_no_worker_jobs_terminal_lookup():
 
 
 def test_migration_backfills_watermark_from_updated_at():
-    """AC-002: upgrade backfills the new watermark from the checkpoint's
-    updated_at so existing folders are never suddenly overdue. Source-level
-    guard on the migration (the DB migration suite validates head schema)."""
+    """AC-002: clean-slate baseline defines authoritative delta settlement watermarks on sync_checkpoints."""
     repo_root = Path(__file__).resolve().parents[2]
     migration = (
         repo_root
-        / "src/mail_core/db/alembic/versions/20261128_0008_watermark_authority_and_queue_index.py"
+        / "src/mail_core/db/alembic/versions/20261204_0001_clean_slate_baseline.py"
     )
-    text = migration.read_text()
+    text = migration.read_text(encoding="utf-8")
     assert "last_delta_settled_at" in text
-    assert "SET last_delta_settled_at = updated_at" in text
+    assert "last_delta_data_settled_at" in text
 
 
 def test_ac003_retention_exceeds_in_flight_reclaim_bound():

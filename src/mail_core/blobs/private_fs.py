@@ -1,27 +1,49 @@
-"""Low-level private-directory helpers shared by blob storage, rotation and restore.
-
-The application-private storage contract is directory mode ``0700``.  These
-helpers never follow a symlink and make the umask irrelevant.  They are kept
-free of service dependencies so both the runtime and maintenance paths can
-import them.
-"""
+"""Shared private-directory, file-mode, fsync, and cleanup primitives."""
 
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 
 class PrivatePathError(RuntimeError):
-    """A path cannot be made application-private without following a link."""
+    """A path cannot be made application-private without following a symlink."""
+
+
+def fsync_dir(path: Path) -> None:
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def set_private_file(path: Path) -> None:
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+
+
+def safe_rmtree(path: Path) -> None:
+    try:
+        if path.is_symlink():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        elif path.exists():
+            path.unlink()
+    except OSError:
+        pass
 
 
 def make_private_dir(path: Path, *, strict: bool = False) -> Path:
-    """Create or tighten one directory to ``0700``, refusing symlinks.
-
-    ``strict`` makes an unrepresentable chmod failure fatal; callers that are
-    merely reinforcing a best-effort runtime path may keep the default.
-    """
     if path.is_symlink():
         raise PrivatePathError(f"refusing symlink directory: {path}")
     path.mkdir(parents=True, exist_ok=True)
@@ -34,7 +56,6 @@ def make_private_dir(path: Path, *, strict: bool = False) -> Path:
 
 
 def make_private_chain(path: Path, root: Path, *, strict: bool = False) -> Path:
-    """Tighten ``path`` and every directory between it and ``root`` inclusive."""
     root_abs = Path(os.path.abspath(root))
     current = Path(os.path.abspath(path))
     if current != root_abs and root_abs not in current.parents:

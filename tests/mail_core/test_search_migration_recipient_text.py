@@ -7,7 +7,7 @@ from pathlib import Path
 from mail_core.search.index import _format_recipient_text
 
 _VERSIONS = Path(__file__).resolve().parents[2] / "src" / "mail_core" / "db" / "alembic" / "versions"
-_BASELINE = _VERSIONS / "20261107_0001_unified_baseline.py"
+_BASELINE = _VERSIONS / "20261204_0001_clean_slate_baseline.py"
 
 
 def test_runtime_recipient_form_is_name_plus_address():
@@ -16,7 +16,7 @@ def test_runtime_recipient_form_is_name_plus_address():
 
 
 def test_baseline_includes_recipient_search_text_and_addresses():
-    assert _BASELINE.exists(), "unified baseline missing"
+    assert _BASELINE.exists(), "clean-slate baseline missing"
     src = _BASELINE.read_text(encoding="utf-8")
     assert "to_text" in src
     assert "recipient_addresses" in src
