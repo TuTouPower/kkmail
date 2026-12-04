@@ -328,7 +328,10 @@ describe('<SettingsModal />', () => {
     expect(window.location.hash).toBe('')
   })
 
-  it('renders default 30s placeholder when mail_fetch_timeout_seconds is unset', async () => {
+  // t116 replacement note: the previous test asserted the removed redundant
+  // field subcaption ('单次网络请求的等待上限（未设置时默认 30 秒）', #14).
+  // Default 30s is communicated solely via placeholder="30".
+  it('t116: renders default 30s placeholder without redundant field subcaption when mail_fetch_timeout_seconds is unset', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const u = String(url)
       if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
@@ -347,7 +350,7 @@ describe('<SettingsModal />', () => {
       expect(timeoutInput).not.toBeNull()
       expect(timeoutInput.placeholder).toBe('30')
       expect(timeoutInput.value).toBe('')
-      expect(container.textContent).toContain('默认 30 秒')
+      expect(container.textContent).not.toContain('默认 30 秒')
     })
   })
 
@@ -1542,6 +1545,93 @@ describe('<SettingsModal /> per-scope pending gate (A125)', () => {
     expect(putPayloads.at(-1)).toEqual({ settings: {}, clear_translation_api_key: true })
     expect(storedSecret).toBe('')
     await waitFor(() => expect(translationCard.textContent).not.toContain('已保存密钥'))
+  })
+
+  it('t116 AC-001: removes redundant general/accounts/groups explanatory copy (#01-#28), compacts empty states, and renders shortcut value on the right', async () => {
+    let groups: Array<{ id: string; name: string; color: null; account_count: number; sort_order: number }> = []
+    let senders: Array<{ id: string; from_address: string; created_at: string }> = []
+    useMailStore.setState({ uiReferenceShortcut: { code: 'Period', ctrl: true, meta: false, shift: true, alt: false } })
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url)
+      if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
+      if (u.startsWith('/api/accounts')) return json({ accounts: [], total: 0, limit: 200, offset: 0, has_more: false })
+      if (u === '/api/groups') return json({ groups })
+      if (u === '/api/mail/senders/allowed-remote-images') return json(senders)
+      if (u === '/api/settings') return json({ settings: settingsResponse })
+      return json({ detail: 'unexpected' }, 404)
+    }))
+
+    const { container } = await render(<SettingsPage />)
+    // #24: accounts empty state keeps primary title only
+    await waitFor(() => expect(container.textContent).toContain('还没有添加账户'))
+    expect(container.textContent).not.toContain('添加邮箱后，即可在此管理同步与分组。')
+    expect(container.textContent).not.toContain('调整搜索词或筛选条件。')
+
+    // #25-#28: groups section copy & empty state
+    await click([...container.querySelectorAll('button')].find((b) => b.textContent === '分组管理') || null)
+    await waitFor(() => expect(container.textContent).toContain('暂无分组'))
+    for (const banned of [
+      '按用途整理账户；删除分组会保留账户与邮件。',
+      '查看账户并整理所属分组',
+      '还没有创建分组，账户可以直接保持未分组。',
+    ]) {
+      expect(container.textContent).not.toContain(banned)
+    }
+    groups = [
+      { id: 'g-nonempty', name: '项目组', color: null, account_count: 2, sort_order: 0 },
+      { id: 'g-empty', name: '归档组', color: null, account_count: 0, sort_order: 1 },
+    ]
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: queryKeys.groups }) })
+    await waitFor(() => expect(container.textContent).toContain('项目组（2）'))
+    expect(container.textContent).not.toContain('点击账户数量查看成员')
+    expect(container.textContent).not.toContain('空分组，可移入账户')
+
+    // #01-#23: general section copy, empty allowed-senders state, per-sender row, right-side shortcut
+    await click([...container.querySelectorAll('button')].find((b) => b.textContent === '通用') || null)
+    await waitFor(() => expect(container.textContent).toContain('暂无已放行的发件人'))
+    for (const banned of [
+      '管理外观、时间与同步设置，以及登录安全。',
+      '外观偏好仅应用于当前浏览器或桌面客户端。',
+      '清爽明亮',
+      '适合低光环境',
+      '匹配系统外观',
+      '选择侧栏与账户列表中的标识方式',
+      '深色模式下浅色 HTML 邮件的正文展示偏好',
+      '已允许自动加载远程图片的发件人白名单',
+      '始终加载此发件人的图片',
+      '展示界面元素唯一编号，便于定位与反馈。',
+      '是否允许通过快捷键唤出元素序号覆盖层',
+      '当前快捷键：',
+      '保存到服务端，应用于当前实例。',
+      '使用 IANA 时区名称',
+      '单次网络请求的等待上限',
+      '邮件正文翻译优先使用浏览器内置能力',
+      '仅验证 en→zh 样例',
+      '浏览器翻译不可用时的回退',
+      'OpenAI 兼容',
+      '按 Unicode 码点计量',
+      '服务端单批上游时限',
+      '修改应用登录密码，不会修改邮箱服务商密码。',
+      '退出当前浏览器或桌面客户端会话',
+    ]) {
+      expect(container.textContent).not.toContain(banned)
+    }
+
+    // #11: shortcut row keeps title on left and renders formatted shortcut on the right without prefix
+    const shortcutRow = [...container.querySelectorAll('.settings-control-row')].find(
+      (row) => row.querySelector('strong')?.textContent === '唤出快捷键',
+    ) as HTMLElement
+    expect(shortcutRow).not.toBeNull()
+    expect(shortcutRow.children[0].textContent).toBe('唤出快捷键')
+    expect(shortcutRow.children[1].textContent).toContain('.')
+    expect(shortcutRow.textContent).not.toContain('当前快捷键：')
+
+    // #08: per-sender allowlist row omits redundant '已放行' sublabel
+    senders = [{ id: 's-1', from_address: 'trusted@example.com', created_at: '2026-12-05T00:00:00Z' }]
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: ['allowed-senders'] }) })
+    await waitFor(() => expect(container.textContent).toContain('trusted@example.com'))
+    const allowlist = container.querySelector('.settings-sender-allowlist') as HTMLElement
+    expect(allowlist.textContent).not.toContain('已放行')
   })
 })
 

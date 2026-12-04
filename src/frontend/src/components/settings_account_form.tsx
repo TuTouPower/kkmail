@@ -64,7 +64,6 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
   const [msRedirectUrl, setMsRedirectUrl] = useState('')
   const [msError, setMsError] = useState('')
   const [msRedirectUri, setMsRedirectUri] = useState(MICROSOFT_DEFAULT_REDIRECT_URI)
-  const [msAuthUrl, setMsAuthUrl] = useState('')
   const updateOauthFlow = (next: (OAuthFlowStatusOut & { auth_url?: string }) | null) => {
     if (flowRef.current !== next?.flow_id) devicePollNotBeforeRef.current = 0
     flowRef.current = next?.flow_id || null
@@ -87,7 +86,7 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
     if (manual) manualVendor.current = true
     if (next === vendor) return
     clearActiveFlow(true)
-    setMsStage('start'); setMsRedirectUrl(''); setMsError(''); setMsAuthUrl('')
+    setMsStage('start'); setMsRedirectUrl(''); setMsError('')
     setVendor(next)
     if (!account) setProvider(defaultProtocol(next))
     setPassword(''); setOauth({ client_id: '', refresh_token: '', client_secret: '', token_uri: '', scope: '' }); setClearClientSecret(false)
@@ -254,7 +253,6 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
   const msEffectiveClientId = oauth.client_id.trim() || oauthMeta?.microsoft_client_id || MICROSOFT_PUBLIC_CLIENT_ID
   const openMicrosoftAuth = () => {
     const url = buildMicrosoftAuthorizeUrl({ clientId: msEffectiveClientId, redirectUri: msRedirectUri.trim() || MICROSOFT_DEFAULT_REDIRECT_URI, email: email.trim(), })
-    setMsAuthUrl(url)
     const opened = typeof window.open === 'function' ? window.open(url, '_blank', 'noopener') : null
     if (opened && typeof opened === 'object') {
       try { opened.opener = null } catch { /* ignore */ }
@@ -302,7 +300,7 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
     event.preventDefault()
     if (!busyRef.current || status) handleClose()
   }}>
-    <div className="settings-dialog-head"><div><h2 id="account-dialog-title">{account ? '编辑账户' : '添加账户'}</h2><p>{account ? '修改邮箱连接配置。已保存凭据不会回显，留空表示保持不变。' : '配置邮箱连接，凭据加密保存且不会回显。'}</p></div><button type="button" className="settings-icon-button" aria-label={`关闭${account ? '编辑' : '添加'}账户`} disabled={busy && !status} onClick={handleClose}><X size={18} /></button></div>
+    <div className="settings-dialog-head"><div><h2 id="account-dialog-title">{account ? '编辑账户' : '添加账户'}</h2></div><button type="button" className="settings-icon-button" aria-label={`关闭${account ? '编辑' : '添加'}账户`} disabled={busy && !status} onClick={handleClose}><X size={18} /></button></div>
     <form data-ui="ST05" onSubmit={async event => {
       event.preventDefault()
       if (busyRef.current) return
@@ -369,8 +367,7 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
         <label className="settings-field" htmlFor="account-vendor"><span>邮箱供应商</span><Select id="account-vendor" value={vendor} disabled={!!account} onChange={value => changeVendor(value as Vendor)} options={Object.entries(vendors).map(([key, info]) => ({ value: key, label: info.label }))} /></label>
         <div className="settings-fields"><label className="settings-field" htmlFor="account-provider"><span>连接方式</span><Select id="account-provider" value={provider} disabled={!!account} onChange={value => { clearActiveFlow(true); setProvider(value as Protocol); setPassword(''); setOauth({ client_id: '', refresh_token: '', client_secret: '', token_uri: '', scope: '' }); setClearClientSecret(false) }} options={vendor === 'microsoft' ? [{ value: 'graph', label: 'Microsoft OAuth / Graph' }] : vendor === 'google' ? [{ value: 'imap', label: 'IMAP（应用专用密码）' }] : [{ value: 'imap', label: 'IMAP' }]} /></label><label className="settings-field" htmlFor="account-group"><span>所属分组</span><Select id="account-group" value={groupId} onChange={setGroupId} disabled={!groupsAvailable} options={[{ value: '', label: '不加入分组' }, ...groups.map(group => ({ value: group.id, label: group.name }))]} /></label></div>
         <button type="button" className="settings-button" aria-label="如何获取账户凭据" onClick={() => setHelp(true)}><CircleHelp size={16} /> 如何获取凭据</button>
-        {/@(proton\.me|protonmail\.com|pm\.me|protonmail\.ch)$/i.test(email.trim()) && <p className="settings-notice">Proton 不能使用登录密码直接连接公网 IMAP。需要付费 Proton Mail Bridge，本产品尚未集成；不会自动放开本机或私网连接。</p>}
-        {vendor === 'zoho' && <p className="settings-notice">实际主机以账号内数据中心配置为准；付费企业通常使用 imappro.zoho.com，部分免费计划不支持 IMAP。启用两步验证或 SAML 时使用应用密码。</p>}
+        {/@(proton\.me|protonmail\.com|pm\.me|protonmail\.ch)$/i.test(email.trim()) && <p className="settings-notice">Proton 邮箱不支持直连公网 IMAP。</p>}
         {provider === 'imap' ? <>
           {isGoogleImap ? <>
             {imapPasswordField}
@@ -387,18 +384,13 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
           </>}
         </> : showMicrosoftSimplified ? <>
           {msStage === 'start' ? <>
-            <p className="settings-notice">使用微软授权登录添加 Outlook / Microsoft 365 邮箱：无需注册 Azure 应用，也无需填写 Client Secret。</p>
             <details className="settings-advanced"><summary>高级选项</summary>
-              <label className="settings-field" htmlFor="account-client-id"><span>自定义 Client ID（留空使用内置公共客户端）</span><input id="account-client-id" value={oauth.client_id} onChange={event => setOauth(old => ({ ...old, client_id: event.target.value }))} placeholder={MICROSOFT_PUBLIC_CLIENT_ID} /></label>
+              <label className="settings-field" htmlFor="account-client-id"><span>自定义 Client ID</span><input id="account-client-id" value={oauth.client_id} onChange={event => setOauth(old => ({ ...old, client_id: event.target.value }))} placeholder={MICROSOFT_PUBLIC_CLIENT_ID} /></label>
               <label className="settings-field" htmlFor="account-ms-redirect-uri"><span>自定义重定向 URI</span><input id="account-ms-redirect-uri" value={msRedirectUri} onChange={event => setMsRedirectUri(event.target.value)} placeholder={MICROSOFT_DEFAULT_REDIRECT_URI} /></label>
             </details>
             <div className="settings-dialog-actions"><button type="button" className="settings-button is-primary" onClick={openMicrosoftAuth}>微软授权登录</button></div>
           </> : <>
-            <div className="settings-notice">
-              <p>1. 在已打开的微软窗口中登录您的 Outlook 邮箱并同意授权；</p>
-              <p>2. 授权完成后，页面会跳转到一个打不开的网址（例如 http://localhost:8080/?code=...）；</p>
-              <p>3. 复制浏览器地址栏的完整网址，粘贴到下方输入框。</p>
-            </div>
+            <p className="settings-notice">完成微软授权后，将浏览器跳转后的完整 localhost 网址粘贴到下方：</p>
             <label className="settings-field" htmlFor="account-ms-redirect-url"><span>重定向链接</span><input id="account-ms-redirect-url" value={msRedirectUrl} onChange={event => setMsRedirectUrl(event.target.value)} placeholder="请粘贴地址栏中的完整重定向链接..." /></label>
             {msError && <p className="settings-feedback is-error" role="alert">{msError}</p>}
             <div className="settings-dialog-actions">
@@ -406,15 +398,12 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
               <button type="button" className="settings-button" onClick={openMicrosoftAuth}>重新打开授权页面</button>
               <button type="button" className="settings-button" onClick={() => { setMsStage('start'); setMsError('') }}>返回上一步</button>
             </div>
-            {msAuthUrl && <p className="settings-notice">授权页面已在新窗口打开；若被浏览器拦截，可从历史记录重新打开，或点「重新打开授权页面」。</p>}
           </>}
         </> : <>
-          <p className="settings-notice">{account ? '已保存凭据不会回显。只填写需要更新的字段，留空保持不变。' : '使用已有 OAuth 凭据连接；获取方法见帮助说明。'}</p>
           <label className="settings-field" htmlFor="account-client-type"><span>OAuth 应用类型</span><Select id="account-client-type" value={clientType} disabled={provider === 'graph' && oauthMethod === 'device_code'} onChange={value => { clientTypeEdited.current = true; clearActiveFlow(true); setClientType(value) }} options={[{ value: 'public', label: '公共客户端 / 桌面应用' }, { value: 'confidential', label: '机密客户端 / Web 应用' }]} /></label>
           {provider === 'graph' && <>
             <label className="settings-field" htmlFor="account-oauth-method"><span>Microsoft 登录方式</span><Select id="account-oauth-method" value={oauthMethod} onChange={value => { clearActiveFlow(true); setOauthMethod(value as 'authorization_code' | 'device_code'); clientTypeEdited.current = true; if (value === 'device_code') { setClientType('public'); setOauth(old => ({ ...old, client_secret: '' })) } else setClientType(oauthMeta?.default_client_type || 'public') }} options={[{ value: 'authorization_code', label: '浏览器登录' }, { value: 'device_code', label: '设备码登录' }]} /></label>
             <label className="settings-field" htmlFor="account-tenant"><span>Microsoft 账号类型 / 租户</span><Combobox id="account-tenant" placeholder="留空复用已保存租户；新账户默认 common" value={tenant} onChange={value => { clearActiveFlow(true); setTenant(value) }} options={[{ value: 'common', label: '个人和组织账号' }, { value: 'consumers', label: '个人 Outlook / Hotmail' }, { value: 'organizations', label: 'Microsoft 365 组织账号' }]} /></label>
-            <p className="settings-notice">设备码使用允许公共客户端流程的应用，无需回调地址或 Secret。Client ID 来自自有应用注册；两种登录均自动取得后台同步凭据。</p>
           </>}
           {<>
             {!(provider === 'graph' && oauthMethod === 'device_code') && <>
@@ -432,7 +421,6 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
               {oauthFlow && <button type="button" className="settings-button" onClick={() => clearActiveFlow(true)}>取消授权</button>}
             </div>
             {oauthFlow?.method === 'device_code' && oauthFlow.status === 'pending' && <div className="settings-notice" role="status">
-              <p>复制短验证码 → 打开微软官方验证页 → 输入代码并登录 → 返回此处等待确认。</p>
               <p>验证码：<strong>{oauthFlow.user_code}</strong> · 剩余 <DeviceCodeCountdown expiresAt={oauthFlow.expires_at} /> 秒</p>
               <p>{oauthFlow.verification_uri}</p>
               <button type="button" className="settings-button" onClick={async () => {
@@ -453,11 +441,10 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
           </>}
           {(['client_id', 'refresh_token', 'client_secret'] as const).filter(key => !(provider === 'graph' && oauthMethod === 'device_code') || key === 'client_id').map(key => <label className="settings-field" key={key} htmlFor={`account-${key.replaceAll('_', '-')}`}><span>{key === 'client_id' ? 'Client ID' : key === 'refresh_token' ? 'Refresh Token' : 'Client Secret'}</span><input id={`account-${key.replaceAll('_', '-')}`} type={key === 'client_id' ? 'text' : 'password'} autoComplete="off" value={oauth[key]} required={!account && !oauthAuthorized && (key !== 'client_secret' || clientType === 'confidential')} onChange={event => { if (key !== 'refresh_token') clearActiveFlow(true); if (key === 'client_secret' && event.target.value) setClearClientSecret(false); setOauth(old => ({ ...old, [key]: event.target.value })) }} placeholder={account ? '留空保持不变' : key === 'client_secret' ? '公共客户端通常不需要；机密客户端填写 secret value' : ''} /></label>)}
           {account && <label className="settings-checkbox" htmlFor="account-clear-client-secret"><input id="account-clear-client-secret" type="checkbox" checked={clearClientSecret} disabled={!!oauthFlow} onChange={event => setClearClientSecret(event.target.checked)} />清除已保存的 Client Secret</label>}
-          {clearClientSecret && <p className="settings-notice">清除操作会随“保存修改”生效；需要重新授权时，请先保存或取消清除。</p>}
           {clearClientSecret && clientType === 'confidential' && <p className="settings-notice">机密客户端必须保留 Client Secret；清除前请切换为公共客户端。</p>}
           <details className="settings-advanced"><summary>高级 OAuth 配置</summary>
-            <label className="settings-field" htmlFor="account-token-uri"><span>令牌端点（留空使用默认）</span><input id="account-token-uri" value={oauth.token_uri} onChange={event => setOauth(old => ({ ...old, token_uri: event.target.value }))} placeholder="https://login.microsoftonline.com/common/oauth2/v2.0/token" /></label>
-            <label className="settings-field" htmlFor="account-scope"><span>已授权范围（不会扩大原授权）</span><input id="account-scope" value={oauth.scope} onChange={event => setOauth(old => ({ ...old, scope: event.target.value }))} /></label>
+            <label className="settings-field" htmlFor="account-token-uri"><span>令牌端点</span><input id="account-token-uri" value={oauth.token_uri} onChange={event => setOauth(old => ({ ...old, token_uri: event.target.value }))} placeholder="https://login.microsoftonline.com/common/oauth2/v2.0/token" /></label>
+            <label className="settings-field" htmlFor="account-scope"><span>已授权范围</span><input id="account-scope" value={oauth.scope} onChange={event => setOauth(old => ({ ...old, scope: event.target.value }))} /></label>
           </details>
         </>}
       </fieldset>

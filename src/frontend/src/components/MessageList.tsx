@@ -603,7 +603,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       <div ref={messageListRef} className={`message-list windowed ${selecting ? 'selecting' : ''}`} onScroll={handleScroll}>
         {!loading && visible.length === 0 && (
           <div data-ui="ML13" style={{ padding: 45, textAlign: 'center', color: 'var(--muted)', fontSize: 12 }}>
-            {accounts.length === 0 ? '还没有账户。在设置中添加账户后，这里会显示邮件。' : searching ? '没有匹配的邮件' : '没有邮件'}
+            {accounts.length === 0 ? '暂无账户' : searching ? '没有匹配的邮件' : '没有邮件'}
           </div>
         )}
         {visible.length > 0 && virtualWindow.start > 0 && (

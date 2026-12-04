@@ -1,7 +1,7 @@
 'use strict'
 
 const assert = require('assert')
-const { createMainWindowOptions, windowBackgroundColor, shouldRemoveApplicationMenu } = require('./windowOptions')
+const { createMainWindowOptions, windowBackgroundColor, shouldRemoveApplicationMenu, createInitialPasswordDialogOptions } = require('./windowOptions')
 
 function options(platform) {
   return createMainWindowOptions({
@@ -37,4 +37,12 @@ assert.strictEqual(shouldRemoveApplicationMenu({ isPackaged: true }), true)
 assert.strictEqual(shouldRemoveApplicationMenu({ isPackaged: false }), false)
 assert.strictEqual(shouldRemoveApplicationMenu({}), false)
 assert.strictEqual(shouldRemoveApplicationMenu(), false)
+
+// t116 AC-003 (#48): initial password dialog points to 「设置 → 通用」 with concise copy.
+assert.deepStrictEqual(createInitialPasswordDialogOptions('init-pass-123'), {
+  type: 'info',
+  title: 'kkmail 初始登录密码',
+  message: '初始登录密码：init-pass-123',
+  detail: '登录后可在「设置 → 通用」中修改密码。',
+})
 console.log('desktop window options: ok')

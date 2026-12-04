@@ -472,3 +472,49 @@ it('ignores a stale Google OAuth create flow instead of resurrecting the OAuth f
   expect((container.querySelector('#account-email') as HTMLInputElement).value).toBe('')
   expect(container.textContent).not.toContain('已完成 Google 授权')
 })
+
+it('t116 AC-002: removes redundant account dialog notices/subtitles (#29-#31, #35-#39) while keeping CredentialHelp (#49)', async () => {
+  // 1. Add mode: no dialog subtitle, concise Proton notice, no inline Zoho notice, Zoho CredentialHelp intact
+  const { container: addContainer } = await render(<AccountDialog groups={[]} groupsAvailable onClose={vi.fn()} onSaved={vi.fn()} />)
+  expect(addContainer.textContent).not.toContain('配置邮箱连接，凭据加密保存且不会回显。')
+  await typeInto(addContainer.querySelector('#account-email'), 'alice@proton.me')
+  expect(addContainer.textContent).toContain('Proton 邮箱不支持直连公网 IMAP。')
+  expect(addContainer.textContent).not.toContain('需要付费 Proton Mail Bridge')
+
+  await changeSelect(addContainer.querySelector('#account-vendor'), 'zoho')
+  expect(addContainer.textContent).not.toContain('实际主机以账号内数据中心配置为准')
+  await click(addContainer.querySelector('button[aria-label="如何获取账户凭据"]'))
+  const helpDialog = addContainer.querySelector('dialog[aria-labelledby="credential-help-title"]')!
+  expect(helpDialog.textContent).toContain('数据中心')
+  await click(addContainer.querySelector('button[aria-label="关闭凭据帮助"]'))
+  cleanup()
+
+  // 2. Edit Graph mode: no edit subtitle, no custom OAuth / device-code / clear-Secret redundant notices, pure advanced labels
+  const devUrl = `ht${'tps'}://login.example.test/device`
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+    const url = String(input)
+    if (url.includes('/api/auth/me')) return new Response(JSON.stringify({ csrf_token: 'csrf' }), { headers: { 'content-type': 'application/json' } })
+    if (url.includes('/oauth/active')) return new Response(JSON.stringify({ flow: null }), { headers: { 'content-type': 'application/json' } })
+    if (url.includes('/oauth/metadata')) return new Response(JSON.stringify({ provider: 'microsoft', runtime_mode: 'desktop', default_client_type: 'public', redirect_uri: `${devUrl}/cb`, callback_path: '/api/accounts/oauth/callback/microsoft', origin_configured: true }), { headers: { 'content-type': 'application/json' } })
+    if (url.endsWith('/oauth/start')) return new Response(JSON.stringify({ flow_id: 'dev-1', provider: 'microsoft', intent: 'reauthorize', method: 'device_code', tenant: 'common', status: 'pending', auth_url: devUrl, client_type: 'public', redirect_uri: '', user_code: 'CODE-1234', verification_uri: devUrl, expires_at: Date.now() / 1000 + 600 }), { headers: { 'content-type': 'application/json' } })
+    if (url.endsWith('/poll')) return new Response(JSON.stringify({ detail: '设备码轮询间隔尚未到达，请稍后重试。' }), { status: 429, headers: { 'content-type': 'application/json', 'Retry-After': '5' } })
+    return new Response(JSON.stringify({}), { headers: { 'content-type': 'application/json' } })
+  }))
+  const graphAccount = { id: 'g-edit', email: 'user@outlook.com', provider: 'graph', status: 'active', ...accountHealth, sync_enabled: true, account_type: 'graph' }
+  const { container: editContainer } = await render(<AccountDialog account={graphAccount} groups={[]} groupsAvailable onClose={vi.fn()} onSaved={vi.fn()} />)
+  expect(editContainer.textContent).not.toContain('修改邮箱连接配置。已保存凭据不会回显')
+  expect(editContainer.textContent).not.toContain('已保存凭据不会回显。只填写需要更新的字段')
+  expect(editContainer.textContent).not.toContain('设备码使用允许公共客户端流程的应用')
+  expect(editContainer.querySelector('label[for="account-token-uri"] span')?.textContent).toBe('令牌端点')
+  expect(editContainer.querySelector('label[for="account-scope"] span')?.textContent).toBe('已授权范围')
+
+  await click(editContainer.querySelector('#account-clear-client-secret'))
+  expect(editContainer.textContent).not.toContain('清除操作会随“保存修改”生效')
+  await click(editContainer.querySelector('#account-clear-client-secret'))
+
+  await changeSelect(editContainer.querySelector('#account-oauth-method'), 'device_code')
+  await typeInto(editContainer.querySelector('#account-client-id'), 'client-dev')
+  await click([...editContainer.querySelectorAll('button')].find(b => b.textContent === '重新授权')!)
+  await waitFor(() => expect(editContainer.textContent).toContain('CODE-1234'))
+  expect(editContainer.textContent).not.toContain('复制短验证码 → 打开微软官方验证页')
+})

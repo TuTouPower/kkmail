@@ -662,15 +662,18 @@ describe('<MessageReader />', () => {
     await waitFor(() => expect(container.querySelector('[aria-label=取消标记]')).not.toBeNull())
   })
 
-  it('shows a compact image notice with split button and a sender menu that toggles and closes on Escape (t104 AC-001, AC-003, AC-004)', async () => {
+  // t116 replacement note: preserves full t104 split-button/popover/Escape/outside-click
+  // and allow-remote-images verification while replacing the removed anti-tracking
+  // hover lecture on MR12 (#44: no title attribute, aria-label is '远程图片已拦截').
+  it('t116/t104: shows a compact image notice without anti-tracking hover prose and a sender menu that toggles and closes on Escape (#44)', async () => {
     useMailStore.setState({ selectedKey: 'm-2' })
     const { container } = await render(<MessageReader />)
 
     await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
     const notice = container.querySelector('[data-ui=MR12]') as HTMLElement
     expect(notice).not.toBeNull()
-    expect(notice.getAttribute('title')).toContain('防追踪')
-    expect(notice.getAttribute('aria-label')).toContain('防追踪')
+    expect(notice.getAttribute('title')).toBeNull()
+    expect(notice.getAttribute('aria-label')).toBe('远程图片已拦截')
     expect(container.querySelector('.remote-image-info')).toBeNull()
     expect(container.querySelector('[aria-label=更多图片选项]')).not.toBeNull()
     expect(container.textContent).not.toContain('始终加载此发件人的图片')
@@ -1432,5 +1435,70 @@ describe('<MessageReader />', () => {
     })
     await waitFor(() => expect(translateCalls).toHaveLength(1))
     expect(container.textContent).not.toContain('stale translation')
+  })
+
+  it('t116 AC-003: renders concise unselected-mail and body-sync placeholders without background worker prose (#43, #45)', async () => {
+    const bannedWorkerCopy = [
+      '从邮件列表中选择一封邮件以查看内容。',
+      '任务提交后由后台归档 Worker 拉取完整原文。',
+      '后台未能完成正文归档，可重新提交任务。',
+      '释放存储空间后，后台任务会继续处理。',
+      '后台归档 Worker 将拉取并保存完整原文。',
+      '该邮件目前仅同步了元数据摘要。后台归档任务将自动排队拉取完整原文。',
+    ]
+
+    // #43: unselected state
+    useMailStore.setState({ selectedKey: null })
+    const { container } = await render(<MessageReader />)
+    expect(container.querySelector('[data-ui="MR10"]')?.textContent).toBe('未选择邮件')
+    expect(container.textContent).not.toContain('从邮件列表中选择一封邮件以查看内容。')
+
+    // #45: archive states (submitting, queued, failed, quota-paused)
+    let currentState: { archive_state?: string; archive_has_error?: boolean } = { archive_state: 'archive_pending', archive_has_error: false }
+    let hangSyncPost = true
+    const originalFetch = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+      const u = String(url)
+      if (u.endsWith('/sync-body') && init.method === 'POST') {
+        if (hangSyncPost) return new Promise<Response>(() => {})
+        return json({ message_id: 'm-unarchived', job_id: 'j-1', status: 'queued' }, 202)
+      }
+      if (u === '/api/mail/messages/m-unarchived') {
+        return json({
+          id: 'm-unarchived', account_id: 'acc-1', subject: 'Unarchived Email', from_address: 'u@x.test', from_name: 'Unarchived',
+          from: 'Unarchived <u@x.test>', to: 'box@x.test', cc: '', date: '2018-10-26T12:00:00Z', is_read: false,
+          is_flagged: false, has_attachments: false, snippet: 'Snippet', body: '', body_type: 'empty',
+          parse_error: null, is_archived: false, ...currentState, attachments: [],
+        })
+      }
+      return originalFetch(url, init)
+    }))
+
+    await act(async () => { useMailStore.setState({ selectedKey: 'm-unarchived' }) })
+    await waitFor(() => expect(container.textContent).toContain('正在提交正文同步任务…'))
+    for (const text of bannedWorkerCopy) expect(container.textContent).not.toContain(text)
+
+    hangSyncPost = false
+    currentState = { archive_state: 'archive_in_progress', archive_has_error: false }
+    await act(async () => {
+      useMailStore.setState({ selectedKey: 'm-1' })
+    })
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['detail', 'mail-core', 'm-unarchived'] })
+      useMailStore.setState({ selectedKey: 'm-unarchived' })
+    })
+    await waitFor(() => expect(container.textContent).toContain('后台正在同步邮件正文…'))
+    for (const text of bannedWorkerCopy) expect(container.textContent).not.toContain(text)
+
+    currentState = { archive_state: 'archive_failed', archive_has_error: true }
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: ['detail', 'mail-core', 'm-unarchived'] }) })
+    await waitFor(() => expect(container.textContent).toContain('正文同步失败'))
+    expect(container.textContent).toContain('立即重试同步')
+    for (const text of bannedWorkerCopy) expect(container.textContent).not.toContain(text)
+
+    currentState = { archive_state: 'archive_paused_quota', archive_has_error: false }
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: ['detail', 'mail-core', 'm-unarchived'] }) })
+    await waitFor(() => expect(container.textContent).toContain('正文同步因存储配额暂停'))
+    for (const text of bannedWorkerCopy) expect(container.textContent).not.toContain(text)
   })
 })

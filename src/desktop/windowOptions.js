@@ -6,4 +6,12 @@ function createMainWindowOptions({ platform, preloadPath, iconPath, backgroundCo
   if (platform === 'darwin') { options.titleBarStyle = 'hidden'
     options.trafficLightPosition = { x: 16, y: 13 } }
   return options }
-module.exports = { createMainWindowOptions, windowBackgroundColor, shouldRemoveApplicationMenu }
+function createInitialPasswordDialogOptions(password) {
+  return {
+    type: 'info',
+    title: 'kkmail 初始登录密码',
+    message: `初始登录密码：${password}`,
+    detail: '登录后可在「设置 → 通用」中修改密码。',
+  }
+}
+module.exports = { createMainWindowOptions, windowBackgroundColor, shouldRemoveApplicationMenu, createInitialPasswordDialogOptions }

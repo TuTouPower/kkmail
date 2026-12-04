@@ -1245,3 +1245,16 @@ it('t092: excludes selectable=false folders when summarizing folderRole header s
   const { container } = await render(<MessageList />)
   await waitFor(() => expect(container.querySelector('.list-count')?.textContent).toBe('4 封邮件 · 1 封未读'))
 })
+
+it('t116 AC-003: renders concise 暂无账户 empty state when no accounts exist (#42)', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const u = String(url)
+    if (u.startsWith('/api/accounts')) return json({ accounts: [], total: 0, limit: 200, offset: 0, has_more: false })
+    if (u.startsWith('/api/mail/inbox')) return json({ items: [], next_cursor: null })
+    return json({ detail: 'unexpected' }, 404)
+  }))
+  const { container } = await render(<MessageList />)
+  await waitFor(() => expect(container.querySelector('[data-ui="ML13"]')?.textContent).toBe('暂无账户'))
+  expect(container.textContent).not.toContain('还没有账户')
+  expect(container.textContent).not.toContain('在设置中添加账户后，这里会显示邮件。')
+})

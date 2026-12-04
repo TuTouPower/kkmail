@@ -39,12 +39,7 @@ export default class ErrorBoundary extends Component<Props, State> { private cop
             : { minHeight: '100dvh', display: 'grid', placeItems: 'center', padding: 24, background: 'var(--canvas)', color: 'var(--text)', textAlign: 'center', } }
       >
         <div style={{ maxWidth: 420 }}>
-          <strong style={{ fontSize: isInline ? 15 : 18 }}>{this.props.fallbackTitle || '页面出错了'}</strong>
-          <p style={{ color: 'var(--muted)', margin: '12px 0 20px', fontSize: isInline ? 13 : 14 }}>
-            {isInline
-              ? '该模块发生意外错误。可重试或复制诊断日志排查。'
-              : '发生了意外错误。请刷新页面重试；若问题持续，可复制诊断日志排查。'}
-          </p>
+          <strong style={{ fontSize: isInline ? 15 : 18, display: 'block', marginBottom: 16 }}>{this.props.fallbackTitle || '页面出错了'}</strong>
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
             <button
               type="button"
@@ -68,8 +63,5 @@ export default class ErrorBoundary extends Component<Props, State> { private cop
                   : '复制诊断日志'}
             </button>
           </div>
-          <p style={{ color: 'var(--muted)', margin: '12px 0 0', fontSize: 12 }}>
-            诊断日志包含错误堆栈等技术细节，请仅发送给可信的排查人员。
-          </p>
         </div>
       </div>) } }

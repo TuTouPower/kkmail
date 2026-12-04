@@ -8,7 +8,7 @@ const { waitForHealth, waitForSidecarReady, scrubEnv, redactSecrets, isChildDead
 const { mergeCspHeaders, createPermissionRequestHandler, createPermissionCheckHandler, } = require('./hardening')
 const { PostgresManager } = require('./postgresManager')
 const { getDesktopLogger } = require('./desktopLog')
-const { createMainWindowOptions, windowBackgroundColor, shouldRemoveApplicationMenu } = require('./windowOptions')
+const { createMainWindowOptions, windowBackgroundColor, shouldRemoveApplicationMenu, createInitialPasswordDialogOptions } = require('./windowOptions')
 if (shouldRemoveApplicationMenu({ isPackaged: app.isPackaged })) { Menu.setApplicationMenu(null) }
 const desktopLogger = getDesktopLogger({ app })
 desktopLogger.hookConsoleAndProcess()
@@ -71,7 +71,7 @@ function showInitialPasswordOnce(dataRoot) { const file = path.join(dataRoot, 'i
   let pw = ''
   try { pw = fs.readFileSync(file, 'utf8').trim() } catch (_) { return }
   if (!pw) return
-  dialog.showMessageBoxSync({ type: 'info', title: 'kkmail 初始登录密码', message: `初始登录密码：${pw}`, detail: '请登录后在「设置 → 修改密码」中更换。更换后此提示不再出现。', }) }
+  dialog.showMessageBoxSync(createInitialPasswordDialogOptions(pw)) }
 function createWindow(url) { appOrigin = new URL(url).origin
   mainWindow = new BrowserWindow(createMainWindowOptions({ platform: process.platform, preloadPath: path.join(__dirname, 'preload.js'), iconPath: path.join(__dirname, 'icon.svg'),
     backgroundColor: windowBackgroundColor(nativeTheme.shouldUseDarkColors), }))

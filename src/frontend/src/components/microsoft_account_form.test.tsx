@@ -241,12 +241,19 @@ it('Microsoft add form initial state shows only email, group, auth button and co
   expect((advanced.querySelector('#account-ms-redirect-uri') as HTMLInputElement).value).toBe('http://localhost:8080')
 })
 
-it('clicking Microsoft auth opens the spec authorize URL and switches to the paste panel', async () => {
+// t116 replacement note: the previous test asserted the 3-line verbose paste
+// walkthrough ('打不开的网址' / '复制浏览器地址栏的完整网址'). Per p123 #32-#34/#39,
+// the start panel drops the redundant Azure intro, advanced Client ID uses the
+// pure label '自定义 Client ID', and the paste panel uses the single concise
+// prompt while dropping the bottom popup-blocked lecture.
+it('t116 AC-002: clicking Microsoft auth opens the spec authorize URL and renders the concise paste panel (#32-#34, #39)', async () => {
   stubMicrosoftShell()
   const open = vi.fn((..._args: unknown[]) => ({ opener: {} }))
   vi.stubGlobal('open', open)
   const { container } = await render(<AccountDialog groups={msGroups} groupsAvailable onClose={vi.fn()} onSaved={vi.fn()} />)
   await changeSelect(container.querySelector('#account-vendor'), 'microsoft')
+  expect(container.textContent).not.toContain('无需注册 Azure 应用')
+  expect(container.querySelector('label[for="account-client-id"] span')?.textContent).toBe('自定义 Client ID')
   await typeInto(container.querySelector('#account-email'), 'me@outlook.com')
   await changeSelect(container.querySelector('#account-group'), 'grp-1')
   await click(Array.from(container.querySelectorAll('button')).find(b => b.textContent === '微软授权登录')!)
@@ -261,9 +268,9 @@ it('clicking Microsoft auth opens the spec authorize URL and switches to the pas
   expect(url.searchParams.get('login_hint')).toBe('me@outlook.com')
   expect(url.searchParams.get('prompt')).toBe('select_account')
   expect(url.searchParams.get('state')).toBeTruthy()
-  // Paste panel: guidance steps + input + actions.
-  expect(container.textContent).toContain('打不开的网址')
-  expect(container.textContent).toContain('复制浏览器地址栏的完整网址')
+  expect(container.textContent).toContain('完成微软授权后，将浏览器跳转后的完整 localhost 网址粘贴到下方：')
+  expect(container.textContent).not.toContain('打不开的网址')
+  expect(container.textContent).not.toContain('若被浏览器拦截，可从历史记录重新打开')
   const input = container.querySelector('#account-ms-redirect-url') as HTMLInputElement
   expect(input).not.toBeNull()
   expect(input.placeholder).toBe('请粘贴地址栏中的完整重定向链接...')

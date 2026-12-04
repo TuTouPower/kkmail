@@ -169,7 +169,10 @@ describe('<ErrorBoundary />', () => {
     expect(clearTimeoutSpy).toHaveBeenCalledWith(timerId)
   })
 
-  it('trims filesystem paths from the stored diagnostic stack and warns the log contains technical details (A354)', async () => {
+  // t116 replacement note: preserves A354 stack-path trimming verification while
+  // replacing the removed technical-disclaimer paragraph check (#46: ErrorBoundary
+  // renders only the error title and action buttons in both full-screen and inline modes).
+  it('t116 AC-003: trims filesystem paths from stored diagnostic stack and renders concise fallback without lecture paragraphs (#46, A354)', async () => {
     clearDiagnosticLogs()
     const { container } = await render(
       <ErrorBoundary>
@@ -177,6 +180,10 @@ describe('<ErrorBoundary />', () => {
       </ErrorBoundary>,
     )
     expect(container.textContent).toContain('页面出错了')
+    expect(container.textContent).toContain('刷新页面')
+    expect(container.textContent).toContain('复制诊断日志')
+    expect(container.textContent).not.toContain('发生了意外错误')
+    expect(container.textContent).not.toContain('技术细节')
     const entry = getDiagnosticLogs().find((e) => e.message === 'crash with path')
     expect(entry).toBeTruthy()
     expect(entry!.stack).not.toContain('/home/alice')
@@ -184,8 +191,17 @@ describe('<ErrorBoundary />', () => {
     expect(entry!.stack).not.toContain('Users\\alice')
     expect(entry!.stack).toContain('Buggy.tsx:12:34')
     expect(entry!.stack).toContain('main.tsx:3:5')
-    // The copy affordance must warn that the log carries technical details.
-    expect(container.textContent).toContain('技术细节')
+    cleanup()
+
+    const { container: inlineContainer } = await render(
+      <ErrorBoundary inline fallbackTitle="模块加载异常">
+        <BuggyComponent shouldThrow />
+      </ErrorBoundary>,
+    )
+    expect(inlineContainer.textContent).toContain('模块加载异常')
+    expect(inlineContainer.textContent).toContain('重试模块')
+    expect(inlineContainer.textContent).not.toContain('该模块发生意外错误')
+    expect(inlineContainer.textContent).not.toContain('技术细节')
   })
 
   it('resets a caught error when resetKey changes', async () => {

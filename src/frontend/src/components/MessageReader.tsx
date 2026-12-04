@@ -223,7 +223,6 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
         <div className="reader-scroll">
           <div data-ui="MR10" className="no-message">
             <strong>未选择邮件</strong>
-            <span>从邮件列表中选择一封邮件以查看内容。</span>
           </div>
         </div>
       </section>) }
@@ -317,7 +316,6 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
               {syncingBody ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
                   <RefreshCw size={18} className="spin" style={{ color: 'var(--primary)' }} />
                   <p style={{ margin: 0, fontWeight: 600, color: 'var(--text)' }}>正在提交正文同步任务…</p>
-                  <p style={{ margin: 0, fontSize: 12 }}>任务提交后由后台归档 Worker 拉取完整原文。</p>
                 </div>) : syncError ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
                   <p style={{ margin: 0, fontWeight: 600, color: 'var(--red)' }}>{syncError}</p>
                   <button type="button" onClick={handleSyncBody} style={{ marginTop: 4, padding: '4px 12px', borderRadius: 6, border: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--text)', cursor: 'pointer', fontSize: 12, }} >
@@ -325,28 +323,24 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
                   </button>
                 </div>) : archiveHasError ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
                   <p role="alert" style={{ margin: 0, fontWeight: 600, color: 'var(--red)' }}>正文同步失败</p>
-                  <p style={{ margin: 0, fontSize: 12 }}>后台未能完成正文归档，可重新提交任务。</p>
                   <button type="button" onClick={handleSyncBody} style={{ marginTop: 4, padding: '4px 12px', borderRadius: 6, border: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--text)', cursor: 'pointer', fontSize: 12, }} >
                     立即重试同步
                   </button>
                 </div>) : archivePaused ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
                   <p style={{ margin: 0, fontWeight: 600 }}>正文同步因存储配额暂停</p>
-                  <p style={{ margin: 0, fontSize: 12 }}>释放存储空间后，后台任务会继续处理。</p>
                 </div>) : syncQueued || archiveProcessing || archiveState === 'archive_pending' ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
                   <RefreshCw size={18} className="spin" style={{ color: 'var(--primary)' }} />
                   <p style={{ margin: 0, fontWeight: 600, color: 'var(--text)' }}>
                     {archiveProcessing ? '后台正在同步邮件正文…' : '正文同步任务已排队'}
                   </p>
-                  <p style={{ margin: 0, fontSize: 12 }}>后台归档 Worker 将拉取并保存完整原文。</p>
                 </div>) : isPendingArchive ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
-                  <p style={{ margin: '0 0 8px 0', fontWeight: 600 }}>邮件正文尚未完成同步</p>
-                  <p style={{ margin: '0 0 12px 0', fontSize: 12 }}>该邮件目前仅同步了元数据摘要。后台归档任务将自动排队拉取完整原文。</p>
+                  <p style={{ margin: 0, fontWeight: 600 }}>邮件正文尚未完成同步</p>
                   <button type="button" onClick={handleSyncBody} style={{ padding: '4px 12px', borderRadius: 6, border: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--text)', cursor: 'pointer', fontSize: 12, }} >
                     立即拉取正文
                   </button>
                 </div>) : (<p style={{ margin: 0, fontWeight: 600 }}>邮件正文尚未完成同步</p>)}
             </div>) : html ? (<>
-              {!loadRemoteImages && preparedMailHtml && hasRemoteImages(preparedMailHtml.sanitizedHtml) && (<div data-ui="MR12" className="remote-image-notice" role="status" title="为保护隐私（防追踪），远程图片默认不加载；它们可能包含追踪像素。" aria-label="远程图片已拦截；为保护隐私（防追踪），远程图片默认不加载，它们可能包含追踪像素。">
+              {!loadRemoteImages && preparedMailHtml && hasRemoteImages(preparedMailHtml.sanitizedHtml) && (<div data-ui="MR12" className="remote-image-notice" role="status" aria-label="远程图片已拦截">
                   <span className="remote-image-notice-label">远程图片已拦截</span>
                   <span data-ui="MR13" className="remote-image-split">
                     <button type="button" className="remote-image-main" disabled={allowingImages} onClick={handleAllowMessageImages} >加载图片</button>

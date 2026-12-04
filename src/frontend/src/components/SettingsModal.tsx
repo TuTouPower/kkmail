@@ -448,13 +448,13 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
                   <button className="settings-switch" type="button" role="switch" aria-checked={account.sync_enabled !== false} aria-label={`${account.sync_enabled === false ? '启用' : '暂停'}同步 ${account.email}`} disabled={pendingAccounts} onClick={() => void toggleSyncPreference(account)}><span /></button>
                   <div className="settings-row-actions"><button type="button" className="settings-icon-button" title="编辑账户" aria-label={`编辑账户 ${account.email}`} disabled={pendingAccounts} onClick={() => { setAddOpen(false); setEditingAccount(account) }}><Pencil size={14} /></button><button type="button" className="settings-icon-button" title="立即同步" aria-label={`同步 ${account.email}`} disabled={pendingAccounts || account.sync_enabled === false} onClick={() => void syncAccountNow(account)}><RefreshCw size={14} className={syncingAccountIds.has(account.id) ? 'spin' : ''} /></button><button type="button" className="settings-icon-button is-danger" aria-label={`删除账户 ${account.email}`} title="删除账户" disabled={pendingAccounts} onClick={() => void deleteAccount(account)}><Trash2 size={14} /><span className="settings-sr-only">删除</span></button></div>
                 </div>)}
-                {!accountsQuery.isPending && !accountsQuery.isError && !filtered.length && <div className="settings-empty"><Inbox size={26} /><strong>{accounts.length ? '没有匹配的账户' : '还没有添加账户'}</strong><span>{accounts.length ? '调整搜索词或筛选条件。' : '添加邮箱后，即可在此管理同步与分组。'}</span></div>}
+                {!accountsQuery.isPending && !accountsQuery.isError && !filtered.length && <div className="settings-empty"><Inbox size={26} /><strong>{accounts.length ? '没有匹配的账户' : '还没有添加账户'}</strong></div>}
               </div>
             </div>
           </>}
           {section === 'groups' && <>
-            <div className="settings-section-head"><div><h1>分组管理</h1><p>按用途整理账户；删除分组会保留账户与邮件。</p></div><button data-ui="ST13" className="settings-button is-primary" type="button" onClick={() => groupInputRef.current?.focus()}><Plus size={15} />新建分组</button></div>
-            <button className="settings-ungrouped" type="button" onClick={() => showGroupAccounts('ungrouped')}><Folder size={21} /><span><strong>未分组账户</strong><small>查看账户并整理所属分组</small></span><b>{accountsQuery.isSuccess ? accounts.filter(a => !a.group_id).length : '—'} 个</b></button>
+            <div className="settings-section-head"><div><h1>分组管理</h1></div><button data-ui="ST13" className="settings-button is-primary" type="button" onClick={() => groupInputRef.current?.focus()}><Plus size={15} />新建分组</button></div>
+            <button className="settings-ungrouped" type="button" onClick={() => showGroupAccounts('ungrouped')}><Folder size={21} /><span><strong>未分组账户</strong></span><b>{accountsQuery.isSuccess ? accounts.filter(a => !a.group_id).length : '—'} 个</b></button>
             <label className="settings-search"><Search size={15} /><input type="search" aria-label="搜索分组" placeholder="搜索分组名称" value={groupSearch} onChange={event => setGroupSearch(event.target.value)} /></label>
             <Status value={feedback.groups} />
             {groupsQuery.isError && <div className="settings-feedback is-error" role="alert">加载分组失败：{errorMessage(groupsQuery.error)} <button className="settings-text-button" type="button" onClick={() => void groupsQuery.refetch()}>重试</button></div>}
@@ -473,7 +473,7 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
                     setEditingGroup(null)
                   }, '分组名称已更新')
                 }}><input aria-label="分组名称" value={rename} onChange={event => setRename(event.target.value)} required maxLength={128} autoFocus disabled={pendingGroups} /><button className="settings-button" disabled={pendingGroups} type="submit">保存名称</button><button className="settings-text-button" type="button" disabled={pendingGroups} onClick={() => setEditingGroup(null)}>取消</button></form> : <>
-                  <span className="settings-group-copy"><strong>{group.name}（{group.account_count || 0}）</strong><small>{group.account_count ? '点击账户数量查看成员' : '空分组，可移入账户'}</small></span>
+                  <span className="settings-group-copy"><strong>{group.name}（{group.account_count || 0}）</strong></span>
                   <button className="settings-count" type="button" onClick={() => showGroupAccounts(group.id)} aria-label={`查看 ${group.name} 的账户`}>{group.account_count || 0} 个账户</button>
                   <button className="settings-icon-button" type="button" aria-label={`重命名 ${group.name}`} disabled={pendingGroups} onClick={() => { setEditingGroup(group.id); setRename(group.name) }}><Pencil size={15} /></button>
                   <button className="settings-icon-button is-danger" type="button" aria-label={`删除分组 ${group.name}`} disabled={pendingGroups} onClick={() => {
@@ -492,7 +492,7 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
                   }}><Trash2 size={15} /><span className="settings-sr-only">删除</span></button>
                 </>}
               </div>)}
-              {groupsQuery.isSuccess && !groups.length && <div className="settings-empty">还没有创建分组，账户可以直接保持未分组。</div>}
+              {groupsQuery.isSuccess && !groups.length && <div className="settings-empty">暂无分组</div>}
               {groups.length > 0 && !groups.some(group => group.name.toLowerCase().includes(groupSearch.trim().toLowerCase())) && <div className="settings-empty">没有匹配的分组</div>}
             </div>
             <form className="settings-group-editor settings-card" onSubmit={event => {
@@ -502,17 +502,16 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
             }}><label className="settings-field"><span>新分组名称</span><input ref={groupInputRef} value={groupName} onChange={event => setGroupName(event.target.value)} placeholder="新分组名" maxLength={128} required disabled={pendingGroups} /></label><button type="submit" className="settings-button is-primary" disabled={pendingGroups}>创建</button></form>
           </>}
           {section === 'general' && <>
-            <div className="settings-section-head"><div><h1>通用</h1><p>管理外观、时间与同步设置，以及登录安全。</p></div></div>
-            <section className="settings-card"><h2>外观</h2><p>外观偏好仅应用于当前浏览器或桌面客户端。</p>
+            <div className="settings-section-head"><div><h1>通用</h1></div></div>
+            <section className="settings-card"><h2>外观</h2>
               <div className="settings-theme-grid" data-ui="ST06">{([
-                ['light', '亮色', '清爽明亮', Sun], ['dark', '深色', '适合低光环境', Moon], ['system', '跟随系统', '匹配系统外观', Monitor],
-              ] as const).map(([value, label, description, Icon]) => <button key={value} type="button" className={`settings-theme-card${theme === value ? ' is-active' : ''}`} aria-pressed={theme === value} aria-label={label} onClick={() => setTheme(value)}><span className={`settings-theme-preview theme-${value}`} aria-hidden="true"><i /><span><b /><b /><b /></span></span><span className="settings-theme-label"><Icon size={15} />{label}{theme === value && <Check size={15} />}</span><small>{description}</small></button>)}</div>
-              <div className="settings-control-row"><div><strong>账号图标</strong><small>选择侧栏与账户列表中的标识方式</small></div><div className="settings-segmented" data-ui="ST07">{([['none', '不展示'], ['brand', '品牌图标'], ['initials', '首字母']] as const).map(([mode, label]) => <button type="button" key={mode} aria-pressed={accountIconMode === mode} onClick={() => setAccountIconMode(mode)}>{label}</button>)}</div></div>
-              <div className="settings-control-row"><div><strong>邮件正文深色渲染</strong><small>深色模式下浅色 HTML 邮件的正文展示偏好</small></div><div className="settings-segmented">{([['smart', '智能深色'], ['original', '保留原色纸张']] as const).map(([mode, label]) => <button type="button" key={mode} aria-pressed={mailBodyDarkMode === mode} onClick={() => setMailBodyDarkMode(mode)}>{label}</button>)}</div></div>
+                ['light', '亮色', Sun], ['dark', '深色', Moon], ['system', '跟随系统', Monitor],
+              ] as const).map(([value, label, Icon]) => <button key={value} type="button" className={`settings-theme-card${theme === value ? ' is-active' : ''}`} aria-pressed={theme === value} aria-label={label} onClick={() => setTheme(value)}><span className={`settings-theme-preview theme-${value}`} aria-hidden="true"><i /><span><b /><b /><b /></span></span><span className="settings-theme-label"><Icon size={15} />{label}{theme === value && <Check size={15} />}</span></button>)}</div>
+              <div className="settings-control-row"><div><strong>账号图标</strong></div><div className="settings-segmented" data-ui="ST07">{([['none', '不展示'], ['brand', '品牌图标'], ['initials', '首字母']] as const).map(([mode, label]) => <button type="button" key={mode} aria-pressed={accountIconMode === mode} onClick={() => setAccountIconMode(mode)}>{label}</button>)}</div></div>
+              <div className="settings-control-row"><div><strong>邮件正文深色渲染</strong></div><div className="settings-segmented">{([['smart', '智能深色'], ['original', '保留原色纸张']] as const).map(([mode, label]) => <button type="button" key={mode} aria-pressed={mailBodyDarkMode === mode} onClick={() => setMailBodyDarkMode(mode)}>{label}</button>)}</div></div>
             </section>
             <section className="settings-card">
               <h2>远程图片放行</h2>
-              <p>已允许自动加载远程图片的发件人白名单（跨全部收件账号生效）。</p>
               {allowedSendersQuery.isPending ? (
                 <div className="settings-empty">正在加载发件人白名单…</div>
               ) : allowedSendersQuery.isError ? (
@@ -521,16 +520,13 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
                   <button className="settings-text-button" type="button" onClick={() => void allowedSendersQuery.refetch()}>重试</button>
                 </div>
               ) : allowedSenders.length === 0 ? (
-                <div className="settings-empty">暂无已放行的发件人。可在阅读邮件时通过「加载图片」旁菜单中的「始终加载此发件人的图片」添加。</div>
+                <div className="settings-empty">暂无已放行的发件人</div>
               ) : (
                 <div className="settings-sender-allowlist" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {allowedSenders.map((s) => (
                     <div key={s.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', border: '1px solid var(--line)', borderRadius: 6, background: 'var(--surface-2)', }} >
                       <div style={{ display: 'flex', flexDirection: 'column' }}>
                         <strong style={{ fontSize: 13 }}>{s.from_address}</strong>
-                        <small style={{ color: 'var(--muted)', fontSize: 11 }}>
-                          已放行
-                        </small>
                       </div>
                       <button type="button" className="settings-button is-danger" style={{ fontSize: 12, padding: '4px 8px' }} aria-label={`移除 ${s.from_address} 放行`} disabled={pendingAllowedSenders} onClick={() => void handleRemoveSender(s.id, s.from_address)} >
                         移除
@@ -541,11 +537,11 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
               )}
               <Status value={feedback.allowedSenders} />
             </section>
-            <section className="settings-card"><h2>元素序号浮层</h2><p>展示界面元素唯一编号，便于定位与反馈。</p>
-              <div className="settings-control-row"><div><strong>启用元素序号浮层</strong><small>是否允许通过快捷键唤出元素序号覆盖层</small></div><button type="button" className={`settings-switch${uiReferenceEnabled ? ' is-active' : ''}`} aria-pressed={uiReferenceEnabled} aria-label="启用元素序号浮层" onClick={() => setUiReferenceEnabled(!uiReferenceEnabled)}><span /></button></div>
-              <div className="settings-control-row"><div><strong>唤出快捷键</strong><small>当前快捷键：{formatShortcut(uiReferenceShortcut || getDefaultShortcut())}</small></div>{uiReferenceShortcut && <button type="button" className="settings-button" onClick={() => setUiReferenceShortcut(null)}>恢复默认</button>}</div>
+            <section className="settings-card"><h2>元素序号浮层</h2>
+              <div className="settings-control-row"><div><strong>启用元素序号浮层</strong></div><button type="button" className={`settings-switch${uiReferenceEnabled ? ' is-active' : ''}`} aria-pressed={uiReferenceEnabled} aria-label="启用元素序号浮层" onClick={() => setUiReferenceEnabled(!uiReferenceEnabled)}><span /></button></div>
+              <div className="settings-control-row"><div><strong>唤出快捷键</strong></div><div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><span style={{ fontSize: 12, color: 'var(--muted)' }}>{formatShortcut(uiReferenceShortcut || getDefaultShortcut())}</span>{uiReferenceShortcut && <button type="button" className="settings-button" onClick={() => setUiReferenceShortcut(null)}>恢复默认</button>}</div></div>
             </section>
-            <section className="settings-card" data-ui="ST08"><h2>时间与同步</h2><p>保存到服务端，应用于当前实例。</p>
+            <section className="settings-card" data-ui="ST08"><h2>时间与同步</h2>
               {settingsQuery.isError && <div className="settings-feedback is-error" role="alert">加载设置失败：{errorMessage(settingsQuery.error)} <button className="settings-text-button" type="button" onClick={() => void settingsQuery.refetch()}>重试</button></div>}
               <form onSubmit={event => {
                 event.preventDefault()
@@ -557,10 +553,10 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
                 const timeoutPatch = patch.mail_fetch_timeout_seconds
                 if (timeoutPatch !== undefined && (!Number.isFinite(Number(timeoutPatch)) || Number(timeoutPatch) <= 0)) { report('general', '拉信超时必须为正数', true); return }
                 void run('general', '保存设置', async () => { const res = await api.updateSettings(patch); qc.setQueryData(queryKeys.settings, { settings: res.settings, translationApiKeyConfigured: Boolean(res.translation_api_key_configured) }); await qc.invalidateQueries({ queryKey: queryKeys.settings }); setGeneralDraft({}) }, '设置已保存')
-              }}><fieldset disabled={pendingGeneral || !settingsQuery.isSuccess}><div className="settings-fields"><label className="settings-field" htmlFor="settings-timezone"><span>时区</span><Combobox id="settings-timezone" value={timezone} onChange={value => setGeneralDraft(current => ({ ...current, app_timezone: value }))} placeholder="Asia/Shanghai" options={['Asia/Shanghai', 'Asia/Tokyo', 'America/New_York', 'Europe/London', 'UTC'].map(value => ({ value, label: '' }))} /><small>使用 IANA 时区名称</small></label><label className="settings-field" htmlFor="settings-timeout"><span>拉信超时（秒）</span><input id="settings-timeout" type="number" step="any" value={timeoutSeconds} onChange={event => setGeneralDraft(current => ({ ...current, mail_fetch_timeout_seconds: event.target.value }))} placeholder="30" /><small>单次网络请求的等待上限（未设置时默认 30 秒）</small></label></div><button className="settings-button is-primary" type="submit">保存</button></fieldset></form><Status value={feedback.general} />
+              }}><fieldset disabled={pendingGeneral || !settingsQuery.isSuccess}><div className="settings-fields"><label className="settings-field" htmlFor="settings-timezone"><span>时区</span><Combobox id="settings-timezone" value={timezone} onChange={value => setGeneralDraft(current => ({ ...current, app_timezone: value }))} placeholder="Asia/Shanghai" options={['Asia/Shanghai', 'Asia/Tokyo', 'America/New_York', 'Europe/London', 'UTC'].map(value => ({ value, label: '' }))} /></label><label className="settings-field" htmlFor="settings-timeout"><span>拉信超时（秒）</span><input id="settings-timeout" type="number" step="any" value={timeoutSeconds} onChange={event => setGeneralDraft(current => ({ ...current, mail_fetch_timeout_seconds: event.target.value }))} placeholder="30" /></label></div><button className="settings-button is-primary" type="submit">保存</button></fieldset></form><Status value={feedback.general} />
             </section>
-            <section className="settings-card" data-ui="ST17"><h2>翻译服务</h2><p>邮件正文翻译优先使用浏览器内置能力；下方服务端翻译仅在浏览器不可用时作为回退。目标语言固定为简体中文（API 返回 zh-CN）。API 密钥经服务端加密存储且不回显。</p>
-              <div className="settings-control-row"><div><strong>测试浏览器翻译</strong><small>仅验证 en→zh 样例；阅读页会按正文实际检测语言翻译，不可用时回退服务端</small></div><button type="button" className="settings-button" data-ui="ST18" disabled={translationChecking} onClick={runTranslationCheck}>{translationChecking ? '测试中…' : '测试浏览器翻译'}</button></div>
+            <section className="settings-card" data-ui="ST17"><h2>翻译服务</h2>
+              <div className="settings-control-row"><div><strong>测试浏览器翻译</strong></div><button type="button" className="settings-button" data-ui="ST18" disabled={translationChecking} onClick={runTranslationCheck}>{translationChecking ? '测试中…' : '测试浏览器翻译'}</button></div>
               {translationCheck && (
                 <div className={`settings-feedback${translationCheck.supported ? '' : ' is-error'}`} role={translationCheck.supported ? 'status' : 'alert'}>
                   {translationCheck.message}
@@ -598,22 +594,22 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
                   setTranslationApiKeyDraft('')
                 }, '翻译设置已保存')
               }}><fieldset disabled={pendingTranslation || !settingsQuery.isSuccess}><div className="settings-fields">
-                <div className="settings-field"><span>启用服务端翻译</span><Select value={translation.enabled} onChange={value => setTranslationDraft(current => ({ ...current, translation_enabled: value }))} options={[{ value: '0', label: '关闭' }, { value: '1', label: '启用' }]} ariaLabel="启用服务端翻译" /><small>浏览器翻译不可用时的回退；保持关闭则仅使用浏览器翻译</small></div>
+                <div className="settings-field"><span>启用服务端翻译</span><Select value={translation.enabled} onChange={value => setTranslationDraft(current => ({ ...current, translation_enabled: value }))} options={[{ value: '0', label: '关闭' }, { value: '1', label: '启用' }]} ariaLabel="启用服务端翻译" /></div>
                 <div className="settings-field"><span>允许私有/回环端点</span><Select value={translation.allowPrivateHosts} onChange={value => setTranslationDraft(current => ({ ...current, translation_allow_private_hosts: value }))} options={[{ value: '0', label: '关闭' }, { value: '1', label: '允许' }]} ariaLabel="允许私有/回环端点" /></div>
-                <label className="settings-field"><span>服务端点</span><input type="url" value={translation.endpoint} onChange={event => setTranslationDraft(current => ({ ...current, translation_endpoint: event.target.value }))} placeholder="https://api.example.com" /><small>支持 OpenAI 兼容服务根地址、/v1 或完整 /chat/completions 地址</small></label>
+                <label className="settings-field"><span>服务端点</span><input type="url" value={translation.endpoint} onChange={event => setTranslationDraft(current => ({ ...current, translation_endpoint: event.target.value }))} placeholder="https://api.example.com" /></label>
                 <label className="settings-field"><span>模型</span><input value={translation.model} onChange={event => setTranslationDraft(current => ({ ...current, translation_model: event.target.value }))} placeholder="gpt-4o-mini" /></label>
                 <label className="settings-field"><span>API 密钥{translationApiKeyConfigured ? '（已保存密钥）' : ''}</span><input type="password" autoComplete="new-password" value={translationApiKeyDraft} onChange={event => setTranslationApiKeyDraft(event.target.value)} placeholder={translationApiKeyConfigured ? '留空保持不变' : ''} /></label>
-                <label className="settings-field"><span>单批字符上限</span><input type="number" step="1" min="1" max="2000000" value={translation.maxChars} onChange={event => setTranslationDraft(current => ({ ...current, translation_max_chars: event.target.value }))} /><small>按 Unicode 码点计量，前端据此自动分块</small></label>
-                <label className="settings-field"><span>超时（秒）</span><input type="number" step="any" min="1" max="600" value={translation.timeoutS} onChange={event => setTranslationDraft(current => ({ ...current, translation_timeout_s: event.target.value }))} /><small>服务端单批上游时限；客户端会额外等待 5 秒再判定超时</small></label>
+                <label className="settings-field"><span>单批字符上限</span><input type="number" step="1" min="1" max="2000000" value={translation.maxChars} onChange={event => setTranslationDraft(current => ({ ...current, translation_max_chars: event.target.value }))} /></label>
+                <label className="settings-field"><span>超时（秒）</span><input type="number" step="any" min="1" max="600" value={translation.timeoutS} onChange={event => setTranslationDraft(current => ({ ...current, translation_timeout_s: event.target.value }))} /></label>
               </div><div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><button className="settings-button is-primary" type="submit">保存</button>{translationApiKeyConfigured && <button className="settings-button is-danger" type="button" onClick={() => { if (!confirmAction('确认清除已保存的翻译 API 密钥？')) return; void run('translation', '清除翻译密钥', async () => { const res = await api.updateSettings({}, { clearTranslationApiKey: true }); qc.setQueryData(queryKeys.settings, { settings: res.settings, translationApiKeyConfigured: Boolean(res.translation_api_key_configured) }); await qc.invalidateQueries({ queryKey: queryKeys.settings }); setTranslationApiKeyDraft('') }, '翻译密钥已清除') }}>清除密钥</button>}</div></fieldset></form><Status value={feedback.translation} />
             </section>
-            <section className="settings-card"><h2>登录安全</h2><p>修改应用登录密码，不会修改邮箱服务商密码。</p>
+            <section className="settings-card"><h2>登录安全</h2>
               <form data-ui="ST09" onSubmit={event => {
                 event.preventDefault()
                 if (newPassword !== confirmPassword) { report('password', '两次输入的新密码不一致', true); return }
                 void run('password', '修改密码', async () => { await api.changePassword(currentPassword, newPassword); setCurrentPassword(''); setNewPassword(''); setConfirmPassword('') }, '密码已更新')
               }}><fieldset disabled={pendingPassword}><div className="settings-fields settings-password-fields"><label className="settings-field" htmlFor="current-password"><span>当前密码</span><input id="current-password" name="current-password" type="password" autoComplete="current-password" value={currentPassword} onChange={event => setCurrentPassword(event.target.value)} required /></label><label className="settings-field" htmlFor="new-password"><span>新密码</span><input id="new-password" name="new-password" type="password" autoComplete="new-password" minLength={8} value={newPassword} onChange={event => setNewPassword(event.target.value)} placeholder="至少 8 位" required /></label><label className="settings-field" htmlFor="confirm-password"><span>确认新密码</span><input id="confirm-password" name="confirm-password" type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} required /></label></div><button className="settings-button is-primary" type="submit">更新密码</button></fieldset></form><Status value={feedback.password} />
-              <div className="settings-control-row"><div><strong>退出登录</strong><small>退出当前浏览器或桌面客户端会话</small></div><button data-ui="ST16" id="logout-button" type="button" className="settings-button is-danger" disabled={pendingPassword} onClick={() => void run('password', '退出登录', async () => { await api.logout(); qc.clear() })}>退出登录</button></div>
+              <div className="settings-control-row"><div><strong>退出登录</strong></div><button data-ui="ST16" id="logout-button" type="button" className="settings-button is-danger" disabled={pendingPassword} onClick={() => void run('password', '退出登录', async () => { await api.logout(); qc.clear() })}>退出登录</button></div>
             </section>
           </>}
         </div>

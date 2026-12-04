@@ -52,3 +52,15 @@ def test_callback_nonce_is_fresh_per_response(monkeypatch):
         assert match
         nonces.add(match.group(1))
     assert len(nonces) == 3
+
+
+def test_t116_callback_html_uses_concise_return_copy(monkeypatch):
+    monkeypatch.setattr(
+        routes,
+        "complete_oauth_callback",
+        lambda *_args, **_kwargs: (True, 200, "授权已通过"),
+    )
+    response = TestClient(app).get("/api/accounts/oauth/callback/microsoft?state=s&code=c")
+    assert response.status_code == 200
+    assert "<p>可关闭此页面并返回 kkmail。</p>" in response.text
+    assert "若此窗口来自桌面端或弹窗" not in response.text

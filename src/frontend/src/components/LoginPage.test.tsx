@@ -12,24 +12,30 @@ describe('<LoginPage />', () => {
     vi.unstubAllGlobals()
   })
 
-  it('renders web password hint using MAIL_CORE_LOGIN_PASSWORD without LOGIN_PASSWORD', async () => {
-    // Standard web environment
+  // t116 replacement note: the previous two tests asserted the removed login
+  // subtitle ('多账号邮箱 · mail-core', #40) and bottom environment/env-var hint
+  // ('MAIL_CORE_LOGIN_PASSWORD' / '初始密码对话框', #41). Per user approval on p123,
+  // LoginPage renders only the brand title, password field, and submit button
+  // across both web and desktop shells.
+  it('t116 AC-003: renders clean login form without mail-core subtitle or environment hints in web and desktop modes (#40, #41)', async () => {
     delete (window as unknown as { kkmailDesktop?: unknown }).kkmailDesktop
+    const { container: webContainer } = await render(<LoginPage onSuccess={() => {}} />)
+    const webText = webContainer.textContent || ''
+    expect(webContainer.querySelector('[data-ui="LG01"]')?.textContent).toBe('kkmail')
+    expect(webText).toContain('登录密码')
+    expect(webText).not.toContain('mail-core')
+    expect(webText).not.toContain('多账号邮箱')
+    expect(webText).not.toContain('MAIL_CORE_LOGIN_PASSWORD')
+    expect(webText).not.toContain('初始密码对话框')
+    cleanup()
 
-    const { container } = await render(<LoginPage onSuccess={() => {}} />)
-    const text = container.textContent || ''
-    expect(text).toContain('MAIL_CORE_LOGIN_PASSWORD')
-    expect(text).toContain('MAIL_CORE_LOGIN_PASSWORD_HASH')
-    expect(text).not.toContain('/ LOGIN_PASSWORD')
-  })
-
-  it('renders desktop password hint when kkmailDesktop is available', async () => {
-    // Desktop environment
     ;(window as unknown as { kkmailDesktop?: unknown }).kkmailDesktop = { platform: 'darwin' }
-
-    const { container } = await render(<LoginPage onSuccess={() => {}} />)
-    const text = container.textContent || ''
-    expect(text).toContain('初始密码对话框')
+    const { container: desktopContainer } = await render(<LoginPage onSuccess={() => {}} />)
+    const desktopText = desktopContainer.textContent || ''
+    expect(desktopContainer.querySelector('[data-ui="LG01"]')?.textContent).toBe('kkmail')
+    expect(desktopText).not.toContain('mail-core')
+    expect(desktopText).not.toContain('初始密码对话框')
+    expect(desktopText).not.toContain('MAIL_CORE_LOGIN_PASSWORD')
   })
 
   it('submits the entered password and calls onSuccess after api.login resolves', async () => {
