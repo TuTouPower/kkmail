@@ -30,11 +30,11 @@
 
 <!-- /规范 -->
 
-- [ ] AC-001：在「设置 → 通用 → 翻译服务」密码框输入 API Key 并保存后，密钥经加密存储且不写入 `app_settings` 明文表；`GET /api/settings` 与 `PUT /api/settings` 响应返回 `translation_api_key_configured: true`，响应体任意字段均不包含所填密钥原文。
-- [ ] AC-002：已保存翻译密钥后，仅修改翻译模型、超时或字符上限并保持密码框为空保存时，原有密钥保持有效不被清空；输入新密钥保存后覆盖旧密钥；点击清除密钥并确认保存后，`translation_api_key_configured` 变为 `false` 且加密存储记录被移除。
-- [ ] AC-003：`PUT /api/settings` 传入旧键 `translation_credential_ref` 或在公开 `settings` 字典内夹带任何密钥键时返回 HTTP 400 拒绝且零落库；环境变量 `MAIL_CORE_TRANSLATION_API_KEY` / `MAIL_CORE_TRANSLATION_API_KEY_REF` 不再被读取或生效；升级迁移清除存量 `app_settings` 中的 `translation_credential_ref` 行。
-- [ ] AC-004：启用服务端翻译并通过界面保存有效端点、模型与 API Key 后，翻译请求携带该 Bearer Key 正常完成翻译；未保存密钥或清除密钥后发起翻译返回 HTTP 503 未配置提示且不发起任何上游网络请求；上游报错时日志与响应绝不泄露密钥原文。
-- [ ] AC-005：OpenAPI 导出与前端 schema 生成零漂移，后端完整 PG 套件、前端单测/类型检查/构建与快速 E2E 门禁全部通过。
+- [x] AC-001：在「设置 → 通用 → 翻译服务」密码框输入 API Key 并保存后，密钥经加密存储且不写入 `app_settings` 明文表；`GET /api/settings` 与 `PUT /api/settings` 响应返回 `translation_api_key_configured: true`，响应体任意字段均不包含所填密钥原文。
+- [x] AC-002：已保存翻译密钥后，仅修改翻译模型、超时或字符上限并保持密码框为空保存时，原有密钥保持有效不被清空；输入新密钥保存后覆盖旧密钥；点击清除密钥并确认保存后，`translation_api_key_configured` 变为 `false` 且加密存储记录被移除。
+- [x] AC-003：`PUT /api/settings` 传入旧键 `translation_credential_ref` 或在公开 `settings` 字典内夹带任何密钥键时返回 HTTP 400 拒绝且零落库；环境变量 `MAIL_CORE_TRANSLATION_API_KEY` / `MAIL_CORE_TRANSLATION_API_KEY_REF` 不再被读取或生效；升级迁移清除存量 `app_settings` 中的 `translation_credential_ref` 行。
+- [x] AC-004：启用服务端翻译并通过界面保存有效端点、模型与 API Key 后，翻译请求携带该 Bearer Key 正常完成翻译；未保存密钥或清除密钥后发起翻译返回 HTTP 503 未配置提示且不发起任何上游网络请求；上游报错时日志与响应绝不泄露密钥原文。
+- [x] AC-005：OpenAPI 导出与前端 schema 生成零漂移，后端完整 PG 套件、前端单测/类型检查/构建与快速 E2E 门禁全部通过。
 
 ### 可测试性声明
 

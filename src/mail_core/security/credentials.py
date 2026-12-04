@@ -43,13 +43,15 @@ class DbCredentialStore:
     def _key(self, version: int) -> bytes:
         from cryptography.hazmat.primitives import hashes; from cryptography.hazmat.primitives.kdf.hkdf import HKDF
         return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=_CRED_HKDF_INFO).derive(self._ring().get(version))
-    def get_secret(self, credential_ref: str) -> str:
+    def get_secret(self, credential_ref: str, *, session: Any=None) -> str:
         from cryptography.exceptions import InvalidTag; from cryptography.hazmat.primitives.ciphers.aead import AESGCM; from mail_core.mail.storage.models import CredentialSecret
-        with self._sessions()() as session:
-            row = session.get(CredentialSecret, credential_ref)
+        def _read(s: Any) -> str:
+            row = s.get(CredentialSecret, credential_ref)
             if row is None: raise KeyError(f'unknown credential_ref {credential_ref!r}')
             try: pt = AESGCM(self._key(row.key_version)).decrypt(row.nonce, row.ciphertext, credential_ref.encode()); return pt.decode()
             except (InvalidTag, UnicodeDecodeError) as exc: raise CredentialCorruptError(f'stored credential for {credential_ref!r} is corrupt or undecryptable') from exc
+        if session is not None: return _read(session)
+        with self._sessions()() as s: return _read(s)
     def put_secret(self, credential_ref: str, secret: str, *, session: Any=None) -> None:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM; from mail_core.mail.storage.models import CredentialSecret
         version = self._ring().active_version; nonce = os.urandom(12); ct = AESGCM(self._key(version)).encrypt(nonce, secret.encode(), credential_ref.encode())
@@ -78,7 +80,7 @@ class DictCredentialStore:
     def __init__(self, mapping: dict[str, str] | None=None) -> None: self._mapping = dict(mapping or {})
     def put(self, credential_ref: str, secret: str) -> None: self.put_secret(credential_ref, secret)
     def put_secret(self, credential_ref: str, secret: str, *, session: Any=None) -> None: self._mapping[credential_ref] = secret
-    def get_secret(self, credential_ref: str) -> str:
+    def get_secret(self, credential_ref: str, *, session: Any=None) -> str:
         try: return self._mapping[credential_ref]
         except KeyError as exc: raise KeyError(f'unknown credential_ref {credential_ref!r}') from exc
     def delete_secret(self, credential_ref: str, *, session: Any=None) -> None: self._mapping.pop(credential_ref, None)
@@ -105,12 +107,16 @@ class CompositeCredentialStore:
     def __init__(self, *, env: EnvCredentialStore | None=None, keyring: KeyringCredentialStore | None=None, db: CredentialStore | None=None) -> None:
         self.env = env or EnvCredentialStore(); self.keyring = keyring or KeyringCredentialStore(); self.db = db or DbCredentialStore()
         stores = {id(store): store for store in (self.env, self.keyring, self.db)}
-        self._session_keyword_support = {store_id: {operation: _may_accept_keyword(getattr(store, operation), 'session') for operation in ('put_secret', 'delete_secret')} for store_id, store in stores.items()}
+        self._session_keyword_support = {store_id: {operation: _may_accept_keyword(getattr(store, operation), 'session') for operation in ('get_secret', 'put_secret', 'delete_secret')} for store_id, store in stores.items()}
     def _pick(self, credential_ref: str) -> CredentialStore:
         if credential_ref.startswith('env:'): return self.env
         if credential_ref.startswith('keyring:'): return self.keyring
         return self.db
-    def get_secret(self, credential_ref: str) -> str: return self._pick(credential_ref).get_secret(credential_ref)
+    def get_secret(self, credential_ref: str, *, session: Any=None) -> str:
+        target = self._pick(credential_ref)
+        if session is not None and self._session_keyword_support[id(target)]['get_secret']:
+            return target.get_secret(credential_ref, session=session)
+        return target.get_secret(credential_ref)
     def put_secret(self, credential_ref: str, secret: str, *, session: Any=None) -> None:
         target = self._pick(credential_ref)
         if self._session_keyword_support[id(target)]['put_secret']:

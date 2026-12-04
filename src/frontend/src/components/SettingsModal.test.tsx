@@ -1455,5 +1455,94 @@ describe('<SettingsModal /> per-scope pending gate (A125)', () => {
     expect(allowPrivateSelect.getAttribute('data-select-value')).toBe('1')
     failSenderRemove = false
   })
+
+  it('t115 AC-001/002/003: uses password input for translation API key, preserves stored key when blank, updates and clears without echoing', async () => {
+    let savedSettings: Record<string, string> = {
+      app_timezone: 'Asia/Shanghai',
+      mail_fetch_timeout_seconds: '30',
+      translation_enabled: '1',
+      translation_allow_private_hosts: '0',
+      translation_endpoint: 'https://api.example.com/v1/chat/completions',
+      translation_model: 'gpt-4o-mini',
+    }
+    let storedSecret = ''
+    const putPayloads: Array<Record<string, unknown>> = []
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+      const u = String(url)
+      if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
+      if (u.startsWith('/api/accounts')) return json({ accounts: [], total: 0, limit: 200, offset: 0, has_more: false })
+      if (u === '/api/groups') return json({ groups: [] })
+      if (u === '/api/mail/senders/allowed-remote-images') return json([])
+      if (u === '/api/settings') {
+        if (init.method === 'PUT') {
+          const body = JSON.parse(String(init.body)) as {
+            settings: Record<string, string>
+            translation_api_key?: string | null
+            clear_translation_api_key?: boolean
+          }
+          putPayloads.push(body)
+          if ('translation_credential_ref' in (body.settings || {})) {
+            return json({ detail: 'unsupported setting keys: translation_credential_ref' }, 400)
+          }
+          savedSettings = { ...savedSettings, ...(body.settings || {}) }
+          if (body.clear_translation_api_key) {
+            storedSecret = ''
+          } else if (body.translation_api_key && body.translation_api_key.trim()) {
+            storedSecret = body.translation_api_key.trim()
+          }
+          return json({
+            settings: savedSettings,
+            translation_api_key_configured: Boolean(storedSecret),
+          })
+        }
+        return json({
+          settings: savedSettings,
+          translation_api_key_configured: Boolean(storedSecret),
+        })
+      }
+      return json({ detail: 'unexpected' }, 404)
+    }))
+
+    const { container } = await render(<SettingsPage />)
+    await click([...container.querySelectorAll('button')].find((b) => b.textContent?.includes('通用')) || null)
+    const translationCard = container.querySelector('[data-ui="ST17"]') as HTMLElement
+    await waitFor(() => expect(translationCard).not.toBeNull())
+
+    // 1. No `凭据引用` field; renders `<input type="password">` for API 密钥
+    expect(translationCard.textContent).not.toContain('凭据引用')
+    const keyInput = translationCard.querySelector('input[type="password"]') as HTMLInputElement
+    expect(keyInput).not.toBeNull()
+    expect(keyInput.value).toBe('')
+
+    // 2. Enter API key and save -> sent in `translation_api_key`, input cleared after save, never echoed, status shows configured
+    const secret = 'sk-ui-secret-998877'
+    await typeInto(keyInput, secret)
+    await click(translationCard.querySelector('button[type="submit"]'))
+    await waitFor(() => expect(translationCard.querySelector('.settings-feedback:not(.is-error)')?.textContent).toContain('翻译设置已保存'))
+    expect(putPayloads.at(-1)).toEqual({ settings: {}, translation_api_key: secret })
+    expect(keyInput.value).toBe('')
+    expect(container.innerHTML).not.toContain(secret)
+    expect(translationCard.textContent).toContain('已保存密钥')
+
+    // 3. Edit model while leaving password blank -> preserves stored key without sending clear
+    const modelInput = [...translationCard.querySelectorAll('label.settings-field')].find((el) => el.querySelector('span')?.textContent === '模型')?.querySelector('input') as HTMLInputElement
+    await typeInto(modelInput, 'gpt-4.1-mini')
+    await click(translationCard.querySelector('button[type="submit"]'))
+    await waitFor(() => expect(putPayloads).toHaveLength(2))
+    expect(putPayloads.at(-1)).toEqual({ settings: { translation_model: 'gpt-4.1-mini' } })
+    expect(storedSecret).toBe(secret)
+    expect(translationCard.textContent).toContain('已保存密钥')
+
+    // 4. Explicit clear key control removes stored key
+    const clearBtn = [...translationCard.querySelectorAll('button')].find((b) => b.textContent?.includes('清除密钥')) as HTMLButtonElement
+    expect(clearBtn).not.toBeNull()
+    await click(clearBtn)
+    await waitFor(() => expect(putPayloads).toHaveLength(3))
+    expect(putPayloads.at(-1)).toEqual({ settings: {}, clear_translation_api_key: true })
+    expect(storedSecret).toBe('')
+    await waitFor(() => expect(translationCard.textContent).not.toContain('已保存密钥'))
+  })
 })
+
 

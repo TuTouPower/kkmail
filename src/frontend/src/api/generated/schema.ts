@@ -1601,16 +1601,28 @@ export interface components {
             settings: {
                 [key: string]: string;
             };
+            /**
+             * Translation Api Key Configured
+             * @default false
+             */
+            translation_api_key_configured: boolean;
         };
         /**
          * SettingsUpdateIn
-         * @description Public settings patch. Unknown / secret keys are rejected by the service.
+         * @description Public settings patch and encrypted translation API key update.
          */
         SettingsUpdateIn: {
+            /**
+             * Clear Translation Api Key
+             * @default false
+             */
+            clear_translation_api_key: boolean;
             /** Settings */
             settings?: {
                 [key: string]: string;
             };
+            /** Translation Api Key */
+            translation_api_key?: string | null;
         };
         /** SidebarLayoutIn */
         SidebarLayoutIn: {

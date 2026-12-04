@@ -7,7 +7,7 @@ import urllib.request
 from collections.abc import Mapping, Sequence; from dataclasses import dataclass, replace; from mail_core.config import MailCoreConfig, get_config
 from mail_core.net.http_client import urlopen_outbound; from mail_core.net.policy import NetworkSecurityError, OutboundSecurityPolicy, parse_allowed_cidrs, validate_http_url
 from mail_core.security.credentials import CredentialStore, get_credential_store
-from mail_core.translation_contract import MAX_TRANSLATION_SEGMENTS, PRIVATE_TRANSLATION_ENDPOINT_USE_MESSAGE, TARGET_LANG, control_characters_present, is_blank_segment, normalize_translation_endpoint, unicode_length
+from mail_core.translation_contract import MAX_TRANSLATION_SEGMENTS, PRIVATE_TRANSLATION_ENDPOINT_USE_MESSAGE, TARGET_LANG, TRANSLATION_API_KEY_CREDENTIAL_REF, control_characters_present, is_blank_segment, normalize_translation_endpoint, unicode_length
 MAX_SEGMENTS = MAX_TRANSLATION_SEGMENTS; _LITERAL_RE = re.compile('(https?://[^\\s<>]+|www\\.[^\\s<>]+|\\b\\d{4,12}\\b)')
 _SYSTEM_PROMPT = 'You are an email body translation engine. Detect the source language automatically; do not ask the user for it. Translate every item to Simplified Chinese (zh-CN). Reply with a single JSON object of the form {"translations": ["...", "..."]} containing exactly the same number of items in exactly the same order as the input. Copy placeholder tokens such as {{KK0}}, URLs, numbers, verification codes and inline code verbatim. Do not translate subjects, addresses or metadata. Do not add commentary or explanations.'
 class TranslationError(Exception): pass
@@ -41,7 +41,6 @@ def translation_config_from_settings(base: MailCoreConfig, overrides: Mapping[st
     if 'translation_allow_private_hosts' in overrides: changes['translation_allow_private_hosts'] = overrides['translation_allow_private_hosts'] == '1'
     for key in ('translation_endpoint', 'translation_model'):
         if key in overrides: changes[key] = overrides[key]
-    if 'translation_credential_ref' in overrides: changes['translation_api_key_ref'] = overrides['translation_credential_ref']
     if 'translation_max_chars' in overrides: changes['translation_max_chars'] = int(overrides['translation_max_chars'])
     if 'translation_timeout_s' in overrides: changes['translation_timeout_s'] = float(overrides['translation_timeout_s'])
     return replace(base, **changes) if changes else base
@@ -71,9 +70,9 @@ class TranslationService:
     def _api_key(self) -> str:
         if not self.configured: raise TranslationNotConfigured('translation service is not configured')
         store = self._credential_store or get_credential_store()
-        try: secret = store.get_secret(self._config.translation_api_key_ref)
-        except (KeyError, ValueError, LookupError) as exc: raise TranslationNotConfigured('translation service credentials are not configured') from exc
-        if not secret or not secret.strip(): raise TranslationNotConfigured('translation service credentials are not configured')
+        try: secret = store.get_secret(TRANSLATION_API_KEY_CREDENTIAL_REF)
+        except (KeyError, ValueError, LookupError) as exc: raise TranslationNotConfigured('翻译服务未配置 API 密钥，请在「设置 → 通用 → 翻译服务」中输入密钥并保存。') from exc
+        if not secret or not secret.strip(): raise TranslationNotConfigured('翻译服务未配置 API 密钥，请在「设置 → 通用 → 翻译服务」中输入密钥并保存。')
         return secret
     def _validate(self, texts: Sequence[str]) -> None:
         if isinstance(texts, (str, bytes)) or not isinstance(texts, Sequence): raise TranslationInputError('translation segments must be an array of strings')

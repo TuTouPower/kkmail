@@ -7,6 +7,13 @@ if TYPE_CHECKING: from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text; from sqlalchemy.engine import Connection, Engine, make_url
 LOG = logging.getLogger('migrate_to_unified_baseline'); UNIFIED_BASELINE_REVISION = '20261204_0001'; CURRENT_HEAD_REVISION = '20261204_0001'
 CORE_CRITICAL_TABLES: frozenset[str] = frozenset({'accounts', 'folders', 'messages', 'sync_checkpoints', 'worker_jobs'})
+REMOVED_LEGACY_APP_SETTING_KEYS: tuple[str, ...] = ('translation_target_lang', 'translation_credential_ref')
+def purge_legacy_app_settings(bind: Engine | Connection) -> None:
+    if isinstance(bind, Engine):
+        with bind.begin() as conn: purge_legacy_app_settings(conn)
+        return
+    if 'app_settings' not in inspect(bind).get_table_names(): return
+    bind.execute(text("DELETE FROM app_settings WHERE key IN ('translation_target_lang', 'translation_credential_ref')"))
 REQUIRED_TABLES: frozenset[str] = frozenset({'account_groups', 'credential_secrets', 'app_settings', 'auth_credentials', 'accounts', 'account_sync_leases', 'folders', 'threads', 'messages', 'message_locations', 'message_bodies', 'message_blobs', 'message_blob_links', 'attachments', 'thread_messages', 'sync_checkpoints', 'sync_runs', 'remote_operations', 'folder_stats', 'folder_patrol_status', 'outbox_publication_state', 'outbox', 'message_archive_state', 'worker_jobs', 'message_search', 'blob_quota_reservations', 'sync_plans', 'sync_targets', 'message_remote_image_allows', 'sender_remote_image_allows'})
 _CHECK_CONNECT_TIMEOUT_SECONDS = '10'; _CHECK_STATEMENT_TIMEOUT = '10s'; _BASELINE_ONLY_COLUMNS: frozenset[tuple[str, str]] = frozenset({('message_search', 'document')})
 _BASELINE_ONLY_INDEXES: frozenset[str] = frozenset({'ix_message_search_account', 'ix_message_search_document', 'ix_message_search_from_trgm', 'ix_message_search_subject_trgm', 'ix_remote_operations_retry'})
@@ -159,7 +166,9 @@ def execute_migration(database_url: str, *, mode: MigrationMode, policy: Migrati
         else:
             engine = create_engine(check_connect_url(database_url))
             try:
-                with engine.begin() as conn: stamp_unified_baseline(conn)
+                with engine.begin() as conn:
+                    stamp_unified_baseline(conn)
+                    purge_legacy_app_settings(conn)
             finally: engine.dispose()
         return plan
     if plan.action is MigrationAction.UPGRADE_TO_HEAD: upgrade_head_and_verify(database_url); return plan

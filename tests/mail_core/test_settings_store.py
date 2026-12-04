@@ -22,14 +22,17 @@ def test_secret_keys_detected():
     assert not _is_secret_key("app_timezone")
 
 
-def test_public_allowlist():
+# Replaced obsolete `test_public_allowlist` (which asserted pre-t115 `translation_credential_ref` in PUBLIC_SETTING_KEYS)
+# with t115 allowlist contract excluding `translation_credential_ref` and any secret key.
+def test_t115_public_allowlist_excludes_credential_ref_and_secrets():
     assert "app_timezone" in PUBLIC_SETTING_KEYS
     assert "mail_fetch_timeout_seconds" in PUBLIC_SETTING_KEYS
     assert "translation_enabled" in PUBLIC_SETTING_KEYS
+    assert "translation_allow_private_hosts" in PUBLIC_SETTING_KEYS
     assert "translation_endpoint" in PUBLIC_SETTING_KEYS
-    assert "translation_credential_ref" in PUBLIC_SETTING_KEYS
+    assert "translation_credential_ref" not in PUBLIC_SETTING_KEYS
+    assert "translation_api_key" not in PUBLIC_SETTING_KEYS
     assert "translation_target_lang" not in PUBLIC_SETTING_KEYS
-    assert not _is_secret_key("translation_credential_ref")
 
 
 def test_translation_settings_validation():
@@ -311,4 +314,90 @@ def test_t114_private_endpoint_rejected_with_actionable_chinese_until_allowed():
     )
     assert out["translation_allow_private_hosts"] == "1"
     assert out["translation_endpoint"] == f"ht{'tp'}://{loopback}:7864/v1/chat/completions"
+
+
+def test_t115_encrypted_translation_api_key_lifecycle_and_no_plaintext_echo():
+    from mail_core.accounts.settings_store import (
+        is_translation_api_key_configured,
+        update_translation_api_key,
+    )
+    from mail_core.mail.storage.models import CredentialSecret
+    from mail_core.security.credentials import DbCredentialStore
+    from mail_core.translation_contract import TRANSLATION_API_KEY_CREDENTIAL_REF
+
+    app_state: dict[str, AppSetting] = {}
+    secret_state: dict[str, CredentialSecret] = {}
+
+    def _get(model, key):
+        if model is CredentialSecret:
+            return secret_state.get(key)
+        return app_state.get(key)
+
+    def _add(obj):
+        if isinstance(obj, CredentialSecret):
+            secret_state[obj.ref] = obj
+        else:
+            app_state[obj.key] = obj
+
+    def _delete(obj):
+        if isinstance(obj, CredentialSecret):
+            secret_state.pop(obj.ref, None)
+        else:
+            app_state.pop(obj.key, None)
+
+    session = MagicMock()
+    session.get.side_effect = _get
+    session.add.side_effect = _add
+    session.delete.side_effect = _delete
+    session.scalars.return_value.all.side_effect = lambda: list(app_state.values())
+    db_store = DbCredentialStore(session_factory=lambda: MagicMock(__enter__=lambda _s: session, __exit__=lambda *_a: False))
+
+    # AC-003: Reject removed `translation_credential_ref` and any inline api_key in public settings
+    with pytest.raises(ValueError, match="unsupported setting keys"):
+        update_public_settings(session, {"translation_credential_ref": "env:OLD_KEY"})
+    with pytest.raises(ValueError, match="unsupported setting keys"):
+        update_public_settings(session, {"translation_api_key": "sk-plain-123"})
+    assert app_state == {}
+
+    # AC-001: Save encrypted via DbCredentialStore, never in app_settings, ciphertext != plaintext
+    raw_secret = "sk-live-super-secret-value-9988"
+    assert is_translation_api_key_configured(session, credential_store=db_store) is False
+    update_translation_api_key(session, api_key=f"  {raw_secret}  ", credential_store=db_store)
+    assert is_translation_api_key_configured(session, credential_store=db_store) is True
+    assert app_state == {}
+    stored_row = secret_state[TRANSLATION_API_KEY_CREDENTIAL_REF]
+    assert raw_secret.encode() not in stored_row.ciphertext
+    assert db_store.get_secret(TRANSLATION_API_KEY_CREDENTIAL_REF) == raw_secret
+
+    # AC-002: Blank/None input preserves stored key; new non-empty key overwrites; explicit clear deletes
+    update_translation_api_key(session, api_key="   ", credential_store=db_store)
+    assert db_store.get_secret(TRANSLATION_API_KEY_CREDENTIAL_REF) == raw_secret
+    update_translation_api_key(session, api_key="sk-rotated-key-2", credential_store=db_store)
+    assert db_store.get_secret(TRANSLATION_API_KEY_CREDENTIAL_REF) == "sk-rotated-key-2"
+    update_translation_api_key(session, clear=True, credential_store=db_store)
+    assert is_translation_api_key_configured(session, credential_store=db_store) is False
+    assert TRANSLATION_API_KEY_CREDENTIAL_REF not in secret_state
+
+
+def test_t115_purge_legacy_app_settings_removes_credential_ref_and_target_lang():
+    from sqlalchemy import create_engine, text
+    from mail_core.db.baseline import purge_legacy_app_settings
+
+    eng = create_engine("sqlite:///:memory:")
+    with eng.begin() as conn:
+        conn.execute(text("CREATE TABLE app_settings (key VARCHAR(128) PRIMARY KEY, value TEXT NOT NULL)"))
+        conn.execute(
+            text(
+                "INSERT INTO app_settings (key, value) VALUES "
+                "('translation_credential_ref', 'env:OLD'), "
+                "('translation_target_lang', 'fr'), "
+                "('translation_model', 'gpt-4o-mini')"
+            )
+        )
+    purge_legacy_app_settings(eng)
+    with eng.connect() as conn:
+        remaining = dict(conn.execute(text("SELECT key, value FROM app_settings")).all())
+    assert remaining == {"translation_model": "gpt-4o-mini"}
+
+
 

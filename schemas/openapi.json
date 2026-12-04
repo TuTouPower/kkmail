@@ -2408,6 +2408,11 @@
             },
             "title": "Settings",
             "type": "object"
+          },
+          "translation_api_key_configured": {
+            "default": false,
+            "title": "Translation Api Key Configured",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2417,8 +2422,13 @@
         "type": "object"
       },
       "SettingsUpdateIn": {
-        "description": "Public settings patch. Unknown / secret keys are rejected by the service.",
+        "description": "Public settings patch and encrypted translation API key update.",
         "properties": {
+          "clear_translation_api_key": {
+            "default": false,
+            "title": "Clear Translation Api Key",
+            "type": "boolean"
+          },
           "settings": {
             "additionalProperties": {
               "type": "string"
@@ -2426,6 +2436,18 @@
             "maxProperties": 100,
             "title": "Settings",
             "type": "object"
+          },
+          "translation_api_key": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Translation Api Key"
           }
         },
         "title": "SettingsUpdateIn",

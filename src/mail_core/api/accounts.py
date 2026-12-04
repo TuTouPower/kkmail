@@ -73,9 +73,12 @@ class GroupsOut(BaseModel):
     groups: list[GroupOut]
 class SettingsOut(BaseModel):
     settings: dict[str, str]
+    translation_api_key_configured: bool = False
 _SETTINGS_MAX_KEYS = 100; _SETTINGS_MAX_KEY_LENGTH = 128; _SETTINGS_MAX_VALUE_LENGTH = 4096
 class SettingsUpdateIn(BaseModel):
-    'Public settings patch. Unknown / secret keys are rejected by the service.'; settings: dict[str, str] = Field(default_factory=dict, max_length=_SETTINGS_MAX_KEYS)
+    'Public settings patch and encrypted translation API key update.'; settings: dict[str, str] = Field(default_factory=dict, max_length=_SETTINGS_MAX_KEYS)
+    translation_api_key: str | None = Field(default=None, max_length=_SETTINGS_MAX_VALUE_LENGTH)
+    clear_translation_api_key: bool = False
     @field_validator('settings')
     @classmethod
     def bound_settings(cls, value: dict[str, str]) -> dict[str, str]:
@@ -148,8 +151,12 @@ def api_delete_group(group_id: UUID) -> Response:
     except LookupError as exc: raise HTTPException(404, str(exc)) from exc
     return Response(status_code=204)
 @router.get('/api/settings', response_model=SettingsOut)
-def api_get_settings() -> SettingsOut: res = get_settings_app(); return SettingsOut(settings=res.settings)
+def api_get_settings() -> SettingsOut:
+    res = get_settings_app()
+    return SettingsOut(settings=res.settings, translation_api_key_configured=res.translation_api_key_configured)
 @router.put('/api/settings', response_model=SettingsOut)
 def api_update_settings(body: SettingsUpdateIn) -> SettingsOut:
-    try: res = update_settings_app(body.settings); return SettingsOut(settings=res.settings)
+    try:
+        res = update_settings_app(body.settings, translation_api_key=body.translation_api_key, clear_translation_api_key=body.clear_translation_api_key)
+        return SettingsOut(settings=res.settings, translation_api_key_configured=res.translation_api_key_configured)
     except ValueError as exc: raise HTTPException(400, str(exc)) from exc

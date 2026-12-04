@@ -298,8 +298,14 @@ export const api = {
   getSettings() {
     return apiRequest<SettingsOut>('/api/settings')
   },
-  updateSettings(settings: Record<string, string>) {
-    return apiRequest<SettingsOut>('/api/settings', { method: 'PUT', body: JSON.stringify({ settings }) })
+  updateSettings(
+    settings: Record<string, string>,
+    options?: { translationApiKey?: string; clearTranslationApiKey?: boolean },
+  ) {
+    const body: Record<string, unknown> = { settings }
+    if (options?.translationApiKey !== undefined) body.translation_api_key = options.translationApiKey
+    if (options?.clearTranslationApiKey) body.clear_translation_api_key = true
+    return apiRequest<SettingsOut>('/api/settings', { method: 'PUT', body: JSON.stringify(body) })
   },
   changePassword(currentPassword: string, newPassword: string) {
     const body: PasswordChangeIn = { current_login_password: currentPassword, login_password: newPassword, }

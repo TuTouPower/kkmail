@@ -3,8 +3,9 @@ import math
 import zoneinfo
 from sqlalchemy import select; from sqlalchemy.orm import Session; from mail_core.mail.storage.models import AppSetting
 from mail_core.net.policy import NetworkSecurityError, OutboundSecurityPolicy, validate_http_url
-from mail_core.translation_contract import MAX_TRANSLATION_MAX_CHARS, MAX_TRANSLATION_TIMEOUT_S, MIN_TRANSLATION_MAX_CHARS, MIN_TRANSLATION_TIMEOUT_S, PRIVATE_TRANSLATION_ENDPOINT_WRITE_MESSAGE, normalize_translation_endpoint, parse_translation_max_chars, parse_translation_timeout_s
-PUBLIC_SETTING_KEYS = frozenset({'app_timezone', 'mail_fetch_timeout_seconds', 'translation_enabled', 'translation_allow_private_hosts', 'translation_endpoint', 'translation_model', 'translation_credential_ref', 'translation_max_chars', 'translation_timeout_s'})
+from mail_core.security.credentials import CredentialStore, _may_accept_keyword, get_credential_store
+from mail_core.translation_contract import MAX_TRANSLATION_MAX_CHARS, MAX_TRANSLATION_TIMEOUT_S, MIN_TRANSLATION_MAX_CHARS, MIN_TRANSLATION_TIMEOUT_S, PRIVATE_TRANSLATION_ENDPOINT_WRITE_MESSAGE, TRANSLATION_API_KEY_CREDENTIAL_REF, normalize_translation_endpoint, parse_translation_max_chars, parse_translation_timeout_s
+PUBLIC_SETTING_KEYS = frozenset({'app_timezone', 'mail_fetch_timeout_seconds', 'translation_enabled', 'translation_allow_private_hosts', 'translation_endpoint', 'translation_model', 'translation_max_chars', 'translation_timeout_s'})
 MAX_FETCH_TIMEOUT_SECONDS = 600.0; SECRET_SETTING_PREFIXES = ('password', 'secret', 'token', 'api_key', 'client_secret', 'refresh', 'login_password')
 def _is_secret_key(key: str) -> bool: k = key.lower(); return any((p in k for p in SECRET_SETTING_PREFIXES))
 def get_public_settings(session: Session) -> dict[str, str]:
@@ -24,7 +25,7 @@ def _parse_fetch_timeout_seconds(value: str | None) -> float | None:
     return seconds
 def get_fetch_timeout_seconds(session: Session, default: float=30.0) -> float:
     seconds = _parse_fetch_timeout_seconds(get_app_setting(session, 'mail_fetch_timeout_seconds')); return seconds if seconds is not None else default
-TRANSLATION_SETTING_KEYS = frozenset({'translation_enabled', 'translation_allow_private_hosts', 'translation_endpoint', 'translation_model', 'translation_credential_ref', 'translation_max_chars', 'translation_timeout_s'})
+TRANSLATION_SETTING_KEYS = frozenset({'translation_enabled', 'translation_allow_private_hosts', 'translation_endpoint', 'translation_model', 'translation_max_chars', 'translation_timeout_s'})
 def get_translation_settings(session: Session) -> dict[str, str]: return {key: value for key, value in get_public_settings(session).items() if key in TRANSLATION_SETTING_KEYS}
 def update_public_settings(session: Session, patch: dict[str, str]) -> dict[str, str]:
     rejected = sorted((k for k in patch if k not in PUBLIC_SETTING_KEYS or _is_secret_key(k)))
@@ -73,3 +74,33 @@ def update_public_settings(session: Session, patch: dict[str, str]) -> dict[str,
             row = AppSetting(key=key, value=str(value)); session.add(row)
         else: row.value = str(value)
     session.flush(); return get_public_settings(session)
+
+def is_translation_api_key_configured(session: Session, *, credential_store: CredentialStore | None=None) -> bool:
+    store = credential_store or get_credential_store()
+    try:
+        secret = store.get_secret(TRANSLATION_API_KEY_CREDENTIAL_REF, session=session) if _may_accept_keyword(store.get_secret, 'session') else store.get_secret(TRANSLATION_API_KEY_CREDENTIAL_REF)
+    except (KeyError, ValueError, LookupError):
+        return False
+    return bool(secret and secret.strip())
+
+def update_translation_api_key(session: Session, *, api_key: str | None=None, clear: bool=False, credential_store: CredentialStore | None=None) -> None:
+    if clear and api_key is not None and api_key.strip():
+        raise ValueError('translation_api_key and clear_translation_api_key cannot both be set')
+    store = credential_store or get_credential_store()
+    if clear:
+        if _may_accept_keyword(store.delete_secret, 'session'):
+            store.delete_secret(TRANSLATION_API_KEY_CREDENTIAL_REF, session=session)
+        else:
+            store.delete_secret(TRANSLATION_API_KEY_CREDENTIAL_REF)
+        return
+    if api_key is None:
+        return
+    cleaned = str(api_key).strip()
+    if not cleaned:
+        return
+    if any((ord(ch) < 32 or ord(ch) == 127 for ch in cleaned)):
+        raise ValueError('translation_api_key contains unsupported control characters')
+    if _may_accept_keyword(store.put_secret, 'session'):
+        store.put_secret(TRANSLATION_API_KEY_CREDENTIAL_REF, cleaned, session=session)
+    else:
+        store.put_secret(TRANSLATION_API_KEY_CREDENTIAL_REF, cleaned)

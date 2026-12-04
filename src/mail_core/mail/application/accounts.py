@@ -3,7 +3,7 @@ import logging
 import uuid
 from collections.abc import Iterator; from contextlib import contextmanager; from dataclasses import dataclass, field; from typing import Any
 from uuid import UUID; from sqlalchemy import func, select
-from mail_core.accounts import create_account, create_group, delete_account, delete_group, get_sidebar_layout, get_public_settings, health_fields, list_accounts, list_groups, rename_group, reset_sidebar_account_order, save_sidebar_layout, update_account, update_public_settings
+from mail_core.accounts import create_account, create_group, delete_account, delete_group, get_sidebar_layout, get_public_settings, health_fields, is_translation_api_key_configured, list_accounts, list_groups, rename_group, reset_sidebar_account_order, save_sidebar_layout, update_account, update_public_settings, update_translation_api_key
 from mail_core.db.session import get_session_factory; from mail_core.mail.domain.enums import OutboxEventType
 from mail_core.mail.storage.models import Account, AccountGroup, OutboxEvent; from mail_core.security.redact import safe_error
 log = logging.getLogger('mail_core.mail.application.accounts')
@@ -34,6 +34,7 @@ def _enqueue_initial_sync(session: Any, account_id: UUID) -> None:
 @dataclass(frozen=True, slots=True)
 class SettingsDTO:
     settings: dict[str, str]
+    translation_api_key_configured: bool = False
 def _groups_by_id(session: Any) -> dict[UUID, AccountGroup]: return {group.id: group for group in session.scalars(select(AccountGroup)).all()}
 def _to_account_dto(acc: Account, groups: dict[UUID, AccountGroup]) -> AccountDTO:
     g = groups.get(acc.group_id) if acc.group_id else None; remark = None; imap_config = None
@@ -109,6 +110,10 @@ def reset_sidebar_account_order_app(*, expected_revision: str) -> None:
     with _run_in_session() as session: reset_sidebar_account_order(session, expected_revision=expected_revision)
 def get_settings_app() -> SettingsDTO:
     Session = get_session_factory()
-    with Session() as session: return SettingsDTO(settings=get_public_settings(session))
-def update_settings_app(settings: dict[str, str]) -> SettingsDTO:
-    with _run_in_session() as session: updated = update_public_settings(session, settings); return SettingsDTO(settings=updated)
+    with Session() as session:
+        return SettingsDTO(settings=get_public_settings(session), translation_api_key_configured=is_translation_api_key_configured(session))
+def update_settings_app(settings: dict[str, str], *, translation_api_key: str | None=None, clear_translation_api_key: bool=False) -> SettingsDTO:
+    with _run_in_session() as session:
+        updated = update_public_settings(session, settings)
+        update_translation_api_key(session, api_key=translation_api_key, clear=clear_translation_api_key)
+        return SettingsDTO(settings=updated, translation_api_key_configured=is_translation_api_key_configured(session))

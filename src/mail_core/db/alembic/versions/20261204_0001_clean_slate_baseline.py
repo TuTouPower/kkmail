@@ -73,6 +73,7 @@ def upgrade() -> None:
     op.create_index('ix_sync_target_job_id', 'sync_targets', ['job_id'])
     op.create_table('message_remote_image_allows', sa.Column('message_id', postgresql.UUID(as_uuid=True), sa.ForeignKey('messages.id', ondelete='CASCADE'), nullable=False), sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False), sa.PrimaryKeyConstraint('message_id'))
     op.create_table('sender_remote_image_allows', sa.Column('id', postgresql.UUID(as_uuid=True), nullable=False), sa.Column('from_address', sa.String(320), nullable=False), sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False), sa.PrimaryKeyConstraint('id'), sa.UniqueConstraint('from_address', name='uq_sender_remote_image_allows_from_address'))
+    op.execute(sa.text("DELETE FROM app_settings WHERE key IN ('translation_target_lang', 'translation_credential_ref')"))
 
 def downgrade() -> None:
     for table in ('sender_remote_image_allows', 'message_remote_image_allows', 'sync_targets', 'sync_plans', 'blob_quota_reservations', 'message_search', 'worker_jobs', 'message_archive_state', 'outbox', 'outbox_publication_state', 'folder_patrol_status', 'folder_stats', 'remote_operations', 'sync_runs', 'sync_checkpoints', 'thread_messages', 'attachments', 'message_blob_links', 'message_blobs', 'message_bodies', 'message_locations', 'messages', 'threads', 'folders', 'account_sync_leases', 'accounts', 'auth_credentials', 'app_settings', 'credential_secrets', 'account_groups'):

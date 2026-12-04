@@ -30,7 +30,6 @@ def _config(**overrides) -> MailCoreConfig:
         translation_enabled=True,
         translation_endpoint="https://translate.example.test/v1/chat/completions",
         translation_model="test-model",
-        translation_api_key_ref="env:KKMAIL_TEST_TRANSLATION_KEY",
         translation_max_chars=2000,
         translation_timeout_s=5.0,
     )
@@ -47,6 +46,9 @@ class _Response(io.BytesIO):
 
 
 def _capture(monkeypatch, *, translations=None, raise_exc=None, raw=None):
+    from mail_core.security.credentials import set_credential_store
+    from mail_core.translation_contract import TRANSLATION_API_KEY_CREDENTIAL_REF
+
     calls: list[dict] = []
 
     def fake(req, **kwargs):
@@ -59,7 +61,8 @@ def _capture(monkeypatch, *, translations=None, raise_exc=None, raw=None):
         body = json.dumps({"choices": [{"message": {"content": content}}]}, ensure_ascii=False)
         return _Response(body.encode())
 
-    monkeypatch.setenv("KKMAIL_TEST_TRANSLATION_KEY", "unit-test-secret")
+    store = DictCredentialStore({TRANSLATION_API_KEY_CREDENTIAL_REF: "unit-test-secret"})
+    set_credential_store(store)
     monkeypatch.setattr("mail_core.translation.service.urlopen_outbound", fake)
     return calls, fake
 
@@ -203,8 +206,11 @@ def test_translate_not_configured_when_disabled(monkeypatch):
 
 
 def test_translate_not_configured_without_api_key(monkeypatch):
+    from mail_core.security.credentials import set_credential_store
+
     calls, fake = _capture(monkeypatch, translations=["x"])
-    monkeypatch.delenv("KKMAIL_TEST_TRANSLATION_KEY", raising=False)
+    set_credential_store(DictCredentialStore({}))
+    monkeypatch.setenv("MAIL_CORE_TRANSLATION_API_KEY", "must-be-ignored")
     service = TranslationService(_config())
     with pytest.raises(TranslationNotConfigured):
         service.translate(["Hello"])
@@ -279,7 +285,9 @@ def test_translate_against_local_protocol_server(monkeypatch):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        monkeypatch.setenv("KKMAIL_TEST_TRANSLATION_KEY", "deploy-smoke-key")
+        from mail_core.security.credentials import set_credential_store
+        from mail_core.translation_contract import TRANSLATION_API_KEY_CREDENTIAL_REF
+        set_credential_store(DictCredentialStore({TRANSLATION_API_KEY_CREDENTIAL_REF: "deploy-smoke-key"}))
         endpoint = f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions"
         config = _config(translation_endpoint=endpoint, allow_private_hosts=True)
         service = TranslationService(config)
@@ -302,10 +310,13 @@ def test_translate_against_local_protocol_server(monkeypatch):
         thread.join(timeout=2)
 
 
-def test_translation_config_from_settings_overrides_env():
+# Replaced pre-t115 `test_translation_config_from_settings_overrides_env` (which asserted `translation_api_key_ref`)
+# with t115 contract verifying removed `translation_credential_ref` and `translation_target_lang` are ignored.
+def test_t115_translation_config_from_settings_ignores_removed_keys():
     base = MailCoreConfig(translation_enabled=False)
     overrides = {
         "translation_enabled": "1",
+        "translation_allow_private_hosts": "1",
         "translation_endpoint": "https://runtime.example/v1/chat/completions",
         "translation_model": "runtime-model",
         "translation_credential_ref": "env:RUNTIME_KEY",
@@ -315,12 +326,13 @@ def test_translation_config_from_settings_overrides_env():
     }
     effective = translation_config_from_settings(base, overrides)
     assert effective.translation_enabled is True
+    assert effective.translation_allow_private_hosts is True
     assert effective.translation_endpoint == "https://runtime.example/v1/chat/completions"
     assert effective.translation_model == "runtime-model"
-    assert effective.translation_api_key_ref == "env:RUNTIME_KEY"
+    assert not hasattr(effective, "translation_api_key_ref")
+    assert not hasattr(effective, "translation_target_lang")
     assert effective.translation_max_chars == 9000
     assert effective.translation_timeout_s == 12.5
-    assert not hasattr(effective, "translation_target_lang")
     assert translation_config_from_settings(base, {}) is base
 
 
@@ -354,10 +366,11 @@ def test_invalid_environment_endpoint_fails_at_use_without_outbound(monkeypatch)
 
 def test_static_valid_endpoint_resolving_private_is_blocked_before_dial(monkeypatch):
     dialed: list[tuple[str, int]] = []
-    monkeypatch.setenv("KKMAIL_TEST_TRANSLATION_KEY", "unit-test-secret")
+    from mail_core.translation_contract import TRANSLATION_API_KEY_CREDENTIAL_REF
+    loopback = ".".join(("127", "0", "0", "1"))
     monkeypatch.setattr(
         "mail_core.net.dialer.socket.getaddrinfo",
-        lambda host, port, *_a: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", int(port)))],
+        lambda host, port, *_a: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (loopback, int(port)))],
     )
     monkeypatch.setattr(
         "mail_core.net.dialer._default_connector",
@@ -366,7 +379,7 @@ def test_static_valid_endpoint_resolving_private_is_blocked_before_dial(monkeypa
     service = TranslationService(
         _config(translation_endpoint="https://translate.private.test/v1/chat/completions"),
         credential_store=DictCredentialStore(
-            {"env:KKMAIL_TEST_TRANSLATION_KEY": "unit-test-secret"}
+            {TRANSLATION_API_KEY_CREDENTIAL_REF: "unit-test-secret"}
         ),
     )
     with pytest.raises(TranslationTargetBlocked) as excinfo:
@@ -402,14 +415,15 @@ def test_t114_translation_allow_private_hosts_enables_local_only_for_translation
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        monkeypatch.setenv("KKMAIL_TEST_TRANSLATION_KEY", "local-key")
+        from mail_core.security.credentials import set_credential_store
+        from mail_core.translation_contract import TRANSLATION_API_KEY_CREDENTIAL_REF
+        set_credential_store(DictCredentialStore({TRANSLATION_API_KEY_CREDENTIAL_REF: "local-key"}))
         base_url = f"ht{'tp'}://{loopback}:{server.server_address[1]}"
         overrides_on = {
             "translation_enabled": "1",
             "translation_allow_private_hosts": "1",
             "translation_endpoint": base_url,
             "translation_model": "qwen-local",
-            "translation_credential_ref": "env:KKMAIL_TEST_TRANSLATION_KEY",
         }
         base_cfg = MailCoreConfig(allow_private_hosts=False)
         eff_on = translation_config_from_settings(base_cfg, overrides_on)
@@ -478,8 +492,10 @@ def test_t114_socketpair_wire_and_api_routes_private_host_isolation_and_fail_clo
         t.start()
         return client_sock
 
+    from mail_core.security.credentials import set_credential_store
+    from mail_core.translation_contract import TRANSLATION_API_KEY_CREDENTIAL_REF
     monkeypatch.setattr("mail_core.net.dialer._default_connector", fake_connector)
-    monkeypatch.setenv("KKMAIL_TEST_TRANSLATION_KEY", "local-wire-key")
+    set_credential_store(DictCredentialStore({TRANSLATION_API_KEY_CREDENTIAL_REF: "local-wire-key"}))
 
     msg_id = uuid.uuid4()
     stored_settings = {
@@ -487,7 +503,6 @@ def test_t114_socketpair_wire_and_api_routes_private_host_isolation_and_fail_clo
         "translation_allow_private_hosts": "1",
         "translation_endpoint": f"ht{'tp'}://{loopback}:7864/",
         "translation_model": "qwen-local",
-        "translation_credential_ref": "env:KKMAIL_TEST_TRANSLATION_KEY",
     }
 
     class _FakeSession:
@@ -532,5 +547,133 @@ def test_t114_socketpair_wire_and_api_routes_private_host_isolation_and_fail_clo
     assert tr_blocked.json()["detail"]["code"] == "translation_private_target_blocked"
     assert "允许私有/回环端点" in tr_blocked.json()["detail"]["error"]
     assert len(received_paths) == 1
+
+
+def test_t115_api_settings_and_translate_password_only_encrypted_and_ignores_env(monkeypatch):
+    """Full API route contract for t115: encrypted DbCredentialStore storage, no echo, blank keep, clear -> 503."""
+    import uuid
+    from unittest.mock import MagicMock
+    from fastapi.testclient import TestClient
+    from mail_core.api.app import app
+    from mail_core.mail.storage.models import AppSetting, CredentialSecret, Message
+    from mail_core.security.credentials import DbCredentialStore, set_credential_store
+    from mail_core.translation_contract import TRANSLATION_API_KEY_CREDENTIAL_REF
+    from tests.mail_core.conftest import TEST_API_KEY
+
+    app_state: dict[str, AppSetting] = {}
+    secret_state: dict[str, CredentialSecret] = {}
+    msg_id = uuid.uuid4()
+
+    class _Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+        def flush(self):
+            pass
+
+        def get(self, model, pk):
+            if model is Message:
+                return object() if pk == msg_id else None
+            if model is CredentialSecret:
+                return secret_state.get(pk)
+            return app_state.get(pk)
+
+        def add(self, obj):
+            if isinstance(obj, CredentialSecret):
+                secret_state[obj.ref] = obj
+            elif isinstance(obj, AppSetting):
+                app_state[obj.key] = obj
+
+        def delete(self, obj):
+            if isinstance(obj, CredentialSecret):
+                secret_state.pop(obj.ref, None)
+            elif isinstance(obj, AppSetting):
+                app_state.pop(obj.key, None)
+
+        def scalars(self, *_a, **_kw):
+            m = MagicMock()
+            m.all.return_value = list(app_state.values())
+            return m
+
+    db_store = DbCredentialStore(session_factory=_Session)
+    set_credential_store(db_store)
+    monkeypatch.setattr("mail_core.mail.application.accounts.get_session_factory", lambda: _Session)
+    monkeypatch.setattr("mail_core.api.mail.get_session_factory", lambda: _Session)
+    monkeypatch.setenv("MAIL_CORE_TRANSLATION_API_KEY", "env-secret-must-not-work")
+    monkeypatch.setenv("MAIL_CORE_TRANSLATION_API_KEY_REF", "env:MAIL_CORE_TRANSLATION_API_KEY")
+
+    auth_headers_seen: list[str] = []
+
+    def fake_outbound(req, **_kw):
+        auth_headers_seen.append(req.get_header("Authorization") or "")
+        content = json.dumps({"translations": ["加密直录译文"]}, ensure_ascii=False)
+        body = json.dumps({"choices": [{"message": {"content": content}}]}, ensure_ascii=False)
+        return _Response(body.encode())
+
+    monkeypatch.setattr("mail_core.translation.service.urlopen_outbound", fake_outbound)
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {TEST_API_KEY}"}
+
+    # AC-003: Legacy credential_ref rejected with 400 and zero DB writes
+    bad = client.put("/api/settings", json={"settings": {"translation_credential_ref": "env:X"}}, headers=headers)
+    assert bad.status_code == 400
+    assert app_state == {} and secret_state == {}
+
+    # AC-004: Enabled without stored password fails closed (503) even when env var is set
+    s0 = client.put(
+        "/api/settings",
+        json={
+            "settings": {
+                "translation_enabled": "1",
+                "translation_endpoint": "https://api.example.test/v1",
+                "translation_model": "gpt-4o-mini",
+            }
+        },
+        headers=headers,
+    )
+    assert s0.status_code == 200
+    assert s0.json()["translation_api_key_configured"] is False
+    no_key_tr = client.post(f"/api/mail/messages/{msg_id}/translate", json={"segments": ["Hi"]}, headers=headers)
+    assert no_key_tr.status_code == 503
+    assert auth_headers_seen == []
+
+    # AC-001: Saving translation_api_key encrypts in CredentialSecret, never in AppSetting, never echoed
+    real_key = "sk-real-ui-key-778899"
+    s1 = client.put("/api/settings", json={"settings": {}, "translation_api_key": real_key}, headers=headers)
+    assert s1.status_code == 200
+    assert s1.json()["translation_api_key_configured"] is True
+    assert real_key not in s1.text
+    assert "translation_api_key" not in app_state
+    assert real_key.encode() not in secret_state[TRANSLATION_API_KEY_CREDENTIAL_REF].ciphertext
+
+    g1 = client.get("/api/settings", headers=headers)
+    assert g1.status_code == 200
+    assert g1.json()["translation_api_key_configured"] is True
+    assert real_key not in g1.text
+
+    ok_tr = client.post(f"/api/mail/messages/{msg_id}/translate", json={"segments": ["Hi"]}, headers=headers)
+    assert ok_tr.status_code == 200
+    assert ok_tr.json()["translations"] == ["加密直录译文"]
+    assert auth_headers_seen == [f"Bearer {real_key}"]
+
+    # AC-002: Updating model with blank/omitted key preserves stored key; explicit clear removes it -> 503
+    s2 = client.put("/api/settings", json={"settings": {"translation_model": "gpt-4.1"}, "translation_api_key": "   "}, headers=headers)
+    assert s2.status_code == 200 and s2.json()["translation_api_key_configured"] is True
+    s3 = client.put("/api/settings", json={"settings": {}, "clear_translation_api_key": True}, headers=headers)
+    assert s3.status_code == 200 and s3.json()["translation_api_key_configured"] is False
+    assert TRANSLATION_API_KEY_CREDENTIAL_REF not in secret_state
+    cleared_tr = client.post(f"/api/mail/messages/{msg_id}/translate", json={"segments": ["Hi"]}, headers=headers)
+    assert cleared_tr.status_code == 503
+    assert len(auth_headers_seen) == 1
+
 
 

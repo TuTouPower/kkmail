@@ -78,11 +78,13 @@ class _Response(io.BytesIO):
 
 
 def _patch_service(monkeypatch, translations):
+    from mail_core.security.credentials import DictCredentialStore, set_credential_store
+    from mail_core.translation_contract import TRANSLATION_API_KEY_CREDENTIAL_REF
+
     config = MailCoreConfig(
         translation_enabled=True,
         translation_endpoint="https://translate.example.test/v1/chat/completions",
         translation_model="test-model",
-        translation_api_key_ref="env:KKMAIL_TEST_TRANSLATION_KEY",
     )
 
     def fake(req, **kwargs):
@@ -90,7 +92,7 @@ def _patch_service(monkeypatch, translations):
         body = json.dumps({"choices": [{"message": {"content": content}}]}, ensure_ascii=False)
         return _Response(body.encode())
 
-    monkeypatch.setenv("KKMAIL_TEST_TRANSLATION_KEY", "api-test-secret")
+    set_credential_store(DictCredentialStore({TRANSLATION_API_KEY_CREDENTIAL_REF: "api-test-secret"}))
     monkeypatch.setattr("mail_core.translation.service.urlopen_outbound", fake)
     monkeypatch.setattr(
         "mail_core.api.mail.translation_config_from_settings",
@@ -195,20 +197,22 @@ def test_settings_api_rejects_removed_target_lang_key(monkeypatch):
     assert "translation_target_lang" in res.json()["detail"]
 
 
+# Replaced pre-clean-slate `test_upgrade_removes_legacy_target_lang_setting` (which downgraded to deleted revision 20261129_0009)
+# with t115 baseline migration cleanup test covering both `translation_target_lang` and `translation_credential_ref`.
 @_db_required
-def test_upgrade_removes_legacy_target_lang_setting():
+def test_t115_migration_purges_legacy_translation_settings():
     cfg = _alembic_config()
     Session = get_session_factory()
-    try:
-        command.downgrade(cfg, "20261129_0009")
-        with Session() as session:
-            session.add(AppSetting(key="translation_target_lang", value="fr"))
-            session.commit()
-        command.upgrade(cfg, "head")
-        with Session() as session:
-            assert session.get(AppSetting, "translation_target_lang") is None
-    finally:
-        command.upgrade(cfg, "head")
+    with Session() as session:
+        session.add(AppSetting(key="translation_target_lang", value="fr"))
+        session.add(AppSetting(key="translation_credential_ref", value="env:OLD_SECRET"))
+        session.add(AppSetting(key="translation_model", value="keep-me"))
+        session.commit()
+    command.upgrade(cfg, "head")
+    with Session() as session:
+        assert session.get(AppSetting, "translation_target_lang") is None
+        assert session.get(AppSetting, "translation_credential_ref") is None
+        assert session.get(AppSetting, "translation_model") is not None
 
 
 @_db_required
@@ -306,8 +310,8 @@ def test_t114_api_end_to_end_local_endpoint_normalization_toggle_and_fail_closed
                     "translation_allow_private_hosts": "1",
                     "translation_endpoint": raw_base,
                     "translation_model": "qwen-local",
-                    "translation_credential_ref": "env:KKMAIL_TEST_LOCAL_KEY",
-                }
+                },
+                "translation_api_key": "local-secret",
             },
             headers=headers,
         )

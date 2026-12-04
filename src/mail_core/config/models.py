@@ -23,7 +23,7 @@ class MailCoreConfig:
     idle_backoff_max_s: float = 300.0; idle_hysteresis_s: float = 300.0; folder_patrol_enabled: bool = True
     folder_patrol_interval_s: float = 1200.0; folder_patrol_max_probes: int = 200; folder_patrol_max_unprobed_s: float = 2400.0
     translation_enabled: bool = False; translation_allow_private_hosts: bool = False; translation_endpoint: str = ''; translation_model: str = ''
-    translation_api_key_ref: str = 'env:MAIL_CORE_TRANSLATION_API_KEY'; translation_max_chars: int = 20000; translation_timeout_s: float = 30.0
+    translation_max_chars: int = 20000; translation_timeout_s: float = 30.0
     secret_key: str = ''; session_max_age: int = 30 * 86400; cookie_samesite: str = 'lax'; login_max_failures: int = 10
     login_window_s: float = 300.0; sse_max_connections: int = 128
     def _validate_outbound_settings(self) -> None:
@@ -79,7 +79,6 @@ class MailCoreConfig:
         if self.translation_enabled:
             if not self.translation_endpoint.strip(): raise ConfigError('translation_enabled requires MAIL_CORE_TRANSLATION_ENDPOINT')
             if not self.translation_model.strip(): raise ConfigError('translation_enabled requires MAIL_CORE_TRANSLATION_MODEL')
-            if not self.translation_api_key_ref.strip(): raise ConfigError('translation_enabled requires MAIL_CORE_TRANSLATION_API_KEY_REF')
             self._validate_translation_endpoint()
         self._validate_outbound_settings()
     def _validate_translation_endpoint(self) -> None:
