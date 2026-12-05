@@ -250,6 +250,28 @@ describe('<SettingsModal />', () => {
     await waitFor(() => expect(engineSelect.textContent).toContain('仅浏览器'))
   })
 
+  it('offers the Google provider and hides OpenAI-only translation fields (t118 AC-002)', async () => {
+    settingsResponse = { translation_provider: 'openai', translation_enabled: '0', translation_endpoint: '' }
+    const { container } = await render(<SettingsPage />)
+    await click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('通用')) || null)
+
+    const card = container.querySelector('[data-ui=ST17]') as HTMLElement
+    await waitFor(() => expect(card).not.toBeNull())
+    const providerSelect = card.querySelector('[role=combobox][aria-label="翻译服务"]') as HTMLElement
+    expect(providerSelect.textContent).toContain('OpenAI 兼容')
+
+    await changeSelect(providerSelect, 'google')
+    expect(card.textContent).toContain('Google 翻译无需端点、模型或 API 密钥')
+    expect(card.querySelector('input[type="url"]')).toBeNull()
+    expect(card.querySelector('input[type="password"]')).toBeNull()
+
+    await click([...card.querySelectorAll('button')].find((button) => button.textContent === '保存') || null)
+    await waitFor(() => expect(puts).toEqual([
+      { url: '/api/settings', body: { settings: { translation_provider: 'google' } } },
+    ]))
+    await waitFor(() => expect(providerSelect.textContent).toContain('Google 翻译'))
+  })
+
   it('keeps general and translation drafts isolated and only submits the saved section (t111 AC-004)', async () => {
     settingsResponse = {
       app_timezone: 'Asia/Shanghai',
@@ -1645,7 +1667,6 @@ describe('<SettingsModal /> per-scope pending gate (A125)', () => {
       '邮件正文翻译优先使用浏览器内置能力',
       '仅验证 en→zh 样例',
       '浏览器翻译不可用时的回退',
-      'OpenAI 兼容',
       '按 Unicode 码点计量',
       '服务端单批上游时限',
       '修改应用登录密码，不会修改邮箱服务商密码。',

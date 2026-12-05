@@ -123,6 +123,7 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
   const translation = {
     enabled: translationDraft.translation_enabled ?? saved.translation_enabled ?? '0',
     engine: translationDraft.translation_engine ?? saved.translation_engine ?? 'auto',
+    provider: translationDraft.translation_provider ?? saved.translation_provider ?? 'openai',
     allowPrivateHosts: translationDraft.translation_allow_private_hosts ?? saved.translation_allow_private_hosts ?? '0',
     endpoint: translationDraft.translation_endpoint ?? saved.translation_endpoint ?? '',
     model: translationDraft.translation_model ?? saved.translation_model ?? '',
@@ -571,6 +572,7 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
                 const fields: Array<[keyof typeof translation, string]> = [
                   ['enabled', 'translation_enabled'],
                   ['engine', 'translation_engine'],
+                  ['provider', 'translation_provider'],
                   ['allowPrivateHosts', 'translation_allow_private_hosts'],
                   ['endpoint', 'translation_endpoint'],
                   ['model', 'translation_model'],
@@ -586,6 +588,7 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
                 if (!Object.keys(patch).length && !nextApiKey) { report('translation', '没有改动'); return }
                 if (patch.translation_enabled !== undefined && !['0', '1'].includes(patch.translation_enabled)) { report('translation', '启用状态无效', true); return }
                 if (patch.translation_engine !== undefined && !['auto', 'browser', 'server'].includes(patch.translation_engine)) { report('translation', '翻译引擎无效', true); return }
+                if (patch.translation_provider !== undefined && !['openai', 'google'].includes(patch.translation_provider)) { report('translation', '翻译服务无效', true); return }
                 if (patch.translation_allow_private_hosts !== undefined && !['0', '1'].includes(patch.translation_allow_private_hosts)) { report('translation', '私网放行状态无效', true); return }
                 if (patch.translation_max_chars !== undefined && (!Number.isInteger(Number(patch.translation_max_chars)) || Number(patch.translation_max_chars) < 1 || Number(patch.translation_max_chars) > 2000000)) { report('translation', '字符上限必须是 1 到 2000000 的整数', true); return }
                 if (patch.translation_timeout_s !== undefined && (!Number.isFinite(Number(patch.translation_timeout_s)) || Number(patch.translation_timeout_s) < 1 || Number(patch.translation_timeout_s) > 600)) { report('translation', '超时必须为 1 到 600 秒', true); return }
@@ -597,14 +600,19 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
                   setTranslationApiKeyDraft('')
                 }, '翻译设置已保存')
               }}><fieldset disabled={pendingTranslation || !settingsQuery.isSuccess}><div className="settings-fields">
+                <div className="settings-field"><span>翻译服务</span><Select value={translation.provider} onChange={value => { setTranslationDraft(current => ({ ...current, translation_provider: value })); if (value === 'google') setTranslationApiKeyDraft('') }} options={[{ value: 'openai', label: 'OpenAI 兼容' }, { value: 'google', label: 'Google 翻译' }]} ariaLabel="翻译服务" /></div>
                 <div className="settings-field"><span>翻译引擎</span><Select value={translation.engine} onChange={value => setTranslationDraft(current => ({ ...current, translation_engine: value }))} options={[{ value: 'auto', label: '自动（优先浏览器）' }, { value: 'browser', label: '仅浏览器' }, { value: 'server', label: '仅服务端' }]} ariaLabel="翻译引擎" /></div>
                 <div className="settings-field"><span>启用服务端翻译</span><Select value={translation.enabled} onChange={value => setTranslationDraft(current => ({ ...current, translation_enabled: value }))} options={[{ value: '0', label: '关闭' }, { value: '1', label: '启用' }]} ariaLabel="启用服务端翻译" /></div>
-                <div className="settings-field"><span>允许私有/回环端点</span><Select value={translation.allowPrivateHosts} onChange={value => setTranslationDraft(current => ({ ...current, translation_allow_private_hosts: value }))} options={[{ value: '0', label: '关闭' }, { value: '1', label: '允许' }]} ariaLabel="允许私有/回环端点" /></div>
-                <label className="settings-field"><span>服务端点</span><input type="url" value={translation.endpoint} onChange={event => setTranslationDraft(current => ({ ...current, translation_endpoint: event.target.value }))} placeholder="https://api.example.com" /></label>
-                <label className="settings-field"><span>模型</span><input value={translation.model} onChange={event => setTranslationDraft(current => ({ ...current, translation_model: event.target.value }))} placeholder="gpt-4o-mini" /></label>
-                <label className="settings-field"><span>API 密钥{translationApiKeyConfigured ? '（已保存密钥）' : ''}</span><input type="password" autoComplete="new-password" value={translationApiKeyDraft} onChange={event => setTranslationApiKeyDraft(event.target.value)} placeholder={translationApiKeyConfigured ? '留空保持不变' : ''} /></label>
-                <label className="settings-field"><span>单批字符上限</span><input type="number" step="1" min="1" max="2000000" value={translation.maxChars} onChange={event => setTranslationDraft(current => ({ ...current, translation_max_chars: event.target.value }))} /></label>
-                <label className="settings-field"><span>超时（秒）</span><input type="number" step="any" min="1" max="600" value={translation.timeoutS} onChange={event => setTranslationDraft(current => ({ ...current, translation_timeout_s: event.target.value }))} /></label>
+                {translation.provider === 'google' ? (
+                  <div className="settings-feedback" role="status">Google 翻译无需端点、模型或 API 密钥。</div>
+                ) : (<>
+                  <div className="settings-field"><span>允许私有/回环端点</span><Select value={translation.allowPrivateHosts} onChange={value => setTranslationDraft(current => ({ ...current, translation_allow_private_hosts: value }))} options={[{ value: '0', label: '关闭' }, { value: '1', label: '允许' }]} ariaLabel="允许私有/回环端点" /></div>
+                  <label className="settings-field"><span>服务端点</span><input type="url" value={translation.endpoint} onChange={event => setTranslationDraft(current => ({ ...current, translation_endpoint: event.target.value }))} placeholder="https://api.example.com" /></label>
+                  <label className="settings-field"><span>模型</span><input value={translation.model} onChange={event => setTranslationDraft(current => ({ ...current, translation_model: event.target.value }))} placeholder="gpt-4o-mini" /></label>
+                  <label className="settings-field"><span>API 密钥{translationApiKeyConfigured ? '（已保存密钥）' : ''}</span><input type="password" autoComplete="new-password" value={translationApiKeyDraft} onChange={event => setTranslationApiKeyDraft(event.target.value)} placeholder={translationApiKeyConfigured ? '留空保持不变' : ''} /></label>
+                  <label className="settings-field"><span>单批字符上限</span><input type="number" step="1" min="1" max="2000000" value={translation.maxChars} onChange={event => setTranslationDraft(current => ({ ...current, translation_max_chars: event.target.value }))} /></label>
+                  <label className="settings-field"><span>超时（秒）</span><input type="number" step="any" min="1" max="600" value={translation.timeoutS} onChange={event => setTranslationDraft(current => ({ ...current, translation_timeout_s: event.target.value }))} /></label>
+                </>)}
               </div><div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><button className="settings-button is-primary" type="submit">保存</button>{translationApiKeyConfigured && <button className="settings-button is-danger" type="button" onClick={() => { if (!confirmAction('确认清除已保存的翻译 API 密钥？')) return; void run('translation', '清除翻译密钥', async () => { const res = await api.updateSettings({}, { clearTranslationApiKey: true }); qc.setQueryData(queryKeys.settings, { settings: res.settings, translationApiKeyConfigured: Boolean(res.translation_api_key_configured) }); await qc.invalidateQueries({ queryKey: queryKeys.settings }); setTranslationApiKeyDraft('') }, '翻译密钥已清除') }}>清除密钥</button>}</div></fieldset></form><Status value={feedback.translation} />
             </section>
             <section className="settings-card"><h2>登录安全</h2>

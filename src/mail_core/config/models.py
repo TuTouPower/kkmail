@@ -22,7 +22,7 @@ class MailCoreConfig:
     idle_quota: int = runtime_budget.DEFAULT_IDLE_QUOTA; idle_max_duration_s: float = 1680.0; idle_backoff_base_s: float = 5.0
     idle_backoff_max_s: float = 300.0; idle_hysteresis_s: float = 300.0; folder_patrol_enabled: bool = True
     folder_patrol_interval_s: float = 1200.0; folder_patrol_max_probes: int = 200; folder_patrol_max_unprobed_s: float = 2400.0
-    translation_enabled: bool = False; translation_allow_private_hosts: bool = False; translation_endpoint: str = ''; translation_model: str = ''
+    translation_enabled: bool = False; translation_provider: str = 'openai'; translation_allow_private_hosts: bool = False; translation_endpoint: str = ''; translation_model: str = ''
     translation_max_chars: int = 20000; translation_timeout_s: float = 30.0
     secret_key: str = ''; session_max_age: int = 30 * 86400; cookie_samesite: str = 'lax'; login_max_failures: int = 10
     login_window_s: float = 300.0; sse_max_connections: int = 128
@@ -76,7 +76,8 @@ class MailCoreConfig:
             raise ConfigError(f'invalid translation_max_chars: {self.translation_max_chars} (must be an integer between 1 and 2000000)')
         if parse_translation_timeout_s(self.translation_timeout_s) is None:
             raise ConfigError(f'invalid translation_timeout_s: {self.translation_timeout_s} (must be finite and between 1 and 600 seconds)')
-        if self.translation_enabled:
+        if self.translation_provider not in ('openai', 'google'): raise ConfigError("translation_provider must be 'openai' or 'google'")
+        if self.translation_enabled and self.translation_provider == 'openai':
             if not self.translation_endpoint.strip(): raise ConfigError('translation_enabled requires MAIL_CORE_TRANSLATION_ENDPOINT')
             if not self.translation_model.strip(): raise ConfigError('translation_enabled requires MAIL_CORE_TRANSLATION_MODEL')
             self._validate_translation_endpoint()

@@ -29,12 +29,12 @@
 
 <!-- /规范 -->
 
-- [ ] AC-001：公开设置接口返回 `translation_provider`；未保存时为 `openai`，保存 `openai`/`google` 后按写入值回显，其他值被拒绝且不改变已存值。
-- [ ] AC-002：设置页「翻译服务」卡片提供提供方选择（OpenAI 兼容 / Google 翻译）；选 Google 时端点、模型、私网开关与密钥字段不可编辑并说明无需配置；保存只提交该卡片中发生改动的字段。
-- [ ] AC-003：`translation_provider=google` 且启用翻译时，服务端按片段顺序调用 Google 多 `q` 批量接口并返回相同数量的译文；空白片段保持原样，不外发；不要求端点、模型或 API 密钥。
-- [ ] AC-004：`/api/mail/translation/limits` 在 Google 提供方下返回 Google 适用的段数与字符上限；OpenAI 提供方返回既有上限。前端按返回上限分批。
-- [ ] AC-005：Google 上游超时、限流、非预期响应映射为现有明确错误类别，不把正文、URL 或凭据写入错误信息；OpenAI 提供方行为不变。
-- [ ] [deploy] AC-006：真实部署下切换 Google 提供方后，英文正文经「翻译」按钮得到简体中文译文并显示译文状态；切回 OpenAI 提供方后仍能使用既有端点。
+- [x] AC-001：公开设置接口返回 `translation_provider`；未保存时为 `openai`，保存 `openai`/`google` 后按写入值回显，其他值被拒绝且不改变已存值。
+- [x] AC-002：设置页「翻译服务」卡片提供提供方选择（OpenAI 兼容 / Google 翻译）；选 Google 时端点、模型、私网开关与密钥字段不可编辑并说明无需配置；保存只提交该卡片中发生改动的字段。
+- [x] AC-003：`translation_provider=google` 且启用翻译时，服务端按片段顺序调用 Google 多 `q` 批量接口并返回相同数量的译文；空白片段保持原样，不外发；不要求端点、模型或 API 密钥。
+- [x] AC-004：`/api/mail/translation/limits` 在 Google 提供方下返回 Google 适用的段数与字符上限；OpenAI 提供方返回既有上限。前端按返回上限分批。
+- [x] AC-005：Google 上游超时、限流、非预期响应映射为现有明确错误类别，不把正文、URL 或凭据写入错误信息；OpenAI 提供方行为不变。
+- [x] [deploy] AC-006：真实部署下切换 Google 提供方后，英文正文经「翻译」按钮得到简体中文译文并显示译文状态；切回 OpenAI 提供方后仍能使用既有端点。
 
 ### 可测试性声明
 

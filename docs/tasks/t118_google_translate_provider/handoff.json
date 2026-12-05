@@ -1,0 +1,15 @@
+{
+  "tid": "t118",
+  "attempt": 1,
+  "execution_id": "259820fdeab64a5a8b725d2987ac5fd7",
+  "status": "done",
+  "branch": "t118_google_translate_provider",
+  "base_sha": "7f7c79be5e82f46cdf0501bac916224ce3589c58",
+  "spec_source_sha": "7f7c79be5e82f46cdf0501bac916224ce3589c58",
+  "tests": "后端 `scripts/run-mail-core-tests.sh unit` 1943 passed / 657 skipped；DB 用例 `translation_provider` 与 `google_provider_limits` passed；前端 `npm test` 60 files / 686 passed，`npm run lint` 0 warnings，`npx tsc -b` 通过，`npm run build` 通过；模板契约 400 passed / 1 skipped；敏感扫描 0 违规。",
+  "blackbox": "`npm --prefix src/frontend run test:e2e` 32 passed；真实网络 Google 直连验证通过；真实部署验证：本 worktree 构建 `kkmail-app:t118` 临时容器连生产 DB 启动，Playwright 登录后切 Google 提供方点击翻译，2.3 秒显示「译文 · 简体中文」（AC-006），验证后清理临时容器与镜像。",
+  "review": "Round 1 FAIL（1 important / 2 minor）全部已修；Round 2 PASS，0 新 finding，AC 6/6 TICK-VALID",
+  "review_scope": "d5f5d5163bfae2a9",
+  "pending": [],
+  "findings": []
+}

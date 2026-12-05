@@ -201,3 +201,29 @@ def test_translation_enabled_rejects_invalid_endpoint_at_startup(endpoint):
                 "MAIL_CORE_TRANSLATION_MODEL": "test-model",
             }
         )
+
+
+def test_translation_provider_default_and_google_without_endpoint():
+    assert load_config({}).translation_provider == "openai"
+
+    cfg = load_config(
+        {
+            "MAIL_CORE_TRANSLATION_ENABLED": "1",
+            "MAIL_CORE_TRANSLATION_PROVIDER": "google",
+        }
+    )
+    assert cfg.translation_provider == "google"
+    assert cfg.translation_enabled is True
+    assert cfg.translation_endpoint == ""
+    assert cfg.translation_model == ""
+
+    with pytest.raises(ConfigError, match="translation_provider"):
+        load_config({"MAIL_CORE_TRANSLATION_PROVIDER": "deepl"})
+
+    with pytest.raises(ConfigError, match="MAIL_CORE_TRANSLATION_ENDPOINT"):
+        load_config(
+            {
+                "MAIL_CORE_TRANSLATION_ENABLED": "1",
+                "MAIL_CORE_TRANSLATION_PROVIDER": "openai",
+            }
+        )

@@ -198,6 +198,50 @@ def test_settings_api_rejects_removed_target_lang_key(monkeypatch):
 
 
 @_db_required
+def test_settings_api_persists_translation_provider():
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {TEST_API_KEY}"}
+
+    res = client.get("/api/settings", headers=headers)
+    assert res.status_code == 200
+    assert res.json()["settings"]["translation_provider"] == "openai"
+
+    res = client.put(
+        "/api/settings",
+        json={"settings": {"translation_provider": "google"}},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    assert res.json()["settings"]["translation_provider"] == "google"
+
+    res = client.put(
+        "/api/settings",
+        json={"settings": {"translation_provider": "deepl"}},
+        headers=headers,
+    )
+    assert res.status_code == 400
+    assert "translation_provider" in res.json()["detail"]
+
+    res = client.get("/api/settings", headers=headers)
+    assert res.json()["settings"]["translation_provider"] == "google"
+
+
+@_db_required
+def test_translation_limits_endpoint_uses_google_provider_limits():
+    Session = get_session_factory()
+    with Session() as session:
+        update_public_settings(session, {"translation_provider": "google"})
+        session.commit()
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {TEST_API_KEY}"}
+
+    res = client.get("/api/mail/translation/limits", headers=headers)
+
+    assert res.status_code == 200
+    assert res.json() == {"max_segments": 100, "max_chars": 4500, "timeout_s": 20.0}
+
+
+@_db_required
 def test_settings_api_persists_translation_engine():
     client = TestClient(app)
     headers = {"Authorization": f"Bearer {TEST_API_KEY}"}
