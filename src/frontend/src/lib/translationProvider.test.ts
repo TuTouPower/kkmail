@@ -5,6 +5,7 @@ import {
   MAX_TRANSLATION_BATCHES,
   planServerTranslation,
   restoreServerTranslations,
+  SERVER_NOT_CONFIGURED_MESSAGE,
   TRANSLATION_TOTAL_BUDGET_MS,
   translateSegments,
   TranslationNotConfiguredError,
@@ -77,6 +78,42 @@ describe('translationProvider', () => {
     const outcome = await translateSegments(['Hello'], 'm-1', new AbortController().signal)
     expect(outcome.engine).toBe('server')
     expect(outcome.translations).toEqual(['译:Hello'])
+  })
+
+  it('uses the server engine without touching the browser Translator', async () => {
+    stubBrowser()
+    const outcome = await translateSegments(['Hello'], 'm-1', new AbortController().signal, undefined, 'server')
+    const TranslatorCtor = (globalThis as unknown as { Translator: { create: ReturnType<typeof vi.fn> } }).Translator
+    expect(TranslatorCtor.create).not.toHaveBeenCalled()
+    expect(outcome.engine).toBe('server')
+    expect(outcome.translations).toEqual(['译:Hello'])
+    expect(translateBodies).toEqual([['Hello']])
+  })
+
+  it('uses the browser-only engine when on-device succeeds and never posts', async () => {
+    stubBrowser()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const outcome = await translateSegments(['Hello'], 'm-1', new AbortController().signal, undefined, 'browser')
+    expect(outcome.engine).toBe('browser')
+    expect(outcome.translations).toEqual(['本机:Hello'])
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('reports a server-specific message when server-only is not configured', async () => {
+    translateResponder = () => json({ detail: 'translation service is not configured' }, 503)
+    await expect(
+      translateSegments(['Hello'], 'm-1', new AbortController().signal, undefined, 'server'),
+    ).rejects.toThrow(SERVER_NOT_CONFIGURED_MESSAGE)
+  })
+
+  it('fails without a server request when the browser-only engine is unavailable', async () => {
+    stubBrowser('unavailable')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    await expect(
+      translateSegments(['Hello'], 'm-1', new AbortController().signal, undefined, 'browser'),
+    ).rejects.toMatchObject({ kind: 'unavailable', message: expect.stringContaining('翻译引擎') })
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(translateBodies).toHaveLength(0)
   })
 
   it('falls back to the server for Latin text when the detector is not available', async () => {

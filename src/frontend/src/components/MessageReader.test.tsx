@@ -166,16 +166,21 @@ const posts: Array<{ url: string; body: unknown }> = []
 const translateCalls: Array<{ url: string; body: { segments: string[] } }> = []
 let translateResponder: (body: { segments: string[] }) => Response | Promise<Response> = (body) =>
   json({ translations: body.segments.map(() => '译文'), target_lang: 'zh-CN' })
+let translationEngine = 'auto'
+let settingsResponder: (() => Response | Promise<Response>) | null = null
 const nullDateItem = { ...item, id: 'm-null-date', date: '2026-10-20T08:00:00Z' }
 
 beforeEach(() => {
   posts.length = 0
   translateCalls.length = 0
+  translationEngine = 'auto'
+  settingsResponder = null
   translateResponder = (body) => json({ translations: body.segments.map(() => '译文'), target_lang: 'zh-CN' })
   clearDiagnosticLogs()
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
     const u = String(url)
     if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
+    if (u === '/api/settings') return settingsResponder ? settingsResponder() : json({ settings: { translation_engine: translationEngine }, translation_api_key_configured: false })
     if (u.startsWith('/api/accounts')) return json({ accounts: [], total: 0, limit: 200, offset: 0, has_more: false })
     if (u === '/api/mail/translation/limits') return json({ max_segments: 500, max_chars: 20000, timeout_s: 30 })
     if (u.endsWith('/translate')) {
@@ -1305,6 +1310,48 @@ describe('<MessageReader />', () => {
     await waitFor(() => expect(container.textContent).toContain('本机译文'))
     expect(translateCalls).toHaveLength(0)
     expect(container.querySelector('[data-ui=MR15]')?.textContent).toContain('译文 · 简体中文')
+  })
+
+  it('uses the server-only engine from settings and skips the browser translator (t117 AC-003)', async () => {
+    translationEngine = 'server'
+    const translate = stubBrowserTranslator(['本机译文'])
+    useMailStore.setState({ selectedKey: 'm-1' })
+    const { container } = await render(<MessageReader />)
+
+    await waitFor(() => expect(container.textContent).toContain('plain body text'))
+    await click(container.querySelector('[data-ui=MR14]')!)
+
+    await waitFor(() => expect(translateCalls).toHaveLength(1))
+    await waitFor(() => expect(container.textContent).toContain('译文'))
+    expect(translate).not.toHaveBeenCalled()
+    expect(translateCalls[0].body.segments).toEqual(['plain body text'])
+  })
+
+  it('disables translation until the engine preference has loaded (t117 AC-003)', async () => {
+    settingsResponder = () => new Promise<Response>(() => {})
+    useMailStore.setState({ selectedKey: 'm-1' })
+    const { container } = await render(<MessageReader />)
+
+    await waitFor(() => expect(container.textContent).toContain('plain body text'))
+    const button = container.querySelector('[data-ui=MR14]') as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    expect(button.getAttribute('title')).toBe('翻译设置加载中')
+    expect(translateCalls).toHaveLength(0)
+  })
+
+  it('refuses translation with an explicit error when the engine preference fails to load (t117 AC-004)', async () => {
+    settingsResponder = () => json({ detail: 'settings unavailable' }, 500)
+    const translate = stubBrowserTranslator(['本机译文'])
+    useMailStore.setState({ selectedKey: 'm-1' })
+    const { container } = await render(<MessageReader />)
+
+    await waitFor(() => expect(container.textContent).toContain('plain body text'))
+    await waitFor(() => expect(container.querySelector('[data-ui=MR14]')?.getAttribute('title')).toBe('翻译设置加载失败，点击重试'))
+    await click(container.querySelector('[data-ui=MR14]')!)
+
+    await waitFor(() => expect(container.textContent).toContain('翻译设置加载失败，请重试。'))
+    expect(translate).not.toHaveBeenCalled()
+    expect(translateCalls).toHaveLength(0)
   })
 
   it('falls back to the configured server when on-device translation fails (t103 AC-004)', async () => {

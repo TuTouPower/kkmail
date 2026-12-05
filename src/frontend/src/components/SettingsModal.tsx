@@ -122,6 +122,7 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
   const timeoutSeconds = generalDraft.mail_fetch_timeout_seconds ?? saved.mail_fetch_timeout_seconds ?? ''
   const translation = {
     enabled: translationDraft.translation_enabled ?? saved.translation_enabled ?? '0',
+    engine: translationDraft.translation_engine ?? saved.translation_engine ?? 'auto',
     allowPrivateHosts: translationDraft.translation_allow_private_hosts ?? saved.translation_allow_private_hosts ?? '0',
     endpoint: translationDraft.translation_endpoint ?? saved.translation_endpoint ?? '',
     model: translationDraft.translation_model ?? saved.translation_model ?? '',
@@ -569,6 +570,7 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
                 const patch: Record<string, string> = {}
                 const fields: Array<[keyof typeof translation, string]> = [
                   ['enabled', 'translation_enabled'],
+                  ['engine', 'translation_engine'],
                   ['allowPrivateHosts', 'translation_allow_private_hosts'],
                   ['endpoint', 'translation_endpoint'],
                   ['model', 'translation_model'],
@@ -583,6 +585,7 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
                 const nextApiKey = translationApiKeyDraft.trim()
                 if (!Object.keys(patch).length && !nextApiKey) { report('translation', '没有改动'); return }
                 if (patch.translation_enabled !== undefined && !['0', '1'].includes(patch.translation_enabled)) { report('translation', '启用状态无效', true); return }
+                if (patch.translation_engine !== undefined && !['auto', 'browser', 'server'].includes(patch.translation_engine)) { report('translation', '翻译引擎无效', true); return }
                 if (patch.translation_allow_private_hosts !== undefined && !['0', '1'].includes(patch.translation_allow_private_hosts)) { report('translation', '私网放行状态无效', true); return }
                 if (patch.translation_max_chars !== undefined && (!Number.isInteger(Number(patch.translation_max_chars)) || Number(patch.translation_max_chars) < 1 || Number(patch.translation_max_chars) > 2000000)) { report('translation', '字符上限必须是 1 到 2000000 的整数', true); return }
                 if (patch.translation_timeout_s !== undefined && (!Number.isFinite(Number(patch.translation_timeout_s)) || Number(patch.translation_timeout_s) < 1 || Number(patch.translation_timeout_s) > 600)) { report('translation', '超时必须为 1 到 600 秒', true); return }
@@ -594,6 +597,7 @@ export default function SettingsPage({ sidebarToggleRef, oauthReturn = false, on
                   setTranslationApiKeyDraft('')
                 }, '翻译设置已保存')
               }}><fieldset disabled={pendingTranslation || !settingsQuery.isSuccess}><div className="settings-fields">
+                <div className="settings-field"><span>翻译引擎</span><Select value={translation.engine} onChange={value => setTranslationDraft(current => ({ ...current, translation_engine: value }))} options={[{ value: 'auto', label: '自动（优先浏览器）' }, { value: 'browser', label: '仅浏览器' }, { value: 'server', label: '仅服务端' }]} ariaLabel="翻译引擎" /></div>
                 <div className="settings-field"><span>启用服务端翻译</span><Select value={translation.enabled} onChange={value => setTranslationDraft(current => ({ ...current, translation_enabled: value }))} options={[{ value: '0', label: '关闭' }, { value: '1', label: '启用' }]} ariaLabel="启用服务端翻译" /></div>
                 <div className="settings-field"><span>允许私有/回环端点</span><Select value={translation.allowPrivateHosts} onChange={value => setTranslationDraft(current => ({ ...current, translation_allow_private_hosts: value }))} options={[{ value: '0', label: '关闭' }, { value: '1', label: '允许' }]} ariaLabel="允许私有/回环端点" /></div>
                 <label className="settings-field"><span>服务端点</span><input type="url" value={translation.endpoint} onChange={event => setTranslationDraft(current => ({ ...current, translation_endpoint: event.target.value }))} placeholder="https://api.example.com" /></label>

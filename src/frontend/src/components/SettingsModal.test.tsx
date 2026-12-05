@@ -39,7 +39,8 @@ beforeEach(() => {
       if (init.method === 'PUT') {
         const parsed = JSON.parse(String(init.body))
         puts.push({ url: u, body: parsed })
-        return json({ ok: true, settings: parsed.settings })
+        settingsResponse = { ...settingsResponse, ...parsed.settings }
+        return json({ ok: true, settings: parsed.settings, translation_api_key_configured: false })
       }
       return json({ settings: settingsResponse })
     }
@@ -211,6 +212,42 @@ describe('<SettingsModal />', () => {
     await waitFor(() => expect(puts).toEqual([
       { url: '/api/settings', body: { settings: { translation_endpoint: 'https://runtime.example/v1/chat/completions' } } },
     ]))
+  })
+
+  it('shows the default translation engine and saves only the changed engine preference (t117 AC-002)', async () => {
+    settingsResponse = { translation_enabled: '0', translation_endpoint: '' }
+    const { container } = await render(<SettingsPage />)
+    await click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('通用')) || null)
+
+    const card = container.querySelector('[data-ui=ST17]') as HTMLElement
+    await waitFor(() => expect(card).not.toBeNull())
+    const engineSelect = card.querySelector('[role=combobox][aria-label="翻译引擎"]') as HTMLElement
+    expect(engineSelect.textContent).toContain('自动')
+    await changeSelect(engineSelect, 'server')
+    await click([...card.querySelectorAll('button')].find((button) => button.textContent === '保存') || null)
+
+    await waitFor(() => expect(puts).toEqual([
+      { url: '/api/settings', body: { settings: { translation_engine: 'server' } } },
+    ]))
+  })
+
+  it('shows a saved non-default engine and re-displays the saved value (t117 AC-002)', async () => {
+    settingsResponse = { translation_engine: 'server', translation_enabled: '0', translation_endpoint: '' }
+    const { container } = await render(<SettingsPage />)
+    await click([...container.querySelectorAll('button')].find((button) => button.textContent?.includes('通用')) || null)
+
+    const card = container.querySelector('[data-ui=ST17]') as HTMLElement
+    await waitFor(() => expect(card).not.toBeNull())
+    const engineSelect = card.querySelector('[role=combobox][aria-label="翻译引擎"]') as HTMLElement
+    expect(engineSelect.textContent).toContain('仅服务端')
+
+    await changeSelect(engineSelect, 'browser')
+    await click([...card.querySelectorAll('button')].find((button) => button.textContent === '保存') || null)
+
+    await waitFor(() => expect(puts).toEqual([
+      { url: '/api/settings', body: { settings: { translation_engine: 'browser' } } },
+    ]))
+    await waitFor(() => expect(engineSelect.textContent).toContain('仅浏览器'))
   })
 
   it('keeps general and translation drafts isolated and only submits the saved section (t111 AC-004)', async () => {

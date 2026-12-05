@@ -28,6 +28,7 @@ def test_t115_public_allowlist_excludes_credential_ref_and_secrets():
     assert "app_timezone" in PUBLIC_SETTING_KEYS
     assert "mail_fetch_timeout_seconds" in PUBLIC_SETTING_KEYS
     assert "translation_enabled" in PUBLIC_SETTING_KEYS
+    assert "translation_engine" in PUBLIC_SETTING_KEYS
     assert "translation_allow_private_hosts" in PUBLIC_SETTING_KEYS
     assert "translation_endpoint" in PUBLIC_SETTING_KEYS
     assert "translation_credential_ref" not in PUBLIC_SETTING_KEYS
@@ -46,6 +47,9 @@ def test_translation_settings_validation():
     for value in ("0", "-1", "601", "abc"):
         with pytest.raises(ValueError):
             update_public_settings(session, {"translation_timeout_s": value})
+    for value in ("AUTO", "on-device", "", "service"):
+        with pytest.raises(ValueError, match="translation_engine"):
+            update_public_settings(session, {"translation_engine": value})
 
 
 def test_update_public_settings_rejects_unknown_or_secret():

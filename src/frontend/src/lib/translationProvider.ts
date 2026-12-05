@@ -3,6 +3,9 @@ import { isApiError } from '../api/client'
 import { translateInBrowser, type TranslationProgress } from './browserTranslation'
 import { joinLongSegment, protectLiterals, restoreLiterals, splitLongSegment, unicodeLength } from './mailTranslation'
 export type TranslationEngine = 'browser' | 'server'
+export type TranslationEnginePreference = 'auto' | 'browser' | 'server'
+export const BROWSER_ENGINE_UNAVAILABLE_MESSAGE = '浏览器翻译不可用，请在「设置 → 通用 → 翻译服务」将翻译引擎切换为「自动」或「服务端」。'
+export const SERVER_NOT_CONFIGURED_MESSAGE = '服务端翻译未配置，请在「设置 → 通用 → 翻译服务」启用服务端翻译并填写端点、模型和 API 密钥。'
 export interface TranslationOutcome { translations: string[]
   targetLang: string
   engine: TranslationEngine }
@@ -12,7 +15,7 @@ export class TranslationRequestError extends Error { readonly kind: TranslationF
     this.name = 'TranslationRequestError'
     this.kind = kind } }
 const NOT_CONFIGURED_MESSAGE = '浏览器翻译不可用，且未配置服务端翻译。阅读页右上角「翻译」按钮可直接测试；' + '也可在「设置 → 通用 → 翻译服务」配置服务端翻译或检查浏览器是否支持内置翻译。'
-export class TranslationNotConfiguredError extends TranslationRequestError { constructor() { super('not_configured', NOT_CONFIGURED_MESSAGE)
+export class TranslationNotConfiguredError extends TranslationRequestError { constructor(message: string = NOT_CONFIGURED_MESSAGE) { super('not_configured', message)
     this.name = 'TranslationNotConfiguredError' } }
 export const CLIENT_TIMEOUT_MARGIN_MS = 5000
 export const TRANSLATION_TOTAL_BUDGET_MS = 10 * 60_000
@@ -66,21 +69,24 @@ export function restoreServerTranslations(plan: ServerTranslationPlan, translate
     const gaps = splitGaps.get(segmentIndex)
     return gaps ? joinLongSegment(parts, gaps) : (parts[0] ?? original) }) }
 function throwIfAborted(signal: AbortSignal): void { if (signal.aborted) throw new DOMException('translation aborted', 'AbortError') }
-function classifyServerFailure(err: unknown): unknown { if (err instanceof TranslationRequestError) return err
+function classifyServerFailure(err: unknown, enginePreference: TranslationEnginePreference = 'auto'): unknown { if (err instanceof TranslationRequestError) return err
   if (isApiError(err)) { if (err.status === 403 || err.code === 'translation_private_target_blocked') { return new TranslationRequestError('unavailable', err.message) }
-    if (err.status === 503) return new TranslationNotConfiguredError()
+    if (err.status === 503) return new TranslationNotConfiguredError(enginePreference === 'server' ? SERVER_NOT_CONFIGURED_MESSAGE : NOT_CONFIGURED_MESSAGE)
     if (err.status === 422) { return new TranslationRequestError('input_limit', '正文超出翻译服务限制，请缩短内容后重试。') }
     if (err.code === 'timeout') { return new TranslationRequestError('timeout', '等待翻译服务响应超时，请重试。') }
     if (err.status === 502) { return new TranslationRequestError('unavailable', '翻译服务暂时不可用或超时，请稍后重试。') }
     return new TranslationRequestError('unavailable', '翻译失败，请重试。') }
   return err }
-export async function translateSegments(segments: string[], messageId: string, signal: AbortSignal, onProgress?: (progress: TranslationProgress) => void,): Promise<TranslationOutcome> {
-  const browser = await translateInBrowser(segments, onProgress)
-  if (browser) { return { translations: browser, targetLang: 'zh-CN', engine: 'browser' } }
+export async function translateSegments(segments: string[], messageId: string, signal: AbortSignal, onProgress?: (progress: TranslationProgress) => void, enginePreference: TranslationEnginePreference = 'auto',): Promise<TranslationOutcome> {
+  if (enginePreference !== 'server') {
+    const browser = await translateInBrowser(segments, onProgress)
+    if (browser) { return { translations: browser, targetLang: 'zh-CN', engine: 'browser' } }
+    if (enginePreference === 'browser') { throw new TranslationRequestError('unavailable', BROWSER_ENGINE_UNAVAILABLE_MESSAGE) }
+  }
   let limits
   try { limits = await fetchTranslationLimits(signal) } catch (err) {
     if (signal.aborted) throw err
-    throw classifyServerFailure(err) }
+    throw classifyServerFailure(err, enginePreference) }
   const protectedSegments = protectLiterals(segments)
   const plan = planServerTranslation(protectedSegments.segments, limits.max_chars, limits.max_segments)
   if (plan.batches.length > MAX_TRANSLATION_BATCHES) { throw new TranslationRequestError('input_limit', `正文超出单次翻译分批上限（${MAX_TRANSLATION_BATCHES} 批），请缩短内容后重试。`,) }
@@ -93,7 +99,7 @@ export async function translateSegments(segments: string[], messageId: string, s
     let result
     try { result = await translateMessage(messageId, batch.map((unit) => unit.text), { signal, timeoutMs: Math.min(clientTimeoutMs(limits.timeout_s), remainingMs) },) } catch (err) {
       if (signal.aborted) throw err
-      throw classifyServerFailure(err) }
+      throw classifyServerFailure(err, enginePreference) }
     if (result.translations.length !== batch.length) { throw new TranslationRequestError('unavailable', '翻译服务返回片段数量不一致，请重试。') }
     translatedUnits.push(...result.translations)
     targetLang = result.target_lang

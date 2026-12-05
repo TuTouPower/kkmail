@@ -197,6 +197,35 @@ def test_settings_api_rejects_removed_target_lang_key(monkeypatch):
     assert "translation_target_lang" in res.json()["detail"]
 
 
+@_db_required
+def test_settings_api_persists_translation_engine():
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {TEST_API_KEY}"}
+
+    res = client.get("/api/settings", headers=headers)
+    assert res.status_code == 200
+    assert res.json()["settings"]["translation_engine"] == "auto"
+
+    res = client.put(
+        "/api/settings",
+        json={"settings": {"translation_engine": "server"}},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    assert res.json()["settings"]["translation_engine"] == "server"
+
+    res = client.put(
+        "/api/settings",
+        json={"settings": {"translation_engine": "invalid"}},
+        headers=headers,
+    )
+    assert res.status_code == 400
+    assert "translation_engine" in res.json()["detail"]
+
+    res = client.get("/api/settings", headers=headers)
+    assert res.json()["settings"]["translation_engine"] == "server"
+
+
 # Replaced pre-clean-slate `test_upgrade_removes_legacy_target_lang_setting` (which downgraded to deleted revision 20261129_0009)
 # with t115 baseline migration cleanup test covering both `translation_target_lang` and `translation_credential_ref`.
 @_db_required
