@@ -677,3 +677,105 @@ def test_t115_api_settings_and_translate_password_only_encrypted_and_ignores_env
 
 
 
+
+
+def _capture_google(monkeypatch, *, results=None, raw=None, raise_exc=None):
+    from urllib.parse import parse_qs
+
+    calls: list[dict] = []
+
+    def fake(req, **kwargs):
+        calls.append({"req": req, "kwargs": kwargs})
+        if raise_exc is not None:
+            raise raise_exc
+        if raw is not None:
+            return _Response(raw.encode())
+        qs = parse_qs(req.data.decode())["q"]
+        body = [[f"译:{item}", "en"] for item in qs]
+        return _Response(json.dumps(body, ensure_ascii=False).encode())
+
+    monkeypatch.setattr("mail_core.translation.service.urlopen_outbound", fake)
+    return calls, fake
+
+
+def _google_config(**overrides) -> MailCoreConfig:
+    base = MailCoreConfig(
+        translation_enabled=True,
+        translation_provider="google",
+        translation_endpoint="",
+        translation_model="",
+    )
+    return replace(base, **overrides)
+
+
+def test_google_provider_batches_multiple_q_without_credentials(monkeypatch):
+    from urllib.parse import parse_qs
+
+    calls, fake = _capture_google(monkeypatch)
+    service = TranslationService(_google_config())
+
+    result = service.translate(["Hello", "   ", "World"])
+
+    assert result.translations == ("译:Hello", "   ", "译:World")
+    assert result.target_lang == "zh-CN"
+    assert len(calls) == 1
+    req = calls[0]["req"]
+    assert req.full_url.startswith("https://translate.googleapis.com/translate_a/t")
+    assert req.get_method() == "POST"
+    assert req.get_header("Authorization") is None
+    query = parse_qs(req.data.decode())
+    assert query["q"] == ["Hello", "World"]
+    assert query["client"] == ["gtx"]
+    assert query["sl"] == ["auto"]
+    assert query["tl"] == ["zh-CN"]
+    assert calls[0]["kwargs"]["timeout"] == 20.0
+
+
+def test_google_provider_chunks_by_segment_limit():
+    from mail_core.translation.service import _google_chunks
+
+    chunks = _google_chunks([f"item-{index}" for index in range(150)])
+
+    assert [len(chunk) for chunk in chunks] == [100, 50]
+
+
+def test_google_provider_limits_and_configured_without_endpoint(monkeypatch):
+    _capture_google(monkeypatch)
+    service = TranslationService(_google_config())
+
+    assert service.configured is True
+    assert service.max_segments == 100
+    assert service.max_chars == 4500
+    assert service.timeout_s == 20.0
+
+
+def test_google_provider_rejects_invalid_upstream_response(monkeypatch):
+    _capture_google(monkeypatch, raw='[["only-one","en"]]')
+    service = TranslationService(_google_config())
+
+    with pytest.raises(TranslationServiceUnavailable):
+        service.translate(["a", "b"])
+
+
+def test_google_provider_maps_transport_failure(monkeypatch):
+    _capture_google(monkeypatch, raise_exc=urllib.error.URLError("boom"))
+    service = TranslationService(_google_config())
+
+    with pytest.raises(TranslationServiceUnavailable):
+        service.translate(["a"])
+
+
+def test_translation_config_from_settings_maps_provider():
+    base = _config()
+    mapped = translation_config_from_settings(base, {"translation_provider": "google"})
+    assert mapped.translation_provider == "google"
+    assert translation_config_from_settings(base, {"translation_provider": "invalid"}).translation_provider == "openai"
+
+
+def test_google_provider_chunks_by_char_budget():
+    from mail_core.translation.service import _google_chunks
+
+    chunks = _google_chunks(["a" * 3000, "b" * 2000, "c" * 1000])
+
+    assert [len(chunk) for chunk in chunks] == [1, 2]
+    assert [sum(len(part) for part in chunk) for chunk in chunks] == [3000, 3000]
