@@ -152,6 +152,26 @@ def test_translate_endpoint_returns_translations(monkeypatch):
 
 
 @_db_required
+def test_translate_endpoint_does_not_persist_translation(monkeypatch):
+    _patch_service(monkeypatch, ["你好"])
+    message_id = _make_message()
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {TEST_API_KEY}"}
+
+    before = client.get(f"/api/mail/messages/{message_id}", headers=headers).json()
+    res = client.post(
+        f"/api/mail/messages/{message_id}/translate",
+        json={"segments": ["Hello"]},
+        headers=headers,
+    )
+    after = client.get(f"/api/mail/messages/{message_id}", headers=headers).json()
+
+    assert res.status_code == 200
+    assert after == before
+    assert "你好" not in json.dumps(after, ensure_ascii=False)
+
+
+@_db_required
 def test_translate_endpoint_missing_message(monkeypatch):
     _patch_service(monkeypatch, ["x"])
     client = TestClient(app)
