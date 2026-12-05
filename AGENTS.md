@@ -15,21 +15,16 @@ kkmail 是基于 mail-core 的现代化自托管多账号邮件客户端（FastA
 - **拒绝妥协**：严禁使用临时补丁或局部修补来规避底层重构；发现设计缺陷时必须从根因修正，必要时彻底重构或重写。
 - **零兼容性负担**：直接执行破坏性变更，**完全不需要考虑前后兼容**。
 
-## 项目目录与读写规则
+## 项目子模块分工
 
-|路径|用途|写权归属|
-|---|---|---|
-|`src/`|源码根；后端、前端、桌面端具体目录见下|仅在 task 执行期按 spec 修改，或经授权由 `pending-fix` 在 main 直修；debug 复现不得写入|
-|`src/mail_core/`|后端唯一实现（FastAPI + PostgreSQL + Worker）；分层见 `src/mail_core/README.md`|仅在 task 执行期按 spec 修改，或经授权由 `pending-fix` 在 main 直修|
-|`src/mail_core/db/alembic/`|数据库迁移；数据模型改动必须附带迁移|仅在 task 执行期修改，或经授权由 `pending-fix` 在 main 直修|
-|`src/frontend/`|前端唯一实现（React SPA，由 mail-core 同源提供）|仅在 task 执行期按 spec 修改，或经授权由 `pending-fix` 在 main 直修|
-|`src/desktop/`|Electron 桌面端主进程与 PostgreSQL 管理器|仅在 task 执行期按 spec 修改，或经授权由 `pending-fix` 在 main 直修|
-|`tests/`|测试套件（后端单测/集成测试与 E2E）|仅在 task 执行期按 spec 修改，或经授权由 `pending-fix` 在 main 直修；debug 复现不得写入|
-|`scripts/`|项目构建、迁移与开发脚本|仅在 task 执行期按 spec 修改，或经授权由 `pending-fix` 在 main 直修；debug 复现不得写入|
-|`docs/reviews/review_*/`|多路 review 会话产物（内部或外部评审生成）|报告`review_*.md` 入库；`_meta/` 过程文件已 gitignore；确认过时由 `repo-hygiene` 迁 `docs/archive/reviews/`|
-|`assets/`|静态资产源文件|仅在 task 执行期按 spec 修改，或经授权由 `pending-fix` 在 main 直修；debug 复现不得写入|
-|`.repo_template/docs/task_template/`|task 文件模板（非工作项）|只改模板本身|
-|`.repo_template/docs/review_prompts/`|review prompt 模板|改审查标准时更新|
+通用目录读写边界以本文下方 `repo_template` 托管区「目录与读写规则」为唯一权威；`src/` 内部子模块职责补充如下：
+
+|路径|用途|
+|---|---|
+|`src/mail_core/`|后端唯一实现（FastAPI + PostgreSQL + Worker）；分层与配置见 [`src/mail_core/README.md`](src/mail_core/README.md)|
+|`src/mail_core/db/alembic/`|数据库迁移脚本（单一基线加后续增量迁移）；数据模型变更须同步迁移与 schema 校验|
+|`src/frontend/`|前端唯一实现（React SPA，由 `mail_core` 同源托管）；架构见 [`src/frontend/ARCHITECTURE.md`](src/frontend/ARCHITECTURE.md)|
+|`src/desktop/`|Electron 桌面端主进程、安全加固与本地 PostgreSQL 管理器；说明见 [`src/desktop/README.md`](src/desktop/README.md)|
 
 <!-- repo-template:begin -->
 

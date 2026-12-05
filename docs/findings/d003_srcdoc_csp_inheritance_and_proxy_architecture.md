@@ -8,4 +8,4 @@
     3. Electron 源码事实：`src/desktop/main.js:209` 在 `onHeadersReceived` 中对所有响应强制应用 `frame-ancestors 'none'` 和 `_SPA_CSP`，独立端点嵌入 iframe 会在桌面端被直接拦截；
     4. 工业级实践一致性：Gmail、ProtonMail、Fastmail、Outlook.com 等所有具备服务端的现代化邮件系统均采用服务端图片代理而非客户端直连。
 - 影响：废弃独立 URL 正文渲染端点方案（t067 drop），立项服务端图片安全代理方案（t068），使宿主主应用、桌面端及邮件沙箱的 CSP 统一锁定为 `'self' data:`，彻底消解父子继承冲突与网络泄露。
-- 现状：有效
+- 现状：有效（补充说明：桌面端会话级 `onHeadersReceived` CSP 注入现收敛于 `src/desktop/hardening.js` 的 `applySessionHardening()`，邮件沙箱 `img-src` 现行完整策略为 `'self' data: cid:`，详见 [docs/specs/inbox_ui_and_search.md](../specs/inbox_ui_and_search.md)）。

@@ -6,7 +6,7 @@
 - **会话**：签名 Cookie（`MAIL_CORE_SECRET_KEY`，必填），`HttpOnly`，`SameSite=Lax`（`MAIL_CORE_COOKIE_SAMESITE`），有效期 `MAIL_CORE_SESSION_MAX_AGE`（默认 30 天）。Secure 属性按请求 scheme 推导：经 HTTPS 访问时自动启用，无配置项。
 - **CSRF**：Cookie 会话下所有写请求必须带 `X-CSRF-Token`；前端拿不到令牌时不会发出写请求。
 - **API Key**：`MAIL_CORE_API_KEYS`（逗号分隔或 JSON 列表），`Authorization: Bearer`；不接受查询串里的 key。
-- **登录限速**：同一客户端地址在 `MAIL_CORE_LOGIN_WINDOW_S`（默认 300s）内失败 `MAIL_CORE_LOGIN_MAX_FAILURES`（默认 10）次后返回 429。按套接字对端地址计数，不信任 `X-Forwarded-For`；在反向代理后请在 uvicorn 启动命令中使用命令行参数 `--forwarded-allow-ips=<代理地址>` 只信任代理地址（uvicorn 不读取环境变量）。
+- **登录限速**：同一客户端地址在 `MAIL_CORE_LOGIN_WINDOW_S`（默认 300s）内失败 `MAIL_CORE_LOGIN_MAX_FAILURES`（默认 10）次后返回 429。默认按套接字对端地址计数，忽略未受信的 `X-Forwarded-For`；置于反向代理后时，通过环境变量 `MAIL_CORE_FORWARDED_ALLOW_IPS=<代理 IP 或 CIDR>`（或 `python -m mail_core --proxy-headers --forwarded-allow-ips <代理 IP 或 CIDR>`）显式指定受信任代理对端。
 - 修改密码：`POST /api/auth/password`（需当前密码，新密码至少 8 位）。
 - `/health`、`/ready`、`/api/auth/login` 与 FastAPI 自带的 `/docs`、`/openapi.json` 不需要认证；后两者只暴露接口结构，不含数据。
 
@@ -40,7 +40,7 @@
     - DOMPurify：`WHOLE_DOCUMENT: false`；`FORBID_TAGS` 含 `script` / `style` / `iframe` / `object` / `embed` / `form` / `input` / `button` / `textarea` / `select` / `base` / `meta` / `link`；`FORBID_ATTR` 含 `srcset` / `formaction` / `action`；`ALLOW_UNKNOWN_PROTOCOLS: false`。
     - 是否按 HTML 渲染只看后端 `body_type`（`isHtmlBody`），禁止内容嗅探与 `dangerouslySetInnerHTML`。
 - iframe `sandbox="allow-popups allow-popups-to-escape-sandbox"`：邮件正文保持无脚本沙箱（**无** `allow-scripts`、**无** `allow-same-origin`），外链保留 `target="_blank"` 与 `rel="noopener noreferrer"`，在 Web SPA 模式下外部新窗口正常按浏览器安全策略运行，Electron 环境由主进程接管在系统浏览器中打开。
-- 远程图片默认不加载（srcdoc CSP `img-src data: cid:`）；阅读器提供**一次性**允许加载（`loadRemoteImages`）。
+- 远程外链图片默认拦截，宿主应用、桌面会话与正文沙箱 iframe 统一锁定 CSP `img-src 'self' data: cid:`（零浏览器直连外部网络）；用户单封放行或添加发件人白名单后，由服务端安全代理端点 `/api/mail/messages/{id}/remote-images` 经 SSRF 校验、10 MiB 体积上限与位图魔数核验后流式回传（详见 [`docs/specs/inbox_ui_and_search.md`](../specs/inbox_ui_and_search.md)）。
 - 附件只能按 UUID 下载，响应带 `Content-Disposition: attachment` 与 `X-Content-Type-Options: nosniff`；路径形式的访问被拒绝（见上文「UUID 即能力」）。
 
 ## 产品范围（安全相关）
@@ -65,10 +65,10 @@
 
 ## 防火墙与反向代理
 
-mail-core / compose **只监听 `127.0.0.1`**（API 默认 **8000**，不是旧 Flask **5000**）。
+默认仅绑定回环地址 `127.0.0.1`（Docker Compose 默认将宿主 `127.0.0.1:37281` 映射至容器 `8000`；非容器直跑 `python -m mail_core` 默认监听 `127.0.0.1:8000`）。
 
-- **不要**在防火墙上对公网开放 `8000/tcp`（或历史文档里的 `5000/tcp`）。
-- 需要远程访问时：只放行 **80/443**，由 TLS 反向代理转到本机 `127.0.0.1:8000`，会话 Cookie 的 Secure 属性会在 HTTPS 下按请求 scheme 自动启用；因 uvicorn 不读取环境变量，需在启动命令中传递命令行参数 `--forwarded-allow-ips=<代理地址>`（见 [deployment.md](deployment.md)）。
+- **不要**在防火墙上对公网直接开放 `37281/tcp` 或 `8000/tcp`。
+- 需要远程访问时：防火墙仅放行 **80/443**，由 TLS 反向代理转发至本机 `127.0.0.1:37281`（Compose）或 `127.0.0.1:8000`（直跑），并配置 `MAIL_CORE_FORWARDED_ALLOW_IPS=<代理 IP 或 CIDR>`（见 [deployment.md](deployment.md)）；会话 Cookie 的 `Secure` 属性在 HTTPS 请求下自动启用。
 - 桌面版同样只绑 loopback；不要把 sidecar 端口映射到局域网。
 
 ## 备份（勿用裸 `cp`）

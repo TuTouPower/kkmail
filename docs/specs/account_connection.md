@@ -76,5 +76,5 @@ ______________________________________________________________________
     - 账户编辑仅对非空提交字段进行合并，空字段保留原密文，避免误清空。
 2. **并发控制与死锁防护锁序**：
     - 为避免账户编辑、侧栏排序调整与后台 Token 轮换并发死锁，涉及组织与账户状态的写事务统一遵循全局锁序：
-        $$\\text{Sidebar 组织级 Advisory Lock} \\longrightarrow \\text{Account 行级锁} \\longrightarrow \\text{Credential / OAuth 流程锁}$$
+        $$\text{Sidebar 组织级 Advisory Lock} \longrightarrow \text{Account 行级锁} \longrightarrow \text{Credential / OAuth 流程锁}$$
     - 令牌轮换与编辑统一走加密行锁（`credential_edit` 协议），阻止旧内存快照覆写最新 Token。

@@ -9,8 +9,10 @@
 cd src/frontend
 npm ci
 npm run dev          # 启动开发服务器（http://127.0.0.1:5173），/api 代理转发至 mail-core
-npm run build        # 生产打包输出：dist/（生产镜像中由 mail-core 同源托管）
-npm test             # 执行 Vitest 单元测试与 OpenAPI 漂移校验
+npm run build        # tsc -b 类型检查并输出生产包至 dist/（生产环境由 mail-core 同源托管）
+npm run lint         # oxlint --deny-warnings 零警告静态检查
+npm test             # 执行 Vitest 单元测试、OpenAPI 漂移校验与 CSS/布局门禁（css:check）
+npm run test:e2e     # 运行基于 stubApi 的 Playwright 快速端到端测试
 ```
 
 可选配置：当页面源与 API 源不一致时，可设置 `VITE_API_BASE`（或运行时 `__KKMAIL_CONFIG__.apiBase`）。系统推荐并默认使用同源托管。

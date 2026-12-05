@@ -10,19 +10,16 @@
 - 可选文件：`adoption_decision.md`（采纳处置，处置以此为准）、`validation.md`、`regression.md`。
 - bundle 命名：`bundle_<unit>.md`，`<unit>` 用单元主题或序号，全会话内保持一种风格。
 
-## 历史会话布局差异（入库口径，不回改）
+## 当前在库审阅会话（按模板规则保留最近 5 个）
 
-|会话|与最小布局的差异|
+按 `AGENTS.md` 与 `repo_sync.py` 规则，`docs/reviews/` 仅保留最近 5 个 `review_*` 会话目录，更早的历史会话已从工作树移除并保留在 Git 历史中（不另设 `docs/archive/reviews/`）。当前在库 5 个会话及其布局说明如下：
+
+|会话|在库状态与布局说明|
 |---|---|
-|`review_20261021_011116`|`_meta.json` 为会话根目录下的单文件（无 `_meta/` 子目录）；bundle 按视角合并命名（`bundle_v1_*.md` 等及 `bundle_zz_findings_machine.md`）；无 `review_summary.md`、无 `adoption_decision.md`|
-|`review_20261021_034329`|`_meta/` 内除 `_meta.json` 外另有 `rubric.md`；该会话超时终止（phase=timeout），仅 `bundle_pkg_root.md` 一份 bundle 入库，无 `review_intensive.md` / `review_summary.md`|
-|`review_20261021_040521`|`_meta/` 内只有 `_meta.json`；无 `review_intensive.md` / `review_summary.md`，代之以 `summary_verification_report.md` 与 `validation_read_only.md`；另有根目录 `scope.json`、`bundle.json`|
-|`review_20261021_064335`|入库文件仅 `review_da57df7_findings_and_decisions.md` 一份（其余产物未入库），无可对照的包内布局|
-|`review_20261022_052842`|无 `_meta/`（根目录 `bundle.json`）；bundle 按视角命名（`bundle_v1_*.md` 等）；无 `review_summary.md`，有 `adoption_decision.md`|
-|`review_20261022_071448`|无 `_meta/`（根目录 `bundle.json`）；bundle 按被审目录命名（`bundle_dir_*.md`，百余份）；无 `review_summary.md`，有 `adoption_decision.md`|
-|`review_20261025_020805`|`_meta/` 在本地磁盘存在但按 `.gitignore` 未入库；bundle 按单元主题命名（`bundle_mc_*.md`、`bundle_frontend_*.md` 等，含中央探针 `bundle_privacy_history.md` 与回归 `bundle_regression*.md`）；`review_summary.md` 与 `adoption_decision.md` 齐全|
-|`review_20261026_005019_full_repository`|目录名带主题后缀（`_full_repository`）；非 bundle 布局，文件为 `review_report.md`、`review_evidence.md`、`execution_log.md`、`repair_plan.md`、`repair_results.md`、`technical_design.md`；无 `_meta/`、无 `review_intensive.md`|
-|`review_20261026_180800_current_repository`|目录名带主题后缀（`_current_repository`）；仅 `review_report.md` 一份|
-|`review_20261026_commits`|目录名无时间戳、仅主题（`_commits`）；仅 `review_report.md`、`repair_design.md` 两份|
-|`review_20261027_021416`|`_meta/` 在本地磁盘存在但按 `.gitignore` 未入库（另含 `_meta.log` 与 `unit01_files.txt`…`unit13_files.txt`）；bundle 按序号命名（`bundle_unit01.md`…`bundle_unit13.md`）；另有 `validation.md`、`regression.md`、`bundle_cross_validation_regression.md`|
-|`review_20261030_103516`|只有 `adoption.md` 一份文件，无 `_meta/`、`bundle_*.md` 与其他审阅报告；已归档至 `docs/archive/reviews/review_20261030_103516/`|
+|`review_20261027_021416`|按序号命名 `bundle_unit01.md`…`bundle_unit13.md`，含 `review_intensive.md`、`review_summary.md`、`adoption_decision.md`、`validation.md`、`regression.md` 与 `bundle_cross_validation_regression.md`；`_meta/` 按 `.gitignore` 未入库|
+|`review_20261030_103516`|仅保留 `adoption.md` 采纳处置单文件，无 `bundle_*.md` 与聚合报告|
+|`review_20261030_205738`|标准最小布局（`bundle_*.md`、`review_intensive.md`、`review_summary.md`、`adoption_decision.md` 等）|
+|`review_20261107_142548`|标准最小布局（`bundle_*.md`、`review_intensive.md`、`review_summary.md`、`adoption_decision.md`）|
+|`review_20261110_135843`|含 `bundle_*.md`、`review_intensive.md`、`review_summary.md`、`adoption_decision.md` 及门禁复跑证据 `a13_gate_rerun.md`|
+
+> 更早期的 `review_20261021_*`、`review_20261022_*`、`review_20261025_*`、`review_20261026_*` 会话已随 5 个保留上限规则清理出当前目录树，如需追溯其原始产物请查阅 Git 历史。

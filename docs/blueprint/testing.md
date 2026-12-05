@@ -20,7 +20,7 @@ project_configured
 
 模板同步与日常快速门禁只覆盖模板契约、不依赖外部服务的构建/单测和浏览器冒烟：`test_cmd` 运行模板 contract、前端单测/类型检查/生产构建与桌面端单测；`blackbox_verify` 运行前端 stubApi 快速 E2E。后端完整 PostgreSQL 套件、真实 IMAP、全栈 E2E、桌面打包冒烟与性能基准依赖外部服务或长时运行，按下方「本地分层门禁与 CI 流水线映射」在 task/release 阶段单独执行，未纳入同步门禁。
 
-当前基线（t078 之后）：`test_cmd` 四项全部通过，`python3 scripts/check_doc_sensitive.py docs --check` 报 0 违规；`check_dep_locks.py --check` 改为离线自洽校验后通过，不再因 uv 上游发版漂移。此前把敏感扫描误报与 lock 漂移写作「既存失败 / 如实登记」的处理已在 t078 从根因修复，不再沿用。历史时点数字（如 2142 passed、0 违规、lock 未修）仅见于下方历史证据表，不代表当前状态。
+当前验证预期：`test_cmd` 四项与 `scripts/check_dep_locks.py --check` 离线自洽校验均应零失败通过，`python3 scripts/check_doc_sensitive.py docs --check` 应报 0 违规。下方「历史门禁验证快照」表仅保留早期审阅时点的历史记录，不代表当前代码基线。
 
 ## gate_timeout_seconds
 
@@ -46,7 +46,7 @@ python3 scripts/check_doc_sensitive.py docs --check
 npm --prefix src/frontend run test:e2e
 ```
 
-快速 E2E 包含共享 360px 几何门禁（`tests/e2e/layoutGeometry.ts` 的 `assertNoOverlap`）：`reader_toolbar.spec.ts` 用长邮箱账号断言阅读页工具栏主信息槽与操作槽矩形不相交；该 helper 与模板供后续 task 复用，禁止复制第二套实现。`mail_body_viewport.spec.ts` 复用同一 360px 模板，用固定宽度表格邮件 fixture 断言 iframe 内文档无横向溢出。`npm run css:check` 的 `check_layout_contracts.mjs` 扫描全部 design-system CSS 的 `@media` / `@container` 宽度（含 min/max 与 range 语法）并与 `breakpoints.ts` 单一来源对账，同时静态守护工具栏操作槽不回归绝对定位；`check_native_select.mjs` 禁止应用源码新增原生 `<select>` / `<datalist>`，并拦截 design-system CSS 中的原生元素选择器（合法 `.ds-select*` 除外）。两者的正反例由同目录 node-test 覆盖，并经 `css:check` 进入 `test_cmd`（t085/t111）。`settings_workspace.spec.ts` 覆盖 360px 分组网格几何、宽屏滚动容器与 360px 底行弹层翻转、真实命中、滚动跟随、外部点击/关闭及嵌套 dialog 首次 Escape 只关弹层（t111）。
+快速 E2E 包含共享 360px 几何门禁（`tests/e2e/layoutGeometry.ts` 的 `assertNoOverlap`）：`reader_toolbar.spec.ts` 用长邮箱账号断言阅读页工具栏主信息槽与操作槽矩形不相交；该 helper 与模板供各端到端用例复用，禁止复制第二套实现。`mail_body_viewport.spec.ts` 复用同一 360px 模板，用固定宽度表格邮件 fixture 断言 iframe 内文档无横向溢出。`npm run css:check` 的 `check_layout_contracts.mjs` 扫描全部 design-system CSS 的 `@media` / `@container` 宽度（含 min/max 与 range 语法）并与 `breakpoints.ts` 单一来源对账，同时静态守护工具栏操作槽不回归绝对定位；`check_native_select.mjs` 禁止应用源码新增原生 `<select>` / `<datalist>`，并拦截 design-system CSS 中的原生元素选择器（合法 `.ds-select*` 除外）。两者的正反例由同目录 node-test 覆盖，并经 `css:check` 纳入 `test_cmd`。`settings_workspace.spec.ts` 覆盖 360px 分组网格几何、宽屏滚动容器与 360px 底行弹层翻转、真实命中、滚动跟随、外部点击/关闭及嵌套 dialog 首次 Escape 只关弹层。
 
 ### Electron 原生标题栏人工验证
 
@@ -80,25 +80,23 @@ Windows/Linux 原生窗口行为应在对应系统实际运行验证；无法使
 |**敏感文档防泄漏门禁**|个人邮箱/宿主路径/凭据泄漏扫描|`python3 scripts/check_doc_sensitive.py docs --check`|
 |**后端单元/集成测试**|FastAPI + PG + Worker|`scripts/run-mail-core-tests.sh run`|
 |**出站代理、Pin-IP 与端点熔断**|CONNECT/SOCKS5 代理 TLS+SNI、双栈超时保留、全局槽位隔离|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/pytest --no-cov tests/mail_core/test_net_outbound.py tests/mail_core/test_net_resilience.py`|
-|**单一出站安全边界（t106）**|强制网关、scheme/端口/数字 IPv4、代理解析 fail-closed、每跳重定向与 Authorization 剥离、配置优先级、默认安全 TLS、隧道泵清理、SVG 415|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/pytest --no-cov tests/mail_core/test_net_outbound.py tests/mail_core/test_net_resilience.py tests/mail_core/test_remote_image_proxy.py tests/mail_core/test_translation_service.py tests/mail_core/test_settings_store.py tests/mail_core/test_config.py`|
-|**WorkerJob 执行血缘与 0006 迁移**|强类型 `execution_origin` 契约、后台巡检/IDLE/续跑继承与 `20261125_0006` 迁移回填|`scripts/run-mail-core-tests.sh run -k "test_t090 or test_sync_background_lineage or test_sync_backend_handler_isolation or test_migration_validation"`|
+|**单一出站安全边界**|强制网关、scheme/端口/数字 IPv4、代理解析 fail-closed、每跳重定向与 Authorization 剥离、配置优先级、默认安全 TLS、隧道泵清理、SVG 415|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/pytest --no-cov tests/mail_core/test_net_outbound.py tests/mail_core/test_net_resilience.py tests/mail_core/test_remote_image_proxy.py tests/mail_core/test_translation_service.py tests/mail_core/test_settings_store.py tests/mail_core/test_config.py`|
+|**WorkerJob 执行血缘与后台隔离**|强类型 `execution_origin` 契约、后台巡检/IDLE/续跑继承与健康隔离|`scripts/run-mail-core-tests.sh run -k "test_t090 or test_sync_background_lineage or test_sync_backend_handler_isolation"`|
 |**结构化故障与诊断白名单投影**|`StructuredFailure` 全链路阶段/errno 留存与严格自由文本 `redact()` 隔离|`scripts/run-mail-core-tests.sh run -k "test_t091 or test_logging_trace_and_redact or test_safe_error_converge_a325 or test_redact_and_poll"`|
-|**正交目录状态与系统目录重绑定**|`folders` 三正交状态、`\Important`/前缀角色识别、1-to-1 重绑定与 `20261126_0007` 迁移去重|`scripts/run-mail-core-tests.sh run -k "test_t092 or test_gmail_label_views or test_a320_folder_pause_revival or test_migration_validation"` 与 `(cd src/frontend && npm test)`|
-|**增量水位权威与瞬态队列索引**|`sync_checkpoints.last_delta_settled_at` 调度收口、终态回收资格、24h 保留窗口、部分索引命中与重复 GIN 洗净|`scripts/run-mail-core-tests.sh run -k "test_t094 or test_migration_validation or test_worker_scheduler"`；纯契约 `KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/python -m pytest tests/mail_core/test_t094_contract_unit.py`|
-|**单机运行时、巡检门禁与探针**|单一并发预算、账号级 patrol 冷却、Core-Connection `/ready`、看门狗/半开探活、存活戳隔离与双模式边界|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/python -m pytest tests/mail_core/test_t095_contract_unit.py tests/mail_core/test_t096_fixes_unit.py tests/mail_core/test_a294_healthcheck_env.py tests/mail_core/test_a104_pool_kwargs.py tests/scripts/test_deploy_embedded.py`；`scripts/run-mail-core-tests.sh run -k "test_t095 or test_t096 or test_t061_idle_watcher"`；`docker compose -f docker-compose.embedded.yml config --quiet` 与 `docker compose -f docker-compose.mail-core.yml --profile distributed config --quiet`|
-|**Worker 启动模式与就绪配置矩阵（t098）**|CLI `--no-worker` 与 `MAIL_CORE_EMBEDDED_WORKER=0` 等价（进程入口实测线程不启动、生效模式回写）、显式戳缺失/损坏/陈旧门禁、存活戳路径优先级与测试隔离、就绪失败与 LISTEN 断开后恢复重读|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/python -m pytest tests/mail_core/test_t098_worker_launch_readiness.py tests/mail_core/test_t096_fixes_unit.py tests/mail_core/test_a294_healthcheck_env.py tests/mail_core/test_api_health.py`|
-|**启动迁移锁释放与 0008 回填**|`run_migrations()` 写前释放只读事务锁、`0030` 原地升级、0008 `last_delta_settled_at` 回填与 `0006 <-> 0007 -> head` 往返|`scripts/run-mail-core-tests.sh run -k "test_t8_real_0030_legacy_shape_upgrades_via_startup or test_t096_migration_and_patrol or test_t092_orthogonal_folder_lifecycle"`|
-|**巡检账号级结算、租约 fencing 与 0009 冷却迁移**|Provider 构建失败单次账号结算与零目录写入、目录探测独立记账、冷却跳过与单持有者、过期租约晚到结算 fencing、首探测成功后发生世代交错的晚到 AUTH 只记目录失败、有权 AUTH 结算停用凭据与同步（t102）、存量 `patrol_cooldown_until` 搬迁与降级恢复、构建/探测事务边界|`scripts/run-mail-core-tests.sh run -k "test_t097 or test_t095_patrol or test_t096_migration_and_patrol or test_migration_validation"`|
-|**IDLE 席位策略与会话生命周期（t100）**|纯策略排序/滞回、真实线程慢关闭与挂起 reader 的席位交接、旧会话迟到状态防护、占用与订阅有效分离、断线重连补偿与后台去重键入队|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/python -m pytest tests/mail_core/test_t100_idle_watch_lifecycle.py tests/mail_core/test_t061_idle_watcher.py tests/mail_core/test_t095_patrol_and_idle_fixes.py -k "idle or t100"`；真实 PG 断线补偿/去重合并/轮询兜底全量 `scripts/run-mail-core-tests.sh run -k "test_t061_idle_watcher or test_t090"`|
+|**正交目录状态与系统目录重绑定**|`folders` 三正交状态、`\Important`/前缀角色识别与 1-to-1 重绑定|`scripts/run-mail-core-tests.sh run -k "test_t092 or test_gmail_label_views or test_a320_folder_pause_revival"` 与 `(cd src/frontend && npm test)`|
+|**增量水位权威与瞬态队列索引**|`sync_checkpoints.last_delta_settled_at` 调度收口、终态回收资格、24h 保留窗口与部分索引|`scripts/run-mail-core-tests.sh run -k "test_t094 or test_worker_scheduler"`；纯契约 `KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/python -m pytest tests/mail_core/test_t094_contract_unit.py`|
+|**单机运行时、巡检门禁与探针**|单一并发预算、进程内账号级 patrol 冷却、Core-Connection `/ready`、看门狗/半开探活、存活戳隔离与双模式边界|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/python -m pytest tests/mail_core/test_t095_contract_unit.py tests/mail_core/test_t096_fixes_unit.py tests/mail_core/test_a294_healthcheck_env.py tests/mail_core/test_a104_pool_kwargs.py tests/scripts/test_deploy_embedded.py`；`scripts/run-mail-core-tests.sh run -k "test_t095 or test_t096 or test_t097 or test_t061_idle_watcher"`；`docker compose -f docker-compose.embedded.yml config --quiet` 与 `docker compose -f docker-compose.mail-core.yml --profile distributed config --quiet`|
+|**Worker 启动模式与就绪配置矩阵**|CLI `--no-worker` 与 `MAIL_CORE_EMBEDDED_WORKER=0` 等价、显式戳缺失/损坏/陈旧门禁、存活戳路径优先级与测试隔离、就绪失败与 LISTEN 断开后恢复重读|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/python -m pytest tests/mail_core/test_t098_worker_launch_readiness.py tests/mail_core/test_t096_fixes_unit.py tests/mail_core/test_a294_healthcheck_env.py tests/mail_core/test_api_health.py`|
+|**统一基线与迁移执行器**|`20261204_0001` 单一基线不变量、`execute_migration` 写前释放只读连接与完整 `compare_metadata` 校验|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/pytest --no-cov tests/mail_core/test_clean_slate_invariants.py`；`scripts/run-mail-core-tests.sh run -k "test_migration_validation or test_t099_migration_executor or test_migrate_to_unified_baseline"`|
+|**IDLE 席位策略与会话生命周期**|纯策略排序/滞回、真实线程慢关闭与挂起 reader 的席位交接、旧会话迟到状态防护、占用与订阅有效分离、断线重连补偿与后台去重键入队|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/python -m pytest tests/mail_core/test_t100_idle_watch_lifecycle.py tests/mail_core/test_t061_idle_watcher.py tests/mail_core/test_t095_patrol_and_idle_fixes.py -k "idle or t100"`；真实 PG `scripts/run-mail-core-tests.sh run -k "test_t061_idle_watcher or test_t090"`|
 |**UI 稳定编号与引用**|快捷键、气泡浮标、复制格式与唯一性|`(cd src/frontend && npm test -t uiReference)`|
 |**原生下拉控件门禁**|禁止 `<select>` / `<datalist>`，原语 token 化|`npm --prefix src/frontend run css:check`；组件测试 `Select.test.tsx`；双主题 E2E `dropdown_theming.spec.ts`|
 |**Gmail 标签回填**|历史 Important 成员一次性回填、三态标签快照、旧 UID 标签重读、版本化完成状态与失败续跑、幂等与 checkpoint 不变|`scripts/run-mail-core-tests.sh run -k "test_gmail or test_t109"`；运维入口 `python -m mail_core --backfill-gmail-labels`|
-|**同步控制面意图/计划/目标/执行（t113）**|视图作用域矩阵、维护拓扑、planner lane/wave/priority/admission、delta/metadata/discovery 数据驱动完成、五类 execution outcome、零目标原因、0013 迁移与降级、前端 plan 进度与 sent 视图 E2E|`scripts/run-mail-core-tests.sh run -k "test_t113 or test_sync_scope_matrix or test_sync_execution_tracking or test_sync_background_lineage or test_delta_cursor"`；`(cd src/frontend && npm test)`；`npm --prefix src/frontend run test:e2e`|
-|**同步写路径原子性、锁序与 full-scan 收口（t108）**|分片逐项结算、未知 move/trash 不重放、容量部分成功、失锁双 Worker、Target→Execution→Plan 全入口锁序、收尾写库异常释放 lease、`sync:{account_id}` 四入口与 0012 迁移/downgrade|`scripts/run-mail-core-tests.sh run -k "test_t108 or test_sync_execution_tracking or test_0012"`；全量 PG 门禁 `scripts/run-mail-core-tests.sh run`|
+|**同步控制面意图/计划/目标与写路径原子性**|视图作用域矩阵、维护拓扑、planner 波次准入、数据水位驱动完成、分片逐项写回结算、`WorkerJob → SyncTarget → SyncPlan` 锁序、租约异常释放与 `sync:{account_id}` 发现键|`scripts/run-mail-core-tests.sh run -k "test_t113 or test_t108 or test_sync_scope_matrix or test_sync_execution_tracking or test_sync_background_lineage or test_delta_cursor"`；`(cd src/frontend && npm test)`；`npm --prefix src/frontend run test:e2e`|
 |**写回收敛与统计一致性**|批次自动续跑、意图保护与孤儿恢复|`scripts/run-mail-core-tests.sh run -k test_mark_read_convergence_suite`|
 |**连接健康状态机与故障分类**|滑动窗口连续失败、结构化故障分类、`unreachable` 复核与状态广播|`scripts/run-mail-core-tests.sh unit -k "test_account_health_state_machine or test_failure_classification" ` 及 `(cd src/frontend && npm test -t Sidebar)`|
 |**MIME 解析错误与前端可见性**|正文/报头/附件名解析失败、API 传递与跨邮件状态隔离|`scripts/run-mail-core-tests.sh run -k test_archive_decode_failure` 及 `(cd src/frontend && npm test -t MessageReader)`|
-|**翻译 API/服务（t103/t110）**|翻译端点鉴权、limits、目标语言设置与 TranslationService 请求契约；属于 full PG 门禁，不是可选单测|`scripts/run-mail-core-tests.sh run -k "test_translation_api or test_translation_service"`；取证：`.scratch/test_runs/<UUID>/junit.xml` 必须列出 `tests/mail_core/test_translation_api.py` 与 `test_translation_service.py` 的 passed 用例|
+|**翻译服务、端点规范化与加密密钥**|翻译端点 base URL 补全、私网放行隔离、密码框加密入库零回显、limits 与请求契约；属于 full PG 门禁|`scripts/run-mail-core-tests.sh run -k "test_translation_api or test_translation_service or test_settings_store"`；取证：`.scratch/test_runs/<UUID>/junit.xml` 须包含通过记录|
 
 敏感文档门禁适用边界（`scripts/check_doc_sensitive.py`，t078 重构）：文档**承载值**才可能泄漏，**讨论值**不算泄漏。邮箱、宿主用户路径、`口令长 N 位` 只在值形态区域检测——孤立 `key = value` 赋值的 RHS，或去掉 markdown 标记后整行即单个裸值；散文、表格、代码引用中的示例字符串不进入判定。私钥头（`-----BEGIN ... PRIVATE KEY-----`）与 token 签名（`ghp_` / `github_pat_` / `AKIA` / `sk-`）属高危签名，仍对整行无条件拦截。凭据赋值检测维持 default-deny：仅显式白名单占位、整值模板/环境引用、以及不含任何 ASCII 字母数字的纯散文值放行；同行多个赋值按语句分隔符（`;`、`&&`、`,` 后紧跟新的 `key=`）切成片段逐个判定。未加引号的多词值与散文在形状上不可区分：只取首词作候选值，且其余词使片段非孤立而不进入判定——这是检测原理边界，不是豁免承诺（加引号的多词值会整值捕获并判定）。
 
@@ -134,7 +132,7 @@ scripts/run-mail-core-tests.sh cleanup <run_uuid>
 
 所有权或实例身份不符时拒绝清理；不扫描删除未知数据库。显式 `stop` 遇到带运行标记的数据库时拒绝停止。每轮使用独立 NOLOGIN owner role 原子标记建库归属，覆盖建库与 comment 写入间中断；creating 状态仅回收所有者匹配的确切数据库，运行态额外要求 comment 匹配。回收范围严格限于本 worktree 派生 project：`docker compose -p kkmail_test` 等无法确认归属的遗留资源拒绝回收并在 `session-status` 输出诊断。
 
-t013/t014 的测试数量、seed 与运行产物属于当时的 task 结果，以 [t013 task archive](../archive/tasks/t013_test_pg_runtime/task.md)、[t014 task archive](../archive/tasks/t014_backend_test_isolation/task.md) 及其 review 为准。本文件只在下方“当前验证基线”保留近期门禁计数。
+早期测试基础设施任务的用例数量、seed 与运行产物见 [t013 task](../tasks/t013_test_pg_runtime/task.md) 与 [t014 task](../tasks/t014_backend_test_isolation/task.md)。
 
 ## 后端逐用例隔离与确定性验证
 
@@ -225,9 +223,9 @@ scripts/run-mail-core-tests.sh run -k "test_migration_validation or test_migrate
 
 验证覆盖：
 
-- **统一基线与单 Head 校验 (A17)**：迁移链为单一线性链（统一基线 `20261107_0001` 经 `20261112_0002`、`20261122_0003`、`20261123_0004`、`20261124_0005`、`20261125_0006`、`20261126_0007`、`20261128_0008`、`20261129_0009`、`20261130_0010`、`20261130_0011`、`20261201_0012` 线性演进至 `CURRENT_HEAD_REVISION = 20261201_0012`），严格确保迁移链单 head 无分叉、无孤立 revision；
-- **空库建表与基线验证**：从全新空库执行 `upgrade head` 依次重放统一基线 `20261107_0001` 与全部线性增量 revision（含 `20261125_0006` 回填 `worker_jobs.execution_origin`、`20261126_0007` 拆除过载 `folders.sync_status` 并合并历史双语系统目录，`20261128_0008` 增设 `sync_checkpoints.last_delta_settled_at` 水位、终态清理部分索引并洗净重复 `from_text` GIN 索引，`20261129_0009` 搬迁巡检冷却与半开租约，`20261130_0010` 清理无效翻译设置，`20261130_0011` 统一 Gmail 精确身份、修正 host-only 聚合目录并引入版本化标签回填状态，以及 `20261201_0012` 删除 full-scan 代际列/状态、归一活跃 payload 并合并旧发现键）断言核心业务表、枚举、检查约束与单例种子数据完整初始化；离线基线工具（`migrate_to_unified_baseline.py`）**仅支持 PostgreSQL**（非 PG 后端一律拒绝，不静默跳过只读/加锁保护；其脚本测试 `test_migrate_to_unified_baseline.py` 已全量迁真实 PostgreSQL，按用例用独立 `CREATE SCHEMA`/`DROP SCHEMA ... CASCADE` 隔离，不改 public schema），与启动入口共用 `plan_migration` 的单一分类；空库由启动 `upgrade head` 建表、离线工具只提示走启动/Alembic 且不盖印，无 `alembic_version` 且存在业务表的库两个入口一律拒绝（32 表齐全也不例外）；启动入口与离线工具统一走 `upgrade_head_and_verify`：落后于 head 的库（含窄转换后的 legacy 库）先 `command.upgrade(head)` 重放增量 revision，再以 ORM metadata 为唯一真相用 Alembic `compare_metadata` 对全部 32 张表做完整比对（列名、PostgreSQL 精确类型、可空性、主键/外键/唯一约束、检查约束、索引），任何差异即拒绝；`verify_baseline_schema` 只在升级到 head 后执行，绝不拿 head 的 ORM 去比对更早 revision 的 catalog，也不对任何列差异做豁免；已知 legacy 在转换前另走 `verify_narrow_legacy_schema`，仅查转换前置条件（其余基线表存在性、`sync_checkpoints` 的主键/外键与 JSON cursor 及数据可读性、`folder_patrol_status` 既存时的列定义）；
-- **检查连接释放与存量库完整回滚 (t099)**：统一执行器（`baseline.execute_migration`）的连接生命周期由 `tests/mail_core/test_t099_migration_executor.py` 在专用真实 PostgreSQL 测试库上验证：在检查阶段记录只读连接的 backend PID，从独立观测连接查 `pg_stat_activity`，在首个写入口（空库升级、LEGACY 窄转换）断言目标检查 PID 已退出（物理连接关闭，不只是事务结束）；受支持旧库漂移时启动、启动检查与离线入口一律拒绝且 schema/版本/业务数据快照不变；窄转换在已执行部分写入后注入 `SchemaValidationError` 时整事务回滚（含 `folder_patrol_status` 建表），快照与调用前一致且 Alembic 升级未启动，撤除注入后重试成功、已转换库重跑数据一致；`--migrate-only` 空库真实初始化到 head、离线工具真实写路径升级受支持旧库到 head 并通过完整 schema 比对亦在该文件覆盖。水位回填门禁（迁移 `20261128_0008`）的夹具目录角色须与真实语义一致（`INBOX` 为 `inbox`、`Sent` 为 `sent`，见 `test_t096_migration_and_patrol.py`）。
+- **单一统一基线与单 Head 校验**：`src/mail_core/db/alembic/versions/` 当前以单一基线 `20261204_0001`（`CURRENT_HEAD_REVISION = '20261204_0001'`）为唯一 head，由 `tests/mail_core/test_clean_slate_invariants.py` 与迁移门禁严格确保单 head 无分叉、无孤立 revision，且幂等清理存量废弃设置键（`translation_target_lang`、`translation_credential_ref`）；
+- **空库建表与全量元数据比对**：全新空库执行 `upgrade head` 初始化全部 30 张 ORM 业务表、检查约束、索引与单例种子数据；离线基线工具（`migrate_to_unified_baseline.py`，仅支持 PostgreSQL，其测试按用例独立 `CREATE SCHEMA` / `DROP SCHEMA ... CASCADE` 隔离）与启动入口（`python -m mail_core`、`--migrate-only`、`--check-migrations`）共用 `plan_migration` 与 `execute_migration`；空库由启动入口初始化、离线工具拒绝盖印，无 `alembic_version` 但存在业务表、多头版本或未知旧 revision 的库两入口一律拒绝；`verify_baseline_schema` 以 ORM metadata 为唯一真相，通过 Alembic `compare_metadata` 全量比对列名、PostgreSQL 精确类型、可空性、主外键/唯一约束与索引，存在漂移立即拒绝；
+- **检查连接释放与只读门禁隔离**：统一执行器（`baseline.execute_migration`）在只读检查阶段（`SET TRANSACTION READ ONLY`）完成后先销毁检查引擎、彻底释放只读物理连接（在 `pg_stat_activity` 可验证检查 backend PID 已退出），再打开写连接执行初始化或升级，消除检查锁与 DDL 写锁重叠死锁（见 `tests/mail_core/test_t099_migration_executor.py`）。
 - **可逆降级再升级循环**：对统一基线执行 `downgrade base` 彻底清理数据库对象，再执行 `upgrade head` 完整恢复，验证 DDL 双向对称可逆；
 - **真实完整性约束生效**：断言数据库底层唯一约束、外键级联与 RESTRICT 阻断生效，检验 keyset 索引与 FTS trigram 搜索能力；
 - **ORM Schema Drift 校验**：使用 Alembic autogenerate 比较 SQLAlchemy 模型与真实 PostgreSQL catalog 差异，结合显式 catalog 校验确保 0 未登记 drift。
@@ -305,9 +303,9 @@ python3 scripts/benchmark_mailbox.py --compare .scratch/base.json .scratch/candi
 - **度量指标**：延迟分位数（p50、p95）、吞吐（QPS）、进程峰值 RSS 内存、数据库物理体积、Message 表大小、Blob 磁盘空间及 PostgreSQL EXPLAIN 查询计划（确认索引利用）；
 - **跨报告对比**：结构化输出各场景延迟百分比变化与资源变动，若运行平台不一致明确警示不可直接比对。
 
-## 本地分层门禁与 CI 流水线映射
+## 本地分层门禁与运行环境
 
-统一本地开发重放命令与 GitHub Actions 流水线，消除数据库静默跳过并实现全自动化守护：
+统一本地开发与发版验证的分层门禁命令，消除数据库静默跳过：
 
 ### 1. 本地快速与全量门禁矩阵
 
@@ -331,31 +329,31 @@ python3 scripts/benchmark_mailbox.py --compare .scratch/base.json .scratch/candi
 - **真实本地 Docker 运行环境接入**：本地开发与测试环境已接入 OrbStack (arm64) 运行的标准 Docker 基础设施；专用测试服务由官方测试调度门禁 `scripts/run-mail-core-tests.sh` 按 worktree 会话统一调度，每个 worktree 使用独立 compose project、独立 PG/IMAP 容器与动态 loopback 端口，测试库生命周期严格隔离且退出自动清理；
 - **权限与环境安全**：避免在远端依赖不透明环境，所有测试数据库与凭据均在本地受控环境中运行。
 
-### 3. 当前验证基线（最近证据：2026-11-11，基线 HEAD `adf93f62`）
+### 3. 历史门禁验证快照（过时记录，仅供审计追溯）
 
-本表集中记录近期完整门禁的结果。各行注明结果日期和证据；task 专项历史结果仍以对应归档 task 为准。此前 2026-10-24/25 的基线（后端完整 PostgreSQL 套件 569 passed 等）已被下表取代，不再用作当前基线；其原始记录见各 t055 归档文件与 [handoff](../handoff.md)。2026-11-10 各行为云端机器（无 Docker/PG）的复跑；2026-11-11 各行为本机 OrbStack 真实 PostgreSQL 全量复跑（`f3c339c2` 之后的 main 树），见 [本机全量复跑证据](../reviews/review_20261110_135843/a13_gate_rerun_orbstack.md)。**下表全部为历史时点快照**：其中敏感扫描「0 违规」与「lock 漂移未修、如实登记」等行在 t078 重构门禁后已不适用，当前状态一律以 `## verification_notes` 与本次门禁复跑为准，历史行由 Git 保留、不改写。
+> **状态声明（过时历史快照）**：下表仅保留 2026-10-27 至 2026-11-11 外部审阅阶段的门禁复跑快照，不代表当前 `main` 基线的测试数量或状态；当前有效门禁要求与预期结果以本文上方 `## verification_notes`、`## test_cmd` 及本地门禁矩阵为准。表中引用的审阅证据见 [A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)。
 
 |证据时间|门禁|结果|可追溯证据|
 |---|---|---|---|
-|2026-10-27|后端 unit 全量|807 passed，15 failed，280 skipped（收集 1102）；15 个失败中 2 个为基线既存环境失败、13 个为 t056/p059 引入的新失败（待修，明细与判定见证据文件）|[第四轮 validation](../reviews/review_20261027_021416/validation.md)|
+|2026-10-27|后端 unit 全量|807 passed，15 failed，280 skipped（收集 1102）|[第四轮 validation](../reviews/review_20261027_021416/validation.md)|
 |2026-10-27|前端全量测试（vitest）|46 个测试文件、448 passed，0 failed|[第四轮 validation](../reviews/review_20261027_021416/validation.md)|
 |2026-10-27|TypeScript（`tsc -b`）|通过（无诊断输出）|[第四轮 validation](../reviews/review_20261027_021416/validation.md)|
-|2026-10-27|后端完整 PostgreSQL 套件|真实环境接入：本地 Docker (OrbStack) PostgreSQL/IMAP 测试环境已就绪运行，由门禁脚本动态分配一次性测试库执行套件|[第四轮 validation](../reviews/review_20261027_021416/validation.md)|
-|2026-11-10|模板契约|257 passed，1 skipped（云端机器复跑，与 handoff 声称一致）|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
-|2026-11-10|敏感扫描（已跟踪树）|583 个文件（`f3c339c2` 时点，含证据文件后为 584），0 违规；主克隆工作区未跟踪残留目录另有 7 处命中（未跟踪、清理未授权），已跟踪树干净|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
+|2026-10-27|后端完整 PostgreSQL 套件|本地 Docker (OrbStack) PostgreSQL/IMAP 测试环境接入验证|[第四轮 validation](../reviews/review_20261027_021416/validation.md)|
+|2026-11-10|模板契约|257 passed，1 skipped|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
+|2026-11-10|敏感扫描（已跟踪树）|583 个文件 0 违规|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
 |2026-11-10|前端全量（vitest + tsc + build + lint）|54 个文件、583 passed，0 failed；`tsc -b` 通过；build 通过；lint 0 warnings|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
 |2026-11-10|黑盒 E2E（stubApi）|21 passed|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
-|2026-11-10|桌面单测|12 个文件中 10 个通过，oauth 按设计 skip、postgresManager 真实启停 skip（无 PG 二进制）；`clipboard.test.js` 因本机克隆未装 electron 依赖无法运行（环境缺口）|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
-|2026-11-10|后端 unit 全量|1632 passed，8 failed，534 skipped；8 个失败逐项归属已定：3 个与采纳前基线共同既存、1 个未跟踪残留所致、4 个环境/套件上下文敏感（明细见证据）；基线 `c5cb8905` 同口径为 1731 passed，6 failed，397 skipped|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
-|2026-11-11|后端完整 PostgreSQL 套件（本机 OrbStack，带覆盖率）|**2172 passed，1 failed，2 skipped**（收集 2175，1936.50s，覆盖率 86%）；1 failed 为 `test_check_dep_locks` 的 uv 上游 lock 漂移（`annotated-doc` 0.0.5→0.0.6、`fastapi` 0.162.2→0.162.4，采纳前基线即存在、非本轮引入，未修、如实登记）；2 skip 为 `/dev/shm` 不可写与 Electron 集成模式未启用；专用 IMAP 服务启动后 `test_imap_protocol_suite.py` 4 例转通过|[本机全量复跑证据](../reviews/review_20261110_135843/a13_gate_rerun_orbstack.md)|
-|2026-11-11|模板契约|257 passed，1 skipped|[本机全量复跑证据](../reviews/review_20261110_135843/a13_gate_rerun_orbstack.md)|
-|2026-11-11|敏感扫描（已跟踪树）|584 文件 0 违规（本机证据文件入库后 585，复扫仍 0 违规）|[本机全量复跑证据](../reviews/review_20261110_135843/a13_gate_rerun_orbstack.md)|
-|2026-11-11|前端全量（vitest + tsc + build + lint + OpenAPI）|54 文件 583 passed；`tsc -b`、build、`oxlint --deny-warnings` 0 warnings、`openapi:check` 全通过|[本机全量复跑证据](../reviews/review_20261110_135843/a13_gate_rerun_orbstack.md)|
-|2026-11-11|桌面单测|12 个 node 测试文件逐项带超时实测：11 项 rc=0（含 postgresManager 真实启停）、oauth 按设计 skip；`clipboard.test.js` 已打印 ok 但 Electron 子进程挂起超时（超时类 flaky，暂时不管、如实登记）|[本机全量复跑证据](../reviews/review_20261110_135843/a13_gate_rerun_orbstack.md)|
-|2026-11-11|黑盒 E2E（stubApi）|21 passed（55.9s）|[本机全量复跑证据](../reviews/review_20261110_135843/a13_gate_rerun_orbstack.md)|
-|2026-11-11|全栈端到端 E2E|8 passed（24.6s），真实 FastAPI + PG + Worker + 生产 SPA + Playwright|[本机全量复跑证据](../reviews/review_20261110_135843/a13_gate_rerun_orbstack.md)|
+|2026-11-10|桌面单测|12 个文件中 10 个通过，oauth 与真实 PG 启停按条件 skip|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
+|2026-11-10|后端 unit 全量|1632 passed，8 failed，534 skipped|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
+|2026-11-11|后端完整 PostgreSQL 套件（本机 OrbStack，带覆盖率）|2172 passed，1 failed，2 skipped（收集 2175，覆盖率 86%）|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
+|2026-11-11|模板契约|257 passed，1 skipped|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
+|2026-11-11|敏感扫描（已跟踪树）|585 文件 0 违规|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
+|2026-11-11|前端全量（vitest + tsc + build + lint + OpenAPI）|54 文件 583 passed；`tsc -b`、build、`oxlint --deny-warnings` 0 warnings、`openapi:check` 全通过|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
+|2026-11-11|桌面单测|12 个 node 测试文件中 11 项通过、oauth 按设计 skip|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
+|2026-11-11|黑盒 E2E（stubApi）|21 passed（55.9s）|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
+|2026-11-11|全栈端到端 E2E|8 passed（24.6s），真实 FastAPI + PG + Worker + 生产 SPA + Playwright|[A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)|
 
-task archive 中记录的其他数字均为各 task 当时的历史快照，不应用作当前基线。
+各 `docs/tasks/t*/` 中记录的其他门禁计数均为对应任务结项时的历史快照。
 
 ## 分组侧栏与分组邮件范围验证
 

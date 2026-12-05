@@ -289,7 +289,7 @@ components:
     textColor: "{colors.neutral}"
 ---
 
-> **Scope:** this file is the UI design system (tokens, components, layout) and is not a system design. System architecture lives in [docs/blueprint/architecture.md](../docs/blueprint/architecture.md); backend modules in [src/mail_core/README.md](../src/mail_core/README.md). Compose, reply, forward, Send, and Save Draft references below are visual placement examples only; kkmail does not ship these flows, and they are not implementation requirements. What the product actually ships is listed in [docs/blueprint/decisions.md](../docs/blueprint/decisions.md). Tokens are implemented in `src/frontend/src/design-system/tokens.css`.
+> **Scope:** this file defines UI design tokens, component hierarchy, and layout rules; it is not a system architecture spec. System architecture lives in [docs/blueprint/architecture.md](docs/blueprint/architecture.md); backend modules live in [src/mail_core/README.md](src/mail_core/README.md); product scope boundaries live in [docs/blueprint/decisions/20261021_entry.md](docs/blueprint/decisions/20261021_entry.md). Compose, reply, forward, Send, and Save Draft references below are non-shipped visual placement references only. Tokens are implemented in `src/frontend/src/design-system/tokens.css`.
 
 # Mail Multi-Account — Design System
 
@@ -403,7 +403,7 @@ Borders are thin and low-contrast at rest, but must become more visible on hover
 > Implementation note: flags are server-side (`is_flagged`, written back to IMAP/Gmail/Graph); the Flagged filter reads that field.
 
 - **Attachments:** show a compact attachment indicator in the list and a clear file name/type/size treatment in the reader.
-- **Empty state:** explain why no messages are shown and offer a relevant next action, such as clearing search or changing folders.
+- **Empty state:** use concise status-only phrases (for example, no accounts, no messages, or no matching messages) without verbose helper paragraphs.
 
 ### Select, dropdown, and suggestion input
 
@@ -414,8 +414,8 @@ Borders are thin and low-contrast at rest, but must become more visible on hover
 
 ### Settings, dialogs, and feedback
 
-- **Settings panel:** categories for Account Management, Appearance, and General. Theme selection is available here only. Display the current theme and mark the selected option clearly.
-- **Account management:** list configured accounts with provider, address, group, and connection state. Add/remove/re-authorize actions must be explicit. Never ask users to type account passwords into a generic front-end dialog; use provider OAuth or a secure backend-managed connection flow in production.
+- **Settings panel:** categories for Account Management (`账户管理`), Group Management (`分组管理`), and General (`通用`, containing Appearance, Remote Image Allowlist, UI Reference Overlay, Time & Sync, Translation Service, and Login Security). Theme selection lives under General → Appearance.
+- **Account management:** list configured accounts with provider, address, group, and independent three-dimensional health states (credential, connectivity, and sync activity). Microsoft accounts authenticate exclusively via Graph OAuth / Device Code; standard IMAP accounts submit app passwords or credentials over named `type="password"` fields to the backend encrypted `CredentialStore` (never echoed back). Step-by-step provider credential guides live in an on-demand help dialog rather than inline form prose.
 - **Compose mockup (non-shipped):** sender identity, recipient, CC, subject, and body fields may appear in visual references only. kkmail does not ship a compose dialog, Send action, or Save Draft action; do not implement or present these as working product controls.
 - **Toast feedback:** acknowledge successful local actions such as archive, move, theme change, and mark-as-read. Do not claim a real email was sent or synchronized unless the backend confirms it.
 - **Responsive dialog:** use a bounded viewport height with internal scrolling. On mobile, avoid a desktop-width dialog that overflows the screen.

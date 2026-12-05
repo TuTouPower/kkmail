@@ -23,9 +23,11 @@ kkmail 的 React + TypeScript + Vite 单页应用架构。由后端 mail-core �
 |脚本命令|职责说明|
 |---|---|
 |`npm run dev`|启动 Vite 开发服务器；自动反向代理 `/api` 至 mail-core|
-|`npm run build`|`tsc -b` 类型检查 + 生产打包输出至 `frontend/dist`|
-|`npm test`|执行 Vitest 单元测试与 `openapi:check` 契约校验|
-|`npm run openapi:gen`|重新生成 `src/api/generated/schema.ts` 类型定义|
+|`npm run build`|`tsc -b` 类型检查 + 生产打包输出至 `src/frontend/dist`|
+|`npm run lint`|`oxlint --deny-warnings` 零警告静态检查|
+|`npm test`|依次执行 Vitest 单元测试、`openapi:check` 契约校验与 `css:check`（CSS Token、禁原生 `<select>` 与布局断点门禁）|
+|`npm run test:e2e`|基于 `stubApi` 的 Playwright 浏览器端到端冒烟与 360px 窄屏几何门禁|
+|`npm run openapi:gen`|由 `schemas/openapi.json` 重新生成 `src/api/generated/schema.ts`（完整导出链请从仓库根运行 `scripts/gen-openapi.sh`）|
 
 ## 永久排除项（禁止恢复）
 

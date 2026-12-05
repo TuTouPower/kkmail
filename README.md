@@ -36,9 +36,9 @@ python3 -m mail_core --data-dir ./.kkmail-data
 |**系统架构蓝图**|[docs/blueprint/architecture.md](docs/blueprint/architecture.md)|系统拓扑、模块分层与数据流转（长期真相）|
 |**领域实体模型**|[docs/blueprint/domain.md](docs/blueprint/domain.md)|核心概念、数据库表与中英术语表|
 |**工程约定与安全**|[docs/blueprint/conventions.md](docs/blueprint/conventions.md)|安全沙箱、UUID 能力模型、CSRF 与状态防损|
-|**架构决策日志**|[docs/blueprint/decisions.md](docs/blueprint/decisions.md)|密码持久化方案 A、IMAP 阻断策略等重大取舍|
+|**架构决策记录**|[docs/blueprint/decisions/](docs/blueprint/decisions/)|密码入库、IMAP 删除阻断、出站安全边界等重大架构取舍|
 |**门禁与测试规范**|[docs/blueprint/testing.md](docs/blueprint/testing.md)|全套日常测试、端到端与契约校验命令|
-|**需求规格索引**|[docs/specs_index.md](docs/specs_index.md)|当前生效 Spec 汇总列表（在表即生效）|
+|**需求规格目录**|[docs/specs/](docs/specs/)|当前生效的功能与接口规格（front matter `status: active`）|
 |**部署指南**|[docs/guides/deployment.md](docs/guides/deployment.md)|Docker Compose 自托管与多环境配置手册|
 |**故障排查手册**|[docs/guides/troubleshooting.md](docs/guides/troubleshooting.md)|数据库改密、常见连接与运行故障解决|
 |**升级与备份**|[docs/guides/upgrade.md](docs/guides/upgrade.md)|数据备份、加密还原与数据库迁移操作|

@@ -33,7 +33,7 @@ docker compose -f docker-compose.mail-core.yml --profile distributed up --build 
 # 分布式栈的完整 push/备份/停用嵌入式或旧计算容器/迁移/回滚流程见 scripts/deploy_mail_core.sh
 ```
 
-- 默认访问：`http://127.0.0.1:37281`。默认只把 API（主机 **37281**→容器 8000）和 PostgreSQL（主机 **5433**→容器 5432）发布到 `127.0.0.1`。若需通过本机 `.local` 主机名从局域网访问 API，设置 `MAIL_CORE_HOST_BIND=0.0.0.0` 后再启动 Compose，并访问 `http://<hostname>.local:37281`；这会监听主机 IPv4 接口。不要将端口直接暴露到公网，远程访问应放在 TLS 反向代理之后。文件里的 `imap` 服务是测试用 Dovecot 夹具（动态 `127.0.0.1` 端口，由测试会话管理），部署时不要启动它（上面的命令只启动 `api` / `worker` 及其依赖）。
+- 默认访问：`http://127.0.0.1:37281`。默认只把 API（主机 **37281**→容器 8000）和 PostgreSQL（主机 **5433**→容器 5432）发布到 `127.0.0.1`。若需通过本机 `.local` 主机名从局域网访问 API，设置 `MAIL_CORE_HOST_BIND=0.0.0.0` 后再启动 Compose，并访问 `http://<hostname>.local:37281`；这会监听主机 IPv4 接口。不要将端口直接暴露到公网，远程访问应放在 TLS 反向代理之后。
 - 仓库不提供任何默认值。`POSTGRES_PASSWORD`、`MAIL_CORE_SECRET_KEY`、`MAIL_CORE_BLOB_KEY_V1`、`MAIL_CORE_BACKUP_KEY` 缺失时 compose 直接报错；登录密码（`MAIL_CORE_LOGIN_PASSWORD_HASH` 或 `MAIL_CORE_LOGIN_PASSWORD`）缺失时 API 进程拒绝启动。
 - 可选：`MAIL_CORE_API_KEYS` 配置供脚本 / 集成使用的 Bearer Key（见 [docs/guides/security.md](security.md) 的「认证」与「授权模型」章节）。
 - `MAIL_CORE_BACKUP_KEY` 必须与 blob 密钥不同。密钥丢失 = 已归档邮件与凭据无法解密，请离线保存。
@@ -48,12 +48,12 @@ docker compose -f docker-compose.mail-core.yml --profile distributed up --build 
 
 ## 基础镜像基线（离线可复现构建）
 
-`Dockerfile.mail-core` 的 `FROM` 使用平台无关的 tag（`node:22-alpine`、`python:3.13-slim`），**版本真相**集中在 [`config/base_images.lock`](../../config/base_images.lock)（不可变 index digest）。本机 OrbStack 采用反向隔离（`orb config set network_proxy none`）：Docker daemon 没有代理路径，只有容器进程通过 `~/.docker/config.json` 的 `proxies.default` 走 `host.docker.internal:7890`。daemon 侧的 `FROM` 解析若本地未命中，必然直连 Docker Hub 超时——这不是代理故障，而是「基础镜像的获取」此前从未进入部署契约。
+`Dockerfile.mail-core` 的 `FROM` 使用平台无关的 tag（`node:22-alpine`、`python:3.13-slim`），**版本真相**集中在 [`config/base_images.lock`](../../config/base_images.lock)（不可变 index digest）。在 Docker daemon 无外网或无代理路径的隔离环境中，本地未命中的基础镜像需预先经宿主侧导入。
 
 - 新机器首次部署前先执行 `scripts/pin_base_images.sh`：它用 `config/base_images.lock` 固定的校验和下载宿主侧 `skopeo`（不依赖任何预置镜像、不启动引导容器），经宿主代理按不可变 digest 把基础镜像直接导入本地 daemon。默认代理为 `http://127.0.0.1:7890`，可用 `KKMAIL_PIN_PROXY` 覆盖；设为空串表示宿主可直连 registry。这是全流程唯一联网点，幂等、可审计，且 daemon 始终不访问 registry。
 - 工具版本、下载模板与各平台 SHA256 固定在 `config/base_images.lock` 的 `_tools` 段；镜像按目标 daemon 的 OS/架构选择（`--override-os/--override-arch`），信任策略固定为仓库内的 `config/containers/skopeo-policy.json`，完整性由 digest + 工具校验和保证。
 - `scripts/deploy_mail_core.sh` 在 **push / 密封备份 / rollback tag 之前**断言这些 tag 在本地（`docker image inspect`），缺失即失败并提示运行引导脚本；`build` 不带 `--pull`，BuildKit 本地命中后零网络请求。
-- 因此部署不再依赖「Docker Hub 当时是否可达」或「网关代理当时是否开启」；引导脚本自身也不再依赖 daemon 去拉取一个未固定的 `alpine:latest`（该设计此前在反向隔离环境下必然自举失败）。CBrowser 沙箱的直连隔离完全不受影响。
+- 完成预置后，镜像构建与部署全程离线可复现，不依赖 Docker Hub 实时可达或 daemon 代理配置。
 - 升级基础镜像：更新 lock 中的 digest，重新运行 `scripts/pin_base_images.sh`，再按常规流程部署。
 
 ## 部署备份与权限边界
@@ -92,7 +92,7 @@ Microsoft 网页 OAuth 需将 `MAIL_CORE_PUBLIC_ORIGIN` 设置为应用实际 HT
 不要把 8000 端口直接暴露到公网。需要远程访问时放在 TLS 反向代理之后，并：
 
 - 无需为 Cookie 额外设置：经反向代理以 HTTPS 对外时，会话 Cookie 的 Secure 属性按请求 scheme 自动启用（须保证下方转发头信任配置正确，使应用看到的 scheme 为 https）；
-- 让 uvicorn 信任代理的 `X-Forwarded-For`（uvicorn 不读取环境变量，需在启动命令中传递命令行参数 `--forwarded-allow-ips=<代理地址>`；在 Docker Compose 中可通过覆盖 `api` 服务的 `command` 传入此参数），使登录限速按真实客户端地址生效；
+- 配置受信任反向代理对端地址：设置环境变量 `MAIL_CORE_FORWARDED_ALLOW_IPS=<代理 IP 或 CIDR>`（支持逗号分隔列表；直跑 `python -m mail_core` 亦可传 `--proxy-headers --forwarded-allow-ips <代理 IP 或 CIDR>`），由应用层 `ProxyHeadersMiddleware` 解析 `X-Forwarded-*`，使登录限速与 HTTPS scheme 推导按真实客户端生效；未配置受信任代理时转发头保持禁用；
 - 数据目录、PostgreSQL 数据与 blob 根目录放在加密卷上（Docker volume 本身不加密）。
 
 ## 不使用 Docker

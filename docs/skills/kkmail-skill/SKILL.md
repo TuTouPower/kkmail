@@ -77,7 +77,7 @@ CLI="python3 docs/skills/kkmail-skill/scripts/kkmail_cli.py"
     $CLI search "OpenAI" --limit 10
     ```
 
-5. **邮件状态标记**：
+5. **邮件状态标记**（`read` / `unread` / `star` / `unstar` 均为幂等状态设置；`trash` 会将邮件移入废纸篓并排队远端 IMAP/Graph 移动操作，接口不提供自动撤销回原文件夹动作，执行前请核对 `<MESSAGE_ID>`）：
 
     ```bash
     # 标记已读 / 未读
@@ -92,7 +92,7 @@ CLI="python3 docs/skills/kkmail-skill/scripts/kkmail_cli.py"
     $CLI mark <MESSAGE_ID> trash
     ```
 
-6. **邮箱账号与同步管理**：
+6. **邮箱账号与同步管理**（同步命令为异步幂等入队，重复触发会合并到在途同步计划；`add-account` 对已存在同邮箱地址会返回冲突错误而不会覆盖存量账号，添加成功后可通过 `$CLI accounts` 验证）：
 
     ```bash
     # 查看已绑定的账号列表

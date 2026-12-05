@@ -42,11 +42,11 @@ python -m mail_core --data-dir ./.kkmail-data
 |`MAIL_CORE_PROXY_ALLOW_CIDRS`,`MAIL_CORE_OUTBOUND_PROXY`,`MAIL_CORE_NO_PROXY`|出站网关的 CIDR 放行列表与代理覆盖；标准 `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`/`NO_PROXY` 作为回落。|
 |`KKMAIL_SIDECAR`, `KKMAIL_INSTANCE_TOKEN`|仅限桌面端运行标记与 `/health` 握手令牌；Web 部署请勿配置。|
 |`KKMAIL_FRONTEND_DIST`|同源托管挂载在 `/` 的前端 SPA 产物目录。|
-|`MAIL_CORE_BLOB_KEY_V1`, `MAIL_CORE_BLOB_KEYS`, `MAIL_CORE_BLOB_KEY_VERSION`, `MAIL_CORE_BLOB_ACTIVE_VERSION`|Blob 与凭据密文密钥环。提供单个 base64 32字节密钥或版本映射 JSON；活跃版本默认为已配置的最高版本。|
-|`MAIL_CORE_BLOB_ROOT`, `MAIL_CORE_BLOB_SOFT_BYTES`, `MAIL_CORE_BLOB_HARD_BYTES`|Blob 存储根路径与软/硬配额上限。无 data-dir 时根路径默认为 `[REDACTED]mail-core-blobs`。|
+|`MAIL_CORE_BLOB_KEY_V1`, `MAIL_CORE_BLOB_KEYS`, `MAIL_CORE_BLOB_KEY_VERSION`, `MAIL_CORE_BLOB_ACTIVE_VERSION`|Blob 与凭据密文密钥环。提供单个 base64 32 字节密钥或版本映射 JSON；活跃版本默认为已配置的最高版本。|
+|`MAIL_CORE_BLOB_ROOT`, `MAIL_CORE_BLOB_SOFT_BYTES`, `MAIL_CORE_BLOB_HARD_BYTES`|Blob 存储根路径与软/硬配额上限。使用 `--data-dir` 时自动设为 `<data-dir>/blobs`；不使用 `--data-dir` 时须显式配置该目录路径。|
 |`MAIL_CORE_BACKUP_KEY`, `MAIL_CORE_BACKUP_KEYS`, `MAIL_CORE_BACKUP_KEY_VERSION`|备份加密密钥环，密钥必须不同于 Blob 密钥。活跃版本默认为已配置的最高版本。|
-|`MAIL_CORE_BACKUP_DIR`|备份产物输出目录；默认为 `<data-dir>/backups` 或 `[REDACTED]mail-core-backup`。|
-|`MAIL_CORE_DB_POOL_SIZE`, `MAIL_CORE_DB_MAX_OVERFLOW`, `MAIL_CORE_DB_POOL_TIMEOUT`, `MAIL_CORE_DB_POOL_RECYCLE`|SQLAlchemy 连接池设置。默认值分别为：10 / 10 / 30秒 / 1800秒。|
+|`MAIL_CORE_BACKUP_DIR`|备份产物输出目录；使用 `--data-dir` 时自动设为 `<data-dir>/backups`，不使用 `--data-dir` 时须显式配置或向备份入口传入 `output_dir`。|
+|`MAIL_CORE_DB_POOL_SIZE`, `MAIL_CORE_DB_MAX_OVERFLOW`, `MAIL_CORE_DB_POOL_TIMEOUT`, `MAIL_CORE_DB_POOL_RECYCLE`|SQLAlchemy 连接池设置。默认值由 `mail_core/runtime_budget.py` 统一派生，分别为：4 / 4 / 30 秒 / 1800 秒。|
 |`MAIL_CORE_EMBEDDED_WORKER`, `MAIL_CORE_WORKER_ID`, `MAIL_CORE_WORKER_POLL_S`, `MAIL_CORE_WORKER_MAX_IDLE_S`|内嵌 Worker 与轮询控制。默认启用内嵌，轮询间隔 2 秒，最大空闲 `max(poll, 10)`；未配置时自动生成 Worker ID。|
 |`MAIL_CORE_RECLAIM_STALE_SECONDS`, `MAIL_CORE_JOB_MAX_ATTEMPTS`, `MAIL_CORE_ARCHIVE_BATCH`|Worker 回收、重试与批次上限。默认：300秒 / 最多 8 次重试 / 每批归档 20 封邮件。|
 |`MAIL_CORE_PG_CONNECT_TIMEOUT`, `MAIL_CORE_PG_DUMP_TIMEOUT`, `MAIL_CORE_PG_RESTORE_TIMEOUT`|备份 PostgreSQL 连接、转储与恢复超时设置。默认分别为：10秒 / 300秒 / 300秒。|
@@ -73,7 +73,13 @@ python -m mail_core --data-dir ./.kkmail-data
 
 ## 测试
 
+后端完整门禁由 `scripts/run-mail-core-tests.sh` 按当前 worktree 独占拉起隔离 PostgreSQL 与 Dovecot 容器并分配一次性测试库（拒绝外部传入 `MAIL_CORE_DATABASE_URL`）：
+
 ```bash
-export MAIL_CORE_DATABASE_URL=...   # 测试专用数据库
-scripts/run-mail-core-tests.sh      # 迁移 + pytest 门禁；数据库门控测试不允许跳过
+# 在仓库根目录执行；需 Docker 可用并设置专用测试口令（或写入未跟踪的 .env.test）
+export KKMAIL_TEST_PG_PASSWORD="<random-test-only-password>"
+scripts/run-mail-core-tests.sh run     # 完整数据库与协议套件
+scripts/run-mail-core-tests.sh unit    # 快速无数据库单元模式（不代表全量通过）
 ```
+
+门禁分层与会话回收详见 [`docs/blueprint/testing.md`](../../docs/blueprint/testing.md)。
