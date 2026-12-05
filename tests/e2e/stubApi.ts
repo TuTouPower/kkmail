@@ -462,7 +462,7 @@ export async function setupStubApi(page: Page, options: SetupStubApiOptions = {}
     if (path === '/api/settings') {
       return route.fulfill({
         status: 200,
-        json: { theme: 'dark', poll_interval_s: 60 },
+        json: { settings: { translation_engine: 'auto' }, translation_api_key_configured: false },
       })
     }
 

@@ -1,0 +1,15 @@
+{
+  "tid": "t117",
+  "attempt": 1,
+  "execution_id": "8bd67a9df1034d63b8c471ea493a074e",
+  "status": "done",
+  "branch": "t117_translation_engine_switch",
+  "base_sha": "6af8e2dcaddc209c70ced3398b90da99ce6007e0",
+  "spec_source_sha": "6af8e2dcaddc209c70ced3398b90da99ce6007e0",
+  "tests": "后端 `scripts/run-mail-core-tests.sh unit` 1937 passed / 655 skipped；`test_pg_run.py run --no-cov -k settings_api_persists_translation_engine` passed；前端 `npm test` 60 files / 685 passed，`npm run lint` 0 warnings，`npx tsc -b` 通过，`npm run build` 通过；模板契约 400 passed / 1 skipped；敏感文档扫描 43 files 0 违规。",
+  "blackbox": "`npm --prefix src/frontend run test:e2e` 32 passed。",
+  "review": "Round 1 FAIL（1 important / 3 minor）全部已修；Round 2 PASS，0 新 finding，AC 5/5 TICK-VALID",
+  "review_scope": "b811eea2cf05640a",
+  "pending": [],
+  "findings": []
+}

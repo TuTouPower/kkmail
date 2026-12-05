@@ -5,7 +5,8 @@ from sqlalchemy import select; from sqlalchemy.orm import Session; from mail_cor
 from mail_core.net.policy import NetworkSecurityError, OutboundSecurityPolicy, validate_http_url
 from mail_core.security.credentials import CredentialStore, _may_accept_keyword, get_credential_store
 from mail_core.translation_contract import MAX_TRANSLATION_MAX_CHARS, MAX_TRANSLATION_TIMEOUT_S, MIN_TRANSLATION_MAX_CHARS, MIN_TRANSLATION_TIMEOUT_S, PRIVATE_TRANSLATION_ENDPOINT_WRITE_MESSAGE, TRANSLATION_API_KEY_CREDENTIAL_REF, normalize_translation_endpoint, parse_translation_max_chars, parse_translation_timeout_s
-PUBLIC_SETTING_KEYS = frozenset({'app_timezone', 'mail_fetch_timeout_seconds', 'translation_enabled', 'translation_allow_private_hosts', 'translation_endpoint', 'translation_model', 'translation_max_chars', 'translation_timeout_s'})
+PUBLIC_SETTING_KEYS = frozenset({'app_timezone', 'mail_fetch_timeout_seconds', 'translation_enabled', 'translation_engine', 'translation_allow_private_hosts', 'translation_endpoint', 'translation_model', 'translation_max_chars', 'translation_timeout_s'})
+TRANSLATION_ENGINE_VALUES = frozenset({'auto', 'browser', 'server'})
 MAX_FETCH_TIMEOUT_SECONDS = 600.0; SECRET_SETTING_PREFIXES = ('password', 'secret', 'token', 'api_key', 'client_secret', 'refresh', 'login_password')
 def _is_secret_key(key: str) -> bool: k = key.lower(); return any((p in k for p in SECRET_SETTING_PREFIXES))
 def get_public_settings(session: Session) -> dict[str, str]:
@@ -13,6 +14,7 @@ def get_public_settings(session: Session) -> dict[str, str]:
     for row in rows:
         if _is_secret_key(row.key): continue
         if row.key in PUBLIC_SETTING_KEYS: out[row.key] = row.value
+    out.setdefault('translation_engine', 'auto')
     return out
 def get_app_setting(session: Session, key: str, default: str | None=None) -> str | None:
     row = session.get(AppSetting, key)
@@ -40,6 +42,8 @@ def update_public_settings(session: Session, patch: dict[str, str]) -> dict[str,
             try: zoneinfo.ZoneInfo(tz_name)
             except Exception: raise ValueError(f'invalid IANA timezone: {tz_name}')
     if 'translation_enabled' in patch and patch['translation_enabled'] not in {'0', '1'}: raise ValueError("translation_enabled must be '0' or '1'")
+    if 'translation_engine' in patch and patch['translation_engine'] not in TRANSLATION_ENGINE_VALUES:
+        raise ValueError("translation_engine must be 'auto', 'browser', or 'server'")
     if 'translation_allow_private_hosts' in patch and patch['translation_allow_private_hosts'] not in {'0', '1'}:
         raise ValueError("translation_allow_private_hosts must be '0' or '1'")
     if 'translation_endpoint' in patch:

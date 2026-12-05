@@ -1,11 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Mail, MailOpen, Trash2, Flag, ArrowLeft, RefreshCw, Sun, Moon, Languages } from 'lucide-react'
-import { adjacentCachedMailIds, findCachedMail, flagOptimistic, invalidateMailListQueries, invalidateMailStatsQueries, isMailListQueryKey, setReadOptimistic, queryClient, removeCachedMail, type MailDetail, type MailItem } from '../api/queries'
+import { adjacentCachedMailIds, findCachedMail, flagOptimistic, invalidateMailListQueries, invalidateMailStatsQueries, isMailListQueryKey, queryKeys, setReadOptimistic, queryClient, removeCachedMail, type MailDetail, type MailItem } from '../api/queries'
+import { api } from '../api/client'
 import { allowMessageRemoteImages, allowSenderRemoteImages, fetchMailCoreMessage, mailCoreAttachmentUrl, mailCoreToMailDetail, postMailCoreMessageTrash, postMailCoreSyncMessageBody, } from '../api/mailCore'
 import { PopoverSurface } from '../design-system/PopoverSurface'
 import { usePopover } from '../design-system/usePopover'
-import { translateSegments, TranslationNotConfiguredError, TranslationRequestError } from '../lib/translationProvider'
+import { translateSegments, TranslationNotConfiguredError, TranslationRequestError, type TranslationEnginePreference } from '../lib/translationProvider'
 import { mailKey } from '../lib/mailKey'
 import { applyTranslationsToHtml, extractVisibleTextSegments, joinPlainText, splitPlainText, } from '../lib/mailTranslation'
 import { useMailStore } from '../store/mailStore'
@@ -73,6 +74,10 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
       ? ['detail', 'mail-core', selected.id]
       : ['detail', 'none'], queryFn: async ({ signal }) => { const d = await fetchMailCoreMessage(selected!.id, signal)
       return mailCoreToMailDetail(d) }, retry: false, enabled: !!selected?.id, placeholderData: undefined, })
+  const settingsQuery = useQuery({ queryKey: queryKeys.settings, queryFn: async () => { const res = await api.getSettings(); return { settings: res.settings, translationApiKeyConfigured: Boolean(res.translation_api_key_configured) } }, staleTime: 60_000, retry: false })
+  const settingsReady = settingsQuery.isSuccess
+  const rawTranslationEngine = settingsReady ? settingsQuery.data?.settings?.translation_engine : undefined
+  const translationEngine: TranslationEnginePreference | null = settingsReady ? (rawTranslationEngine === 'browser' || rawTranslationEngine === 'server' ? rawTranslationEngine : 'auto') : null
   useEffect(() => { if (!detailQuery.error || !selected?.id) return
     logDiagnostic('error', 'api', '邮件详情加载失败', { message_id: selected.id, error: errorMessage(detailQuery.error, '未知详情错误'), }) }, [detailQuery.error, selected?.id])
   useEffect(() => { if (!detailQuery.isSuccess || !selectedKey) return
@@ -192,6 +197,9 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
       : ''), [displayBody, loadRemoteImages, preparedMailHtml, resolvedTheme, isDarkInverted],)
   const handleTranslate = async () => { if (!selected?.id || !detail || !body || translationStatus === 'loading') return
     const targetMsgId = selected.id
+    if (translationEngine === null) { if (!settingsQuery.isPending) void settingsQuery.refetch()
+      setTranslationStates((prev) => ({ ...prev, [targetMsgId]: { messageId: targetMsgId, status: 'error', translatedBody: null, targetLang: '', engine: 'browser', error: settingsQuery.isError ? '翻译设置加载失败，请重试。' : '翻译设置加载中，请稍后重试。', notConfigured: false, progress: null, } }))
+      return }
     const generation = ++translationGenerationRef.current
     translationAbortRef.current?.abort()
     const controller = new AbortController()
@@ -208,7 +216,7 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
           const ratio = progress.total ? progress.loaded / progress.total : progress.loaded
           setTranslationStates((prev) => { const current = prev[targetMsgId]
             if (!current || current.status !== 'loading') return prev
-            return { ...prev, [targetMsgId]: { ...current, progress: Math.max(0, Math.min(1, ratio)) } } }) },)
+            return { ...prev, [targetMsgId]: { ...current, progress: Math.max(0, Math.min(1, ratio)) } } }) }, translationEngine,)
       if (controller.signal.aborted || !isCurrent()) return
       const { translations, targetLang, engine } = outcome
       let translatedBody: string
@@ -247,17 +255,19 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
           {detail && body && (<button
               data-ui="MR14"
               className="reader-action"
-              title={translationStatus === 'loading'
-                ? currentTranslation?.progress != null
-                  ? `正在下载语言包 ${Math.round(currentTranslation.progress * 100)}%`
-                  : '翻译中…'
-                : translationStatus === 'done'
-                  ? showOriginal ? '看译文' : '看原文'
-                  : currentTranslation?.status === 'error' && !currentTranslation.notConfigured
-                    ? '重试翻译'
-                    : '翻译'}
+              title={!settingsReady
+                ? settingsQuery.isError ? '翻译设置加载失败，点击重试' : '翻译设置加载中'
+                : translationStatus === 'loading'
+                  ? currentTranslation?.progress != null
+                    ? `正在下载语言包 ${Math.round(currentTranslation.progress * 100)}%`
+                    : '翻译中…'
+                  : translationStatus === 'done'
+                    ? showOriginal ? '看译文' : '看原文'
+                    : currentTranslation?.status === 'error' && !currentTranslation.notConfigured
+                      ? '重试翻译'
+                      : '翻译'}
               aria-label="翻译邮件正文"
-              disabled={translationStatus === 'loading'}
+              disabled={translationStatus === 'loading' || settingsQuery.isPending}
               aria-pressed={translationStatus === 'done' ? !showOriginal : undefined}
               onClick={translationStatus === 'done'
                 ? () => setShowOriginal((value) => !value)
