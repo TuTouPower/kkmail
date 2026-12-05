@@ -9,6 +9,7 @@ import { usePopover } from '../design-system/usePopover'
 import { translateSegments, TranslationNotConfiguredError, TranslationRequestError, type TranslationEnginePreference } from '../lib/translationProvider'
 import { mailKey } from '../lib/mailKey'
 import { applyTranslationsToHtml, extractVisibleTextSegments, joinPlainText, splitPlainText, } from '../lib/mailTranslation'
+import { bodyFingerprint, readTranslationCache, writeTranslationCache } from '../lib/translationCache'
 import { useMailStore } from '../store/mailStore'
 import { confirmAction, errorMessage } from '../lib/actions'
 import { MAIL_IFRAME_SANDBOX, buildMailSrcdoc, hasRemoteImages, isHtmlBody, prepareMailHtml, } from '../lib/mailBody'
@@ -90,6 +91,7 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
   const hasCc = Boolean(detail?.cc || detail?.ccAddresses?.length)
   const body = detail?.body || ''
   const html = Boolean(detail?.body && isHtmlBody(detail.body_type))
+  const translationFingerprint = useMemo(() => (selected?.id && detail?.body ? bodyFingerprint(detail.body, detail.body_type) : null), [selected?.id, detail])
   const currentMailKey = selected ? mailKey(selected) : undefined
   const loadRemoteImages = Boolean(detail?.remote_images_allowed)
   const canAllowSender = Boolean(detail?.can_allow_sender)
@@ -100,7 +102,8 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
     engine: 'browser' | 'server'
     error: string | null
     notConfigured: boolean
-    progress: number | null }
+    progress: number | null
+    fingerprint?: string }
   const [translationStates, setTranslationStates] = useState<Record<string, TranslationViewState>>({})
   const [showOriginal, setShowOriginal] = useState(false)
   const translationGenerationRef = useRef(0)
@@ -108,7 +111,7 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
   const { open: imageMenuOpen, anchorRef: imageMenuTriggerRef, popoverRef: imageMenuRef, placement: imageMenuPlacement, portalTarget: imageMenuPortalTarget, toggle: toggleImageMenu, hide: closeImageMenu, } = usePopover<HTMLButtonElement>({ initialFocus: 'first-menuitem' })
   const currentTranslation = selected?.id ? translationStates[selected.id] : undefined
   const translationStatus = currentTranslation?.status ?? 'idle'
-  const showingTranslation = currentTranslation?.status === 'done' && !showOriginal && Boolean(currentTranslation.translatedBody)
+  const showingTranslation = currentTranslation?.status === 'done' && currentTranslation.fingerprint === translationFingerprint && !showOriginal && Boolean(currentTranslation.translatedBody)
   const displayBody = showingTranslation ? currentTranslation!.translatedBody! : body
   const handleAllowMessageImages = async () => { if (!selected?.id || !selectedKey) return
     const targetKey = selectedKey
@@ -181,6 +184,18 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
     setShowOriginal(false)
     closeImageMenu(false) }, [selectedKey, closeImageMenu])
   // oxlint-enable react/set-state-in-effect
+  // oxlint-disable react/set-state-in-effect -- hydrate the persisted translation for the selected message.
+  useEffect(() => { if (!selected?.id || !translationFingerprint) return
+    const messageId = selected.id
+    const cached = readTranslationCache(messageId, translationFingerprint)
+    setTranslationStates((prev) => { const current = prev[messageId]
+      if (current?.status === 'done' && current.fingerprint && current.fingerprint !== translationFingerprint) { const next = { ...prev }
+        delete next[messageId]
+        return next }
+      if (!cached) return prev
+      if (current && current.status !== 'idle') return prev
+      return { ...prev, [messageId]: { messageId, status: 'done', translatedBody: cached.translatedBody, targetLang: cached.targetLang, engine: cached.engine, error: null, notConfigured: false, progress: null, fingerprint: translationFingerprint, }, } }) }, [selected?.id, translationFingerprint])
+  // oxlint-enable react/set-state-in-effect
   useEffect(() => { if (isPendingArchive && !detailQuery.isLoading && !syncingBody && !syncQueued && !syncError && !archiveHasError && !archivePaused && selected?.id) {
       if (autoSyncedMsgIdRef.current !== selected.id) { autoSyncedMsgIdRef.current = selected.id
         void handleSyncBody() } } }, [isPendingArchive, detailQuery.isLoading, syncingBody, syncQueued, syncError, archiveHasError, archivePaused, handleSyncBody, selected?.id])
@@ -221,7 +236,8 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
       const { translations, targetLang, engine } = outcome
       let translatedBody: string
       if (html) { translatedBody = applyTranslationsToHtml(preparedMailHtml!.sanitizedHtml, translations) } else { translatedBody = joinPlainText(translations, splitPlainText(body).separators) }
-      setTranslationStates((prev) => ({ ...prev, [targetMsgId]: { messageId: targetMsgId, status: 'done', translatedBody, targetLang, engine, error: null, notConfigured: false, progress: null, }, }))
+      if (translationFingerprint) writeTranslationCache(targetMsgId, translationFingerprint, { translatedBody, targetLang, engine })
+      setTranslationStates((prev) => ({ ...prev, [targetMsgId]: { messageId: targetMsgId, status: 'done', translatedBody, targetLang, engine, error: null, notConfigured: false, progress: null, fingerprint: translationFingerprint ?? undefined, }, }))
       setShowOriginal(false) } catch (err) { if (controller.signal.aborted || !isCurrent()) return
       const notConfigured = err instanceof TranslationNotConfiguredError
       setTranslationStates((prev) => ({ ...prev, [targetMsgId]: { messageId: targetMsgId, status: 'error', translatedBody: null, targetLang: '', engine: 'browser',

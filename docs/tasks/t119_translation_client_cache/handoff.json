@@ -1,0 +1,15 @@
+{
+  "tid": "t119",
+  "attempt": 1,
+  "execution_id": "ac5357118e1949c495bde2edf08d247b",
+  "status": "done",
+  "branch": "t119_translation_client_cache",
+  "base_sha": "a756d565c5af798c77d871c3de08a6a0af513505",
+  "spec_source_sha": "a756d565c5af798c77d871c3de08a6a0af513505",
+  "tests": "前端 `npm test` 61 files / 697 passed，`npx tsc -b` 通过，`npm run lint` 0 warnings，`npm run build` 通过；后端新增 DB 用例 `does_not_persist_translation` passed；模板契约与敏感扫描按门禁执行。",
+  "blackbox": "`npm --prefix src/frontend run test:e2e` 32 passed；后端 DB 用例 `test_translate_endpoint_does_not_persist_translation` passed；真实浏览器验证（临时容器 + 生产库）翻译缓存写入后刷新重开同一邮件仍显示译文且翻译 POST 保持 1 次，原文/译文切换正常。",
+  "review": "Round 1 PASS（2 minor 已修）；Round 2 PASS，0 新 finding，AC 6/6 `TICK-VALID`",
+  "review_scope": "6e0347c3c9175d3a",
+  "pending": [],
+  "findings": []
+}

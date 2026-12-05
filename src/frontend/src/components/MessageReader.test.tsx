@@ -8,6 +8,7 @@ import { ALL_ACCOUNTS, queryClient, queryKeys, type MailItem } from '../api/quer
 import DOMPurify from 'dompurify'
 import { cleanup, click, render, waitFor } from '../test/render'
 import { clearDiagnosticLogs, getDiagnosticLogs } from '../lib/diagnostics'
+import { TRANSLATION_CACHE_KEY } from '../lib/translationCache'
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -1281,6 +1282,64 @@ describe('<MessageReader />', () => {
     await click(container.querySelector('[data-ui=MR14]')!)
     await waitFor(() => expect(container.textContent).not.toContain('plain body text'))
     expect(translateCalls).toHaveLength(1)
+  })
+
+  it('restores a cached translation after remount and toggles without another request (t119 AC-001, AC-002)', async () => {
+    useMailStore.setState({ selectedKey: 'm-1' })
+    const first = await render(<MessageReader />)
+    await waitFor(() => expect(first.container.textContent).toContain('plain body text'))
+    await click(first.container.querySelector('[data-ui=MR14]')!)
+    await waitFor(() => expect(first.container.textContent).toContain('译文'))
+    expect(translateCalls).toHaveLength(1)
+    first.unmount()
+
+    const second = await render(<MessageReader />)
+    await waitFor(() => expect(second.container.textContent).toContain('译文'))
+    expect(translateCalls).toHaveLength(1)
+    expect(second.container.textContent).not.toContain('plain body text')
+    expect(second.container.querySelector('[data-ui=MR15]')?.textContent).toContain('简体中文')
+
+    await click(second.container.querySelector('[data-ui=MR14]')!)
+    await waitFor(() => expect(second.container.textContent).toContain('plain body text'))
+    await click(second.container.querySelector('[data-ui=MR14]')!)
+    await waitFor(() => expect(second.container.textContent).not.toContain('plain body text'))
+    expect(translateCalls).toHaveLength(1)
+  })
+
+  it('ignores and removes a cache entry whose fingerprint does not match the body (t119 AC-003)', async () => {
+    localStorage.setItem(
+      TRANSLATION_CACHE_KEY,
+      JSON.stringify({
+        'm-1': { fingerprint: 'stale', translatedBody: '旧译文', targetLang: 'zh-CN', engine: 'server', updatedAt: Date.now() },
+      }),
+    )
+    useMailStore.setState({ selectedKey: 'm-1' })
+    const { container } = await render(<MessageReader />)
+
+    await waitFor(() => expect(container.textContent).toContain('plain body text'))
+    expect(container.textContent).not.toContain('译文')
+    await waitFor(() => {
+      const map = JSON.parse(localStorage.getItem(TRANSLATION_CACHE_KEY) || '{}')
+      expect(map['m-1']).toBeUndefined()
+    })
+    expect(translateCalls).toHaveLength(0)
+  })
+
+  it('still translates and displays when the browser cache rejects writes (t119 AC-005)', async () => {
+    const original = Storage.prototype.setItem
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+      if (key === TRANSLATION_CACHE_KEY) throw new Error('quota exceeded')
+      return original.call(this, key, value)
+    })
+    useMailStore.setState({ selectedKey: 'm-1' })
+    const { container } = await render(<MessageReader />)
+
+    await waitFor(() => expect(container.textContent).toContain('plain body text'))
+    await click(container.querySelector('[data-ui=MR14]')!)
+
+    await waitFor(() => expect(container.textContent).toContain('译文'))
+    expect(container.querySelector('.reader-translation-error')).toBeNull()
+    expect(localStorage.getItem(TRANSLATION_CACHE_KEY)).toBeNull()
   })
 
   it('does not leave a message stuck in loading after switching away and back (t103 AC-005)', async () => {
