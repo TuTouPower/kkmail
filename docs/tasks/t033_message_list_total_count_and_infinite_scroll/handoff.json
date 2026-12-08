@@ -4,7 +4,7 @@
   "execution_id": "25baed5fb0d546acaf2a0ef1ad5c6a53",
   "status": "done",
   "branch": "t033_message_list_total_count_and_infinite_scroll",
-  "base_sha": "5b3f449ee1406d2f282be98f27571b05f90aa555",
+  "base_sha": "3f95bd76ba4def968ba4bc4371881ad575ada1a1",
   "tests": "contract: 149 passed; frontend: 193 passed + tsc ok + build ok + lint ok; desktop: ok + packaged-smoke ok; backend: 393 passed",
   "blackbox": "frontend e2e 8 passed; full stack real e2e 3 passed",
   "review": "single review PASS (Round 1: review_general PASS, scope: 1762bbdb6a83ffc4)",
@@ -31,5 +31,6 @@
     ]
   },
   "pending": [],
-  "findings": []
+  "findings": [],
+  "legacy_impl_sha": "49a7c082e5ce1eb80e9ee60e50671aa58ea6e389"
 }

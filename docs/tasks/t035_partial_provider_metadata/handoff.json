@@ -4,7 +4,7 @@
   "execution_id": "2428d72855844c67867c6f9a881f1509",
   "status": "done",
   "branch": "t035_partial_provider_metadata",
-  "base_sha": "852c01372e17a4d858050eb2e9fed148870e5495",
+  "base_sha": "afbe1cec04fdc600ba801ea162c45e20d080f792",
   "tests": "Template contract: 149 passed; targeted provider/sync PostgreSQL tests: 31 passed; full mail_core suite: 402 passed, 0 skipped; parser TDD RED reproduced before implementation.",
   "blackbox": "Frontend browser E2E: 8 passed; real full-stack E2E: 3 passed.",
   "review": "Full review PASS: Round 1 and Round 2 code/test reports PASS; scope d007d7f37a900891; code minor disposition recorded, test minor fixed.",
@@ -31,5 +31,6 @@
     ]
   },
   "pending": [],
-  "findings": []
+  "findings": [],
+  "legacy_impl_sha": "3f61292d9a71c2d26f06f6e2d713d7f3da1ddee0"
 }

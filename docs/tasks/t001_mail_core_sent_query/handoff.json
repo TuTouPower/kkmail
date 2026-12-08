@@ -4,7 +4,7 @@
   "execution_id": "2a6bfa3672e34ec4bbcc7961eb0e3fa6",
   "status": "done",
   "branch": "t001_mail_core_sent_query",
-  "base_sha": "d7e829a4a81c9f9c0f9153d6bc57d86d0a188ad7",
+  "base_sha": "64bea84c58e4f069276de418ea1cb824cc8ca0b8",
   "tests": "contract: 149 passed; frontend: 113 passed + build ok; desktop: 5 passed; mail_core: 7 passed",
   "blackbox": "playwright e2e smoke 2 passed",
   "review": "single review PASS (Round 1)",
@@ -25,5 +25,6 @@
     ]
   },
   "pending": [],
-  "findings": []
+  "findings": [],
+  "legacy_impl_sha": "420c50461635dd4d70d666d40ae52f2960d86570"
 }

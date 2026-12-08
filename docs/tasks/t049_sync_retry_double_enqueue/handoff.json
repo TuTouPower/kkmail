@@ -4,7 +4,7 @@
   "execution_id": "235b282b69f742bfa00aaa7e14ebc2a6",
   "status": "done",
   "branch": "t049_sync_retry_double_enqueue",
-  "base_sha": "2185a75bbeaa53b10d9c81c3fb4b73ba634ee563",
+  "base_sha": "384934489ae174c9f5c83be499c0af054ef1e97f",
   "tests": "Main after t049+t050 integration: mail-core 500 passed; template contract 149 passed / 1 skipped; frontend 274 passed, TypeScript/build/lint/OpenAPI/CSS passed; desktop and packaged smoke passed. This worktree targeted PostgreSQL regression: 11 passed.",
   "blackbox": "Merged-source UI E2E 16 passed; real full-stack E2E 8 passed. T049 deployment health/ready and static asset smoke passed before later t050 code merge.",
   "review": "Full Round 5 code and test review PASS, 0 unresolved findings; reviewed_scope=8f66d190d7e01e1a. Round 1 important finding resolved.",
@@ -24,5 +24,6 @@
     ]
   },
   "pending": [],
-  "findings": []
+  "findings": [],
+  "legacy_impl_sha": "e1104316da2926e18343f052f0d8106486ab40c5"
 }

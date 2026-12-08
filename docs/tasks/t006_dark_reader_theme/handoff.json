@@ -4,7 +4,7 @@
   "execution_id": "c604ea221c294b83a78a40d81c5b75ff",
   "status": "done",
   "branch": "t006_dark_reader_theme",
-  "base_sha": "7d7a5b3d915b94d200f252ad17425345b1be632f",
+  "base_sha": "9010734104e919aa4d9a9a3f5ccee8fe149d571b",
   "tests": "contract: 148 passed; mail_core: 217 passed; frontend: 161 passed + tsc ok + build ok; desktop: ok",
   "blackbox": "playwright e2e smoke 3 passed",
   "review": "full review PASS (Round 1: review_code PASS, review_test PASS)",
@@ -41,9 +41,7 @@
       "src/frontend/src/lib/checkCssTokens.test.ts"
     ]
   },
-  "pending": [
-    "docs/archive/pending/p010_remote_images_banner_dark_mode.md",
-    "docs/archive/pending/p012_apple_mail_dark_mode_background.md"
-  ],
-  "findings": []
+  "pending": [],
+  "findings": [],
+  "legacy_impl_sha": "c13523b74f47490a999cadd348eb12d3e330e644"
 }

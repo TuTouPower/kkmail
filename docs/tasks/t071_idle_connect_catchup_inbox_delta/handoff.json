@@ -33,8 +33,9 @@
     ]
   },
   "pending": [
-    "p071 t061 idle watcher preexisting red tests",
-    "p072 idle catchup enqueue failure starvation"
+    "p071",
+    "p072"
   ],
-  "findings": []
+  "findings": [],
+  "legacy_impl_sha": "e4c6ccabb7d7d02fda9c321b650b6ebb6ab25aad"
 }

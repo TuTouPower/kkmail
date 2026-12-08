@@ -56,8 +56,7 @@
       "tests/e2e/smoke.spec.ts"
     ]
   },
-  "pending": [
-    "p069 archived by this task"
-  ],
-  "findings": []
+  "pending": [],
+  "findings": [],
+  "legacy_impl_sha": "0d6fdfe46e4fef3dd21a0aad79e2c244d90d7259"
 }

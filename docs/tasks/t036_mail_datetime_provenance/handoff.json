@@ -4,7 +4,7 @@
   "execution_id": "196bd2e0bac84a9381156a7b95f8961e",
   "status": "done",
   "branch": "t036_mail_datetime_provenance",
-  "base_sha": "e0d4f0c676c50fd0dc4e7a54b99ca5baaf858703",
+  "base_sha": "264de661257330a51cdd7c9d2451f682205f3ab4",
   "tests": "Backend full suite: 443 passed / 1 warning; frontend: 254 passed (39 files), tsc/build/lint/OpenAPI/schema checks passed; template contract: 149 passed; desktop npm test passed; parser/OpenAPI target: 41 passed, 1 skipped; targeted PostgreSQL migration/keyset: 13 passed.",
   "blackbox": "Frontend E2E: 13 passed; full-stack E2E: 8 passed; packaged desktop smoke passed SPA and PostgreSQL binary/lifecycle/persistence checks.",
   "review": "Full Round 3 code/test review PASS; reviewed_scope=87bdfa30d5113c56; no unresolved findings.",
@@ -46,5 +46,6 @@
     ]
   },
   "pending": [],
-  "findings": []
+  "findings": [],
+  "legacy_impl_sha": "c9fb2da0c609250057f6fbdbc73b2ee36a790e51"
 }

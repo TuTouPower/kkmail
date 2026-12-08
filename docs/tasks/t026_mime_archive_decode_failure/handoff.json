@@ -4,7 +4,7 @@
   "execution_id": "dc2df50b9ea143d4859df9cb0a3bffcb",
   "status": "done",
   "branch": "t026_mime_archive_decode_failure",
-  "base_sha": "76865ff7a3a72e3cd40aff368bd6297d4b3d775f",
+  "base_sha": "35acc5f2c990ca6246c207008658434e34b90727",
   "tests": "contract: 149 passed; mail_core: 392 passed (PG + Dovecot); frontend: 188 passed + tsc ok + build ok + lint ok; desktop: ok + packaged-smoke ok",
   "blackbox": "frontend e2e smoke 4 passed, full stack e2e 3 passed",
   "review": "full review PASS (Round 1: review_code PASS, review_test PASS)",
@@ -36,10 +36,9 @@
       "tests/e2e/smoke.spec.ts"
     ]
   },
-  "pending": [
-    "docs/archive/pending/p020_imap_header_mojibake_history_backfill_and_mime_gap.md"
-  ],
+  "pending": [],
   "findings": [
-    "docs/findings/d001_python_email_policy_defects_and_strict_decoding.md"
-  ]
+    "d001"
+  ],
+  "legacy_impl_sha": "122a39c329b843bbb6d721aebff14b04c47f345a"
 }

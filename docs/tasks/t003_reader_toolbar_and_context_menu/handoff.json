@@ -4,7 +4,7 @@
   "execution_id": "27a6e94993ea46ea9d93385d4b7a51fc",
   "status": "done",
   "branch": "t003_reader_toolbar_and_context_menu",
-  "base_sha": "ca9a9309f40c856e550b103ed6b69a5ea62445c0",
+  "base_sha": "2af0637fe87e0ef4500cdfadf312061ffe5e0a9a",
   "tests": "frontend: 119 passed + build ok; desktop: 5 passed; contract: 149 passed",
   "blackbox": "playwright e2e smoke 2 passed",
   "review": "single review PASS (Round 1)",
@@ -35,5 +35,6 @@
     ]
   },
   "pending": [],
-  "findings": []
+  "findings": [],
+  "legacy_impl_sha": "9280ddcffab139db84529d88f08bf11cce375ecd"
 }

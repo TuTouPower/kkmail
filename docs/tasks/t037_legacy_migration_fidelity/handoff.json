@@ -4,7 +4,7 @@
   "execution_id": "fa8922aa87cd4d84b2a0eabc3e555b80",
   "status": "done",
   "branch": "t037_legacy_migration_fidelity",
-  "base_sha": "22a3f23c48fa7e66daff400ca6f2db3c7cfd0c19",
+  "base_sha": "2fcce19bbf9695806aef12d5dd6a2d71c229a8de",
   "tests": "Backend full suite: 453 passed, 0 failed/errors/skips, 1 Starlette deprecation warning (runs 3a7f83f770694c10b04ea71e7cee134e and 48304c9a11154c86ac1f8044d87fd2ae). Final focused PostgreSQL importer/detail: 2 passed / 451 deselected / 1 warning (69bca3dfd794415ab01a5e7aa0d296ab); final importer boundary: 1 passed / 452 deselected / 1 warning (44e3a0f8c0244072b2bbaac44631a30d). Frontend full suite: 256 tests / 39 files passed; npx tsc -b, build, lint, OpenAPI/schema/CSS checks passed. Final API/Reader focused frontend tests: 31 passed / 2 files. Template contract: 149 passed / 367 deselected.",
   "blackbox": "Stub browser E2E: 13 passed. Full-stack E2E: 8 passed (run f3290360ba79); runner shut down API/Worker and removed the dedicated database and role.",
   "review": "Full Round 2 independent code/test review PASS; reviewed_scope=e7d935c32ba1685d. Round 1 findings (1 important, 2 minor) fixed; no unresolved findings.",
@@ -61,7 +61,8 @@
     ]
   },
   "pending": [
-    "docs/pending/todo/p024_unknown_mail_status_defaults.md"
+    "t0041"
   ],
-  "findings": []
+  "findings": [],
+  "legacy_impl_sha": "60a9c74e30e2ac3febaba97f2c02624232809e4f"
 }

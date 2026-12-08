@@ -4,7 +4,7 @@
   "execution_id": "bde17fbbcb6742f7b51c407f9366886f",
   "status": "done",
   "branch": "t011_ui_reference",
-  "base_sha": "7a1f6280a717da31ae985d7f7cbf930da3709f02",
+  "base_sha": "8a627fb355a653310ac9298dd3bf57d20f22b5a7",
   "tests": "contract: 149 passed; mail_core: 381 passed; frontend: 183 passed + tsc ok + build ok + lint ok; desktop: ok + packaged-smoke ok",
   "blackbox": "frontend e2e smoke 3 passed, full stack e2e 3 passed",
   "review": "single review PASS (Round 1: review_general PASS)",
@@ -51,5 +51,6 @@
     ]
   },
   "pending": [],
-  "findings": []
+  "findings": [],
+  "legacy_impl_sha": "bede51ba84be1191eebac4cc3fc87953b7fcb0f0"
 }

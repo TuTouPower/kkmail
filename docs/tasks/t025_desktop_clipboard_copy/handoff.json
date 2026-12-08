@@ -4,7 +4,7 @@
   "execution_id": "8bf236e1a1bf4003b06324f2dbdd5e1d",
   "status": "done",
   "branch": "t025_desktop_clipboard_copy",
-  "base_sha": "9454a1d2cc9412caf86c5381b427619fdb661a86",
+  "base_sha": "645e1fc49e92ddb8936224405297067e3c6d4dff",
   "tests": "frontend: 184 passed + tsc ok + build ok + lint ok; desktop: 8 test files passed (paths, hardening, postgresManager, startup, logRotation, desktopLog, clipboard, packLinux); contract: 149 passed",
   "blackbox": "frontend e2e smoke 3 passed (4.4s)",
   "review": "full review PASS (Round 1: review_code PASS, review_test PASS)",
@@ -40,5 +40,6 @@
     ]
   },
   "pending": [],
-  "findings": []
+  "findings": [],
+  "legacy_impl_sha": "76c45fe1728a11e4f86813be6237c0eaa3e96493"
 }

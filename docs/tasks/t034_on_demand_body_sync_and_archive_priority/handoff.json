@@ -4,7 +4,7 @@
   "execution_id": "2c1ac52b1efa454ebd18701fb7750b7c",
   "status": "done",
   "branch": "t034_on_demand_body_sync_and_archive_priority",
-  "base_sha": "ed3bfeecc579b99de892b9c364de03101efb9531",
+  "base_sha": "49a7c082e5ce1eb80e9ee60e50671aa58ea6e389",
   "tests": "contract: 149 passed; frontend: 195 passed + tsc ok + build ok + lint ok; desktop: ok; backend: 397 passed",
   "blackbox": "frontend e2e 8 passed; full stack real e2e 3 passed",
   "review": "full review PASS (Round 1: review_code PASS, review_test PASS, scope: 86dfd16022521d64)",
@@ -34,8 +34,7 @@
       "src/frontend/src/components/MessageReader.test.tsx"
     ]
   },
-  "pending": [
-    "docs/archive/pending/p021_on_demand_message_body_sync.md"
-  ],
-  "findings": []
+  "pending": [],
+  "findings": [],
+  "legacy_impl_sha": "565c255c0685f4d740732ce8531d8b863ddec61d"
 }

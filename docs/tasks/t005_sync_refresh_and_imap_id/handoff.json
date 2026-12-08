@@ -4,7 +4,7 @@
   "execution_id": "8fbc89397af14e63a4be8a7922180a5b",
   "status": "done",
   "branch": "t005_sync_refresh_and_imap_id",
-  "base_sha": "51947c44b01f95ed69799ce2de4cf13b924d95a3",
+  "base_sha": "af890a430666ae9870dbe0061e7f89ab590db3cc",
   "tests": "contract: 148 passed; mail_core: 217 passed; frontend: 146 passed + build ok; desktop: 7 passed",
   "blackbox": "playwright e2e smoke 3 passed",
   "review": "single review PASS (Round 1)",
@@ -26,8 +26,7 @@
       "tests/mail_core/test_imap_id_handshake.py"
     ]
   },
-  "pending": [
-    "docs/archive/pending/p009_refresh_sync_and_imap_id_handshake.md"
-  ],
-  "findings": []
+  "pending": [],
+  "findings": [],
+  "legacy_impl_sha": "86fda4e85cfb8ad335258a151abe82873b7c9ed2"
 }

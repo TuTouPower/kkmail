@@ -4,7 +4,7 @@
   "execution_id": "889b1820331848e0b24eeae0ca56dc8d",
   "status": "done",
   "branch": "t024_sidebar_folder_tree_layout",
-  "base_sha": "9454a1d2cc9412caf86c5381b427619fdb661a86",
+  "base_sha": "645e1fc49e92ddb8936224405297067e3c6d4dff",
   "tests": "contract: 149 passed; frontend: 184 passed + tsc ok + build ok + lint ok; desktop: ok",
   "blackbox": "frontend e2e 7 passed (smoke + sidebar_tree layout & a11y)",
   "review": "single review PASS (Round 1: review_general PASS)",
@@ -26,8 +26,7 @@
       "tests/e2e/sidebar_tree.spec.ts"
     ]
   },
-  "pending": [
-    "docs/archive/pending/p018_account_folder_tree_layout_and_focus_ring.md"
-  ],
-  "findings": []
+  "pending": [],
+  "findings": [],
+  "legacy_impl_sha": "993243bbce901280def4be26d0b4c40667996264"
 }

@@ -4,7 +4,7 @@
   "execution_id": "0f1ef9ce6c7c414ab51c540bb83f0fa9",
   "status": "done",
   "branch": "t047_dark_palette_and_reader_copy",
-  "base_sha": "70092c148d5fae963d0b1966f60b780e2b7ecacd",
+  "base_sha": "e81f39e5a0b9dd558516a28196c4a1db8a33648b",
   "tests": "frontend: 39 files, 265 passed; contract: 150 passed; desktop: 9 passed; mail_core: 309 passed",
   "blackbox": "stub UI E2E: 14 passed; real full-stack E2E: 8 passed",
   "review": "single review PASS (Round 1 PASS 0 finding; scope: 3c6bc7c88ad54e3f)",
@@ -32,5 +32,6 @@
     ]
   },
   "pending": [],
-  "findings": []
+  "findings": [],
+  "legacy_impl_sha": "5c26ca551f21d68e8cf9370b78261aba19436e9e"
 }

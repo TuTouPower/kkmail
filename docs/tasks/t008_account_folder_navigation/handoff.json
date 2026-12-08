@@ -4,7 +4,7 @@
   "execution_id": "5abb2f2bc8924c47b4ed662fcd8bb963",
   "status": "done",
   "branch": "t008_account_folder_navigation",
-  "base_sha": "06f714cfaf9d77157b1eb90cf4c289ff14982836",
+  "base_sha": "558f0c0bd8290ae99f358ebe165269ab8221baa4",
   "tests": "contract: 149 passed; mail_core: 381 passed (PG + Dovecot); frontend: 169 passed + tsc ok + build ok + lint ok; desktop: ok + packaged-smoke ok",
   "blackbox": "frontend e2e smoke 3 passed, full stack e2e 3 passed",
   "review": "full review PASS (Round 1: review_code PASS, review_test PASS)",
@@ -49,8 +49,7 @@
       "tests/mail_core/test_account_folder_navigation.py"
     ]
   },
-  "pending": [
-    "docs/archive/pending/p013_account_folder_tree_support.md"
-  ],
-  "findings": []
+  "pending": [],
+  "findings": [],
+  "legacy_impl_sha": "268f60653f512cb7690f4edcef14384ee52ae06f"
 }

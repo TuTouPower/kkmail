@@ -4,7 +4,7 @@
   "execution_id": "33f74c887d7c4324a55225bc3dc6d2c0",
   "status": "done",
   "branch": "t052_qq_noselect_folder_state",
-  "base_sha": "7c35f2e63bd4edac11ad5264acb31c2464dff1a0",
+  "base_sha": "f02e6dc23afb463f20d6f4f3186b5ccdc9119705",
   "tests": "Backend: 505 passed; targeted noselect tests: 2 passed. Frontend: 276 passed; OpenAPI checks, TypeScript, production build and lint passed. Desktop unit and packaged tests passed. Template contract suite: 149 passed, 1 skipped.",
   "blackbox": "UI E2E: 16 passed. Full-stack E2E: 8 passed.",
   "review": "Code and test review PASS for final implementation commit d626852; delta/reconcile pause guards and post-job checkpoint assertion closed prior findings; lifecycle worktree scope f6cdab3a7590865a.",
@@ -24,5 +24,6 @@
     ]
   },
   "pending": [],
-  "findings": []
+  "findings": [],
+  "legacy_impl_sha": "9ab23bcb4c14e62ea3a1f646c556f8537f40fab9"
 }

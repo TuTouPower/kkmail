@@ -4,7 +4,7 @@
   "execution_id": "6cd56333752b4852af1b71bc251c90fa",
   "status": "done",
   "branch": "t004_fix_accounts_dto_and_sidebar_error",
-  "base_sha": "f915e78bcfc81767386f86b5e9f2448235f44fa7",
+  "base_sha": "c971afb8a36210098ff59d37c694ffc31ebc20c2",
   "tests": "contract: 148 passed; mail_core: 194 passed; frontend: 128 passed + build ok; desktop: 5 passed; pg integration: 2 passed",
   "blackbox": "playwright e2e smoke 2 passed",
   "review": "single review PASS (Round 1)",
@@ -31,8 +31,7 @@
       "tests/mail_core/test_accounts_api_unit.py"
     ]
   },
-  "pending": [
-    "docs/archive/pending/p008_sidebar_accounts_failure_handling.md"
-  ],
-  "findings": []
+  "pending": [],
+  "findings": [],
+  "legacy_impl_sha": "b2d2a711cb817acee46b60b85b747f6f606550da"
 }

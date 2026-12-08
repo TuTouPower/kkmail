@@ -4,7 +4,7 @@
   "execution_id": "1f675a5947574a5592106a397df869a8",
   "status": "done",
   "branch": "t050_imap_noselect_and_graph_transient_retry",
-  "base_sha": "cdfafc7317b37209678c512cb49adefa3fa17e63",
+  "base_sha": "384934489ae174c9f5c83be499c0af054ef1e97f",
   "tests": "mail_core: 5 new unit tests passed, 111 full integration passed; contract: 150 passed; frontend: 274 passed; desktop: 11 passed",
   "blackbox": "frontend Playwright UI smoke E2E: 16 passed",
   "review": "single review PASS (Round 1 PASS 0 finding; scope: d3f6743c91ff4390)",
@@ -31,5 +31,6 @@
     ]
   },
   "pending": [],
-  "findings": []
+  "findings": [],
+  "legacy_impl_sha": "43ec9cbded2170ea1514604e99290bdf1d8bcc86"
 }

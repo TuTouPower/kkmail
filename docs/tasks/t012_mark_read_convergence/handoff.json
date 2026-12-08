@@ -4,7 +4,7 @@
   "execution_id": "63258eebeb7745b0950759c7db6a3ed3",
   "status": "done",
   "branch": "t012_mark_read_convergence",
-  "base_sha": "330008b1dfc166f67b60766d639b697d04e37915",
+  "base_sha": "bede51ba84be1191eebac4cc3fc87953b7fcb0f0",
   "tests": "contract: 149 passed; mail_core: 385 passed; frontend: 183 passed + tsc ok + build ok + lint ok; desktop: ok + packaged-smoke ok",
   "blackbox": "frontend e2e smoke 3 passed, full stack e2e 3 passed",
   "review": "full review PASS (Round 1: review_code PASS, review_test PASS)",
@@ -46,8 +46,7 @@
       "src/frontend/src/components/MessageList.tsx"
     ]
   },
-  "pending": [
-    "docs/archive/pending/p016_mark_all_read_sync_convergence.md"
-  ],
-  "findings": []
+  "pending": [],
+  "findings": [],
+  "legacy_impl_sha": "dfc1fcc0ec8006d59a557f7ebb558adf50ffd105"
 }
