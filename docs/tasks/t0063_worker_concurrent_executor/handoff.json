@@ -1,0 +1,12 @@
+{
+  "tid": "t0063",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "6fd78aef33f7b145f9301da4144cd37b73cf71b1",
+  "tests": "scripts/run-mail-core-tests.sh run -k test_t063_worker_concurrent_executor: 8 passed. Desktop npm test passed.",
+  "blackbox": "npm --prefix src/frontend run test:e2e: 18 passed.",
+  "review": "Code and test review PASS in Round 1; review scope dc171795d4704038; zero findings.",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "c648c87e58ba8886a527d0f890fc990afb17a477"
+}

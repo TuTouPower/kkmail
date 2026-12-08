@@ -1,0 +1,12 @@
+{
+  "tid": "t0027",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "64055196b727a977770292bc4de6a68de3f37f1b",
+  "tests": "template contract: 149 passed; PostgreSQL full suite: 405 passed before final snapshot optimization, targeted layout suite after final backend change: 3 passed; frontend: 38 files / 217 passed; TypeScript, production build, lint, OpenAPI and CSS checks passed; desktop tests passed before task implementation and desktop files were not changed",
+  "blackbox": "lightweight browser E2E: 9 passed; real full-stack Playwright E2E: 8 passed",
+  "review": "full Round 5 code review PASS and test review PASS; reviewed_scope=18514639e6c252b7; no unresolved findings",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "316520857a69d4014261286f858cdf146d3a65b7"
+}

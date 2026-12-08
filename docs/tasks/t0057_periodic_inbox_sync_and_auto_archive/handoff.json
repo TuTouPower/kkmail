@@ -1,0 +1,12 @@
+{
+  "tid": "t0057",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "1475b0aa137cf4587211ad0adc9164aaf7e57dac",
+  "tests": "pytest .repo_template/tests -q -m contract: 189 passed. Backend targeted tests: 7 passed. Frontend vitest, TypeScript, Vite build passed.",
+  "blackbox": "Playwright UI E2E: 18 passed. Real Dovecot+Worker sync E2E passed.",
+  "review": "Code and test review PASS in Round 1; review scope 6c4351a0be90c36e; zero findings.",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "7f99cbcf07643e7a2fcd46498173a3f9d9de25d2"
+}

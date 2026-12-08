@@ -1,0 +1,15 @@
+{
+  "tid": "t0071",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "e4752c2415d34ac80ebb5ff1e76409a7351fb62d",
+  "tests": "contract 189 passed; t061 targeted 31 passed (2 anchor-preexisting red tests excluded, see p071); t071 new tests 9/9 passed; full backend suite 1834 passed / 91 failed / 2 skipped (baseline failures, sampled t061 red tests reproduce on anchor)",
+  "blackbox": "stub UI E2E 21 passed; real full-stack E2E 8 passed",
+  "review": "full review PASS (code Round 3 PASS 0 finding; test Round 2 PASS 0 finding; review_scope=898cb8ed146309d5)",
+  "follow_up_tasks": [
+    "t0190",
+    "t0191"
+  ],
+  "findings": [],
+  "legacy_impl_sha": "e4c6ccabb7d7d02fda9c321b650b6ebb6ab25aad"
+}

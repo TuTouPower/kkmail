@@ -1,0 +1,12 @@
+{
+  "tid": "t0069",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "7cbeb45e060ced1b683fe21664ed7c03ad801e1d",
+  "tests": "contract: 189 passed; backend unit: 28 passed (test_remote_image_proxy); proxy PG integration: 39 passed; frontend: 53 files / 571 passed; tsc -b, openapi:check, css:check and production build clean; known baseline failures unrelated to t069: microsoft_oauth concurrent poll 429 (also fails on main), Sidebar.tsx exhaustive-deps lint errors (pre-existing)",
+  "blackbox": "Playwright E2E smoke: 21 passed (new t069 unquoted/entity/protocol-relative decode case); Full Stack E2E: 8 passed",
+  "review": "full review PASS (Round 1 code PASS, test PASS)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "0d6fdfe46e4fef3dd21a0aad79e2c244d90d7259"
+}

@@ -1,0 +1,12 @@
+{
+  "tid": "t0061",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "327acc0250f26c71d7ad2b777e876b92ff79c484",
+  "tests": "backend unit full: 1508 passed / 20 failed / 305 skipped — failure set byte-identical to the base 327acc02 baseline 20 (zero new; the 6 baseline names initially cut off were re-run on a pristine base worktree and fail there too); contract: 189 passed; t061 suites: 31 passed / 17 skipped (DB-gated per repo convention); frontend: 531 passed + tsc + build ok (zero frontend diff); openapi --check: no drift; git diff --check: clean. NOT RUN: PG Docker gate and full-stack e2e (no Docker on this host; portable PG 16.2 cannot start in this sandbox — nobody traversal denied, chown forbidden, userns initdb fails; direct probes to 127.0.0.1:5432-5434 all connection-refused), desktop packaged tests (electron missing), md_kx format gate (binary missing, diff --check used as fallback), frontend lint pre-existing 13 warnings/5 errors (zero frontend diff), frontend e2e smoke 18 failed identical on the untouched main checkout (environmental).",
+  "blackbox": "AC-016 is [deploy]: local substitute .scratch/blackbox_t061.py PASS (real ImapProvider against fake IMAP server — IDLE wake 'changed' in 0.20s vs 30s budget; STATUS probe detects server-side folder change via changed_dimensions; unchanged folder yields zero-change verdict). Real-environment deploy test still outstanding.",
+  "review": "full level, code + test routes, 5 rounds (review_limit=5); final verdicts: code PASS (Round 5), test PASS (Round 5); 13 findings total (2 important, 11 minor), all fixed and independently re-verified eliminated; final reviewed_scope matches (check_review_status review_scope=ok).",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "ad1cb019a67f3e9d4e629fd4ab3e898c24fcd186"
+}

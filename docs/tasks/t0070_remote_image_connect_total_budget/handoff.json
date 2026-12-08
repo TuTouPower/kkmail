@@ -1,0 +1,12 @@
+{
+  "tid": "t0070",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "307b0dcc0a8c092a4bd9c3a82d9455390ede107c",
+  "tests": "backend unit: 31 passed (test_remote_image_proxy, incl. 3 new budget cases); proxy PG integration: 33 passed; frontend mailBody: 25 passed; contract: 189 passed",
+  "blackbox": "Playwright E2E smoke: 21 passed",
+  "review": "full review PASS (Round 1 code PASS, test PASS)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "f44b9e914909db0cc5ffc7886464ae41d45c68d3"
+}

@@ -1,0 +1,12 @@
+{
+  "tid": "t0025",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "645e1fc49e92ddb8936224405297067e3c6d4dff",
+  "tests": "frontend: 184 passed + tsc ok + build ok + lint ok; desktop: 8 test files passed (paths, hardening, postgresManager, startup, logRotation, desktopLog, clipboard, packLinux); contract: 149 passed",
+  "blackbox": "frontend e2e smoke 3 passed (4.4s)",
+  "review": "full review PASS (Round 1: review_code PASS, review_test PASS)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "76c45fe1728a11e4f86813be6237c0eaa3e96493"
+}

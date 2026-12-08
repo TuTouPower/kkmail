@@ -1,0 +1,12 @@
+{
+  "tid": "t0038",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "afbe1cec04fdc600ba801ea162c45e20d080f792",
+  "tests": "MessageReader: 23 passed; frontend: 38 files, 214 passed; OpenAPI and CSS token checks passed; tsc, production build, lint passed",
+  "blackbox": "stub UI E2E: 8 passed; real full-stack E2E: 3 passed",
+  "review": "single review PASS (Round 1 FAIL t038_gen_f001 fixed; Round 2 PASS; scope: 3ec8fbc6a0fd018d)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "1b701d3cb194ee11ed935ff91bcfbbab7ca915f7"
+}

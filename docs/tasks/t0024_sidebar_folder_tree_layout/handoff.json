@@ -1,0 +1,12 @@
+{
+  "tid": "t0024",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "645e1fc49e92ddb8936224405297067e3c6d4dff",
+  "tests": "contract: 149 passed; frontend: 184 passed + tsc ok + build ok + lint ok; desktop: ok",
+  "blackbox": "frontend e2e 7 passed (smoke + sidebar_tree layout & a11y)",
+  "review": "single review PASS (Round 1: review_general PASS)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "993243bbce901280def4be26d0b4c40667996264"
+}

@@ -1,0 +1,12 @@
+{
+  "tid": "t0033",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "3f95bd76ba4def968ba4bc4371881ad575ada1a1",
+  "tests": "contract: 149 passed; frontend: 193 passed + tsc ok + build ok + lint ok; desktop: ok + packaged-smoke ok; backend: 393 passed",
+  "blackbox": "frontend e2e 8 passed; full stack real e2e 3 passed",
+  "review": "single review PASS (Round 1: review_general PASS, scope: 1762bbdb6a83ffc4)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "49a7c082e5ce1eb80e9ee60e50671aa58ea6e389"
+}

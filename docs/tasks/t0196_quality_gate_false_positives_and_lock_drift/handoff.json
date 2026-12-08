@@ -1,0 +1,12 @@
+{
+  "tid": "t0196",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "2d8db2ead78797023f1d50631e6967519cfbd096",
+  "tests": "已从根因重构：扫描器统一值形态模型+归档分流、lock 改离线自洽校验、补负向 true-positive 测试、同步 testing.md 基线（历史 pending resolved 迁移）",
+  "blackbox": "历史直修迁移，无独立黑盒重跑",
+  "review": "无（delivery_mode=direct，历史 pending resolved 迁移）",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "2d8db2ead78797023f1d50631e6967519cfbd096"
+}

@@ -1,0 +1,12 @@
+{
+  "tid": "t0048",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "5c26ca551f21d68e8cf9370b78261aba19436e9e",
+  "tests": "frontend: 39 files, 266 passed; contract: 150 passed; desktop: 9 passed; mail_core postgres tests passed",
+  "blackbox": "stub UI E2E: 14 passed; real full-stack E2E: 8 passed",
+  "review": "full review PASS (code PASS, test PASS, 0 finding; scope: 6b35458f0220547a)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "a327ce669ff6acad03bd931b25829a03f45af509"
+}

@@ -1,0 +1,14 @@
+{
+  "tid": "t0068",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "49ec1f27a2e262158b4b1aab2ecf752dde87b506",
+  "tests": "contract: 189 passed; backend: 23 passed (test_remote_image_proxy + test_remote_images_api + test_remote_images_allowlists); frontend: 53 files, 571 passed; tsc / openapi / css clean; desktop: all unit tests passed",
+  "blackbox": "Playwright E2E smoke: 20 passed; Full Stack E2E: 8 passed",
+  "review": "full review PASS (Round 1 code PASS, test PASS; scope: b8a6facb5a811fca; 0 finding)",
+  "follow_up_tasks": [],
+  "findings": [
+    "d0003"
+  ],
+  "legacy_impl_sha": "964aff47e1ad46fa81bd4586740fbf54506e03cd"
+}

@@ -1,0 +1,12 @@
+{
+  "tid": "t0020",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "2d8db2ead78797023f1d50631e6967519cfbd096",
+  "tests": "历史迁移（未记录细节）",
+  "blackbox": "历史迁移（未记录细节）",
+  "review": "无（delivery_mode=direct，历史 done 无回执迁移）",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "2d8db2ead78797023f1d50631e6967519cfbd096"
+}

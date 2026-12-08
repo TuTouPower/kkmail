@@ -1,7 +1,7 @@
 ---
 slug: inbox_ui_and_search
 status: active
-tasks: [t002, t003, t024, t027, t032, t051, t052, t065, t068, t080, t081, t085, t103, t104, t105, t106, t110, t111, t114, t115, t116, t117, t118, t119]
+tasks: [t0002, t0003, t0024, t0027, t0032, t0051, t0052, t0065, t0068, t0080, t0081, t0085, t0103, t0104, t0105, t0106, t0110, t0111, t0114, t0115, t0116, t0117, t0118, t0119]
 ---
 # 收件箱交互、侧栏组织与检索技术规范 (Inbox UI, Sidebar & Search Specification)
 

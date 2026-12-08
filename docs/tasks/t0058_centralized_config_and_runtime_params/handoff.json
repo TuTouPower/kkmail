@@ -1,0 +1,12 @@
+{
+  "tid": "t0058",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "5fb5f05dadc9da4605a54ab8bc6fc1dc689a3234",
+  "tests": "pytest .repo_template/tests -q -m contract: 189 passed. Backend targeted tests: 17 passed. Desktop npm test passed. Frontend tests and build passed.",
+  "blackbox": "Playwright UI E2E: 18 passed.",
+  "review": "Code and test review PASS in Round 1; review scope 470e3f905ef2b928; zero findings.",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "0f4d3110ffecc5e27a600703c0b0e5e2253831e4"
+}

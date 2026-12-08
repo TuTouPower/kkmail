@@ -20,7 +20,7 @@ t091 建立了 `StructuredFailure` 单一分类，但 OAuth token 端点对 `inv
 
 ## 影响
 
-- 可观察契约见 `docs/tasks/t107_failure_domain_and_recovery_authority/task.md`。
+- 可观察契约见 `docs/tasks/t0107_failure_domain_and_recovery_authority/task.md`。
 - `health.recheck_unreachable` 删除；新增 `unreachable_probe_due` / `next_unreachable_probe_delay` 与 `Account.config` 复探键。
 - `traffic_class_for_job` 新增 `execution_origin` 参数：后台来源的同步任务使用 BACKGROUND 连接预算。
 - 语义失效的旧测试（15 分钟空降级、FOREGROUND 恢复发现、旧 OAuth 错误文本含 description）按 TDD 规则整体替换并注明理由。

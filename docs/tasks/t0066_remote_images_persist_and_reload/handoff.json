@@ -1,0 +1,12 @@
+{
+  "tid": "t0066",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "b3ac8b962eeba3b86ff7397818d770720aa64443",
+  "tests": "frontend: 53 files, 571 passed; contract: 189 passed; backend unit: 9 passed, 6 skipped; desktop: 12 passed; build/types clean",
+  "blackbox": "Playwright E2E: 20 passed",
+  "review": "full review PASS (Round 2 code PASS, test PASS; scope: e8254d662a89c50b; 14 findings disposed as resolved)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "2bff2cfe4c040ea5b636164ad6064e14132837a2"
+}

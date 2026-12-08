@@ -1,0 +1,12 @@
+{
+  "tid": "t0073",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "c7ce5875956c622498af62bd7397b3bc86b726a6",
+  "tests": "contract 189 passed; t061 targeted 37 passed; t073 new tests 3/3 passed",
+  "blackbox": "stub UI E2E 21 passed; real full-stack E2E 8 passed",
+  "review": "full review PASS (code Round 2 PASS; test Round 2 PASS; review_scope=eb456e938615009f)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "a91333aab55fd0f14ce9cf21b23f5c95bd665147"
+}

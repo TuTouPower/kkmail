@@ -1,7 +1,7 @@
 ---
 slug: account_connection
 status: active
-tasks: [t053, t054, t055, t076, t089, t106, t114]
+tasks: [t0053, t0054, t0055, t0076, t0089, t0106, t0114]
 ---
 # 账户连接与供应商技术规范 (Account Connection Specification)
 

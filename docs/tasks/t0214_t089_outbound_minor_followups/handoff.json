@@ -1,0 +1,12 @@
+{
+  "tid": "t0214",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "2d8db2ead78797023f1d50631e6967519cfbd096",
+  "tests": "已将 normalize_account_config 接入 create_account/api_create_account/consume_oauth_flow_for_create/reauthorize，\\_resolve_proxy_port 注解收敛为 SplitResult 并确认 testing.md:82 已包含 test_net_resilience.py（历史 pending resolved 迁移）",
+  "blackbox": "历史直修迁移，无独立黑盒重跑",
+  "review": "无（delivery_mode=direct，历史 pending resolved 迁移）",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "2d8db2ead78797023f1d50631e6967519cfbd096"
+}

@@ -341,7 +341,7 @@ docs/reviews/review_20261027_021416
 - 位置：docs/archive/tasks/t032_sidebar_shell_controls/spec.md:48
 - 优先级：Medium
 - 详细判断理由：问题真实存在，证据确凿，影响代码正确性、健壮性、数据一致性或规范一致性；修复范围明确、成本低、收益明确且无破坏性副作用。
-- 修复说明：分别改为 `../t027_account_group_ordering/...`、`../../pending/p024_unknown_mail_status_defaults.md`；t049 备份改为纯文本描述（去掉链接语法）并说明备份位置约定
+- 修复说明：分别改为 `../t027_account_group_ordering/...`、`../../tasks/t0143_unknown_mail_status_defaults/task.md`；t049 备份改为纯文本描述（去掉链接语法）并说明备份位置约定
 
 ### A41. SUPERSEDED 横幅措辞为无证据的绝对闭环断言，且被无差别贴到非报告文件上
 

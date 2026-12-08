@@ -1,0 +1,12 @@
+{
+  "tid": "t0012",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "bede51ba84be1191eebac4cc3fc87953b7fcb0f0",
+  "tests": "contract: 149 passed; mail_core: 385 passed; frontend: 183 passed + tsc ok + build ok + lint ok; desktop: ok + packaged-smoke ok",
+  "blackbox": "frontend e2e smoke 3 passed, full stack e2e 3 passed",
+  "review": "full review PASS (Round 1: review_code PASS, review_test PASS)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "dfc1fcc0ec8006d59a557f7ebb558adf50ffd105"
+}

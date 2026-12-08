@@ -1,0 +1,12 @@
+{
+  "tid": "t0072",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "20e90ce6154e472239ad71d805f90aea759359a2",
+  "tests": "contract 189 passed; t061 targeted 34 passed; disabled-account test 10/10 passed",
+  "blackbox": "not applicable: test-only change with no user-observable behavior",
+  "review": "single review PASS (Round 1, 0 finding; review_scope=bd77230c16047d8c)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "c7ce5875956c622498af62bd7397b3bc86b726a6"
+}

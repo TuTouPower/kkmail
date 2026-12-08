@@ -1,0 +1,12 @@
+{
+  "tid": "t0003",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "2af0637fe87e0ef4500cdfadf312061ffe5e0a9a",
+  "tests": "frontend: 119 passed + build ok; desktop: 5 passed; contract: 149 passed",
+  "blackbox": "playwright e2e smoke 2 passed",
+  "review": "single review PASS (Round 1)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "9280ddcffab139db84529d88f08bf11cce375ecd"
+}

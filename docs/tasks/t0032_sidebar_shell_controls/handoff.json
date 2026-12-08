@@ -1,0 +1,12 @@
+{
+  "tid": "t0032",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "316520857a69d4014261286f858cdf146d3a65b7",
+  "tests": "template contract: 149 passed; PostgreSQL full suite: 405 passed; frontend: 39 files / 220 passed; TypeScript, production build, lint, OpenAPI and CSS token checks passed; final desktop npm test passed after window option changes; browser E2E: 13 passed",
+  "blackbox": "browser E2E: 13 passed. Isolated macOS Electron 44.9.2 final hidden-titlebar window: native traffic lights and adjacent sidebar control observed; sidebar hide/reopen, fullscreen enter/exit, minimize/restore, close/reactivate, and resize from 1280x840 to 1230x790 with controls still separated. CUA did not record actual window movement; the user explicitly accepted AC-004 and directed task closure, so this is recorded as an acceptance waiver rather than a measured CUA pass. CUA screenshots retained in the execution session; operation log: docs/archive/tasks/t032_sidebar_shell_controls/macos_window_validation.md. Windows/Linux actual runtime unavailable; window options verified by unit tests only.",
+  "review": "Round 4 PASS; scope 46c5463ca7cdfe70; f001 withdrawn by explicit user acceptance waiver (CUA did not observe actual window movement); f002 fixed; no new findings",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "02574294b13ac388e5195d5118e65f573a8e7556"
+}

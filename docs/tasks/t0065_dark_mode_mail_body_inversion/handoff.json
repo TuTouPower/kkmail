@@ -1,0 +1,12 @@
+{
+  "tid": "t0065",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "750d2d0537350b3d539661b035de7c354995b60a",
+  "tests": "frontend: 53 files, 562 passed; contract: 189 passed; desktop: 12 passed; build/types clean",
+  "blackbox": "stub UI E2E: 19 passed",
+  "review": "single review PASS (Round 1 PASS 0 finding; scope: db962c595a47beae)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "813622b84140ee0f424b5f7dfce5e9950782b4f4"
+}

@@ -1,7 +1,7 @@
 ---
 slug: testing_quality
 status: active
-tasks: [t013, t014, t078, t083, t112]
+tasks: [t0013, t0014, t0078, t0083, t0112]
 ---
 # 测试工程、隔离机制与质量保障技术规范 (Testing & Quality Specification)
 

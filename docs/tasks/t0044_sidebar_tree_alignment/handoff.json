@@ -1,0 +1,12 @@
+{
+  "tid": "t0044",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "8b826b2c8542330e0a801e05e3798d56d0448359",
+  "tests": "frontend: 39 files, 260 passed; OpenAPI, CSS tokens, tsc, production build, lint passed; contract: 150 passed; desktop: 9 passed; packaged desktop smoke passed; backend unit: 304 passed",
+  "blackbox": "stub UI E2E: 14 passed (including t044 pixel geometric assertions); real full-stack E2E: 8 passed",
+  "review": "single review PASS (Round 1 PASS 0 finding; scope: 756df69247bd6c12)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "c963b62ba87718d1072854566d5eca5317f1eb71"
+}

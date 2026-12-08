@@ -1,0 +1,12 @@
+{
+  "tid": "t0237",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "2d8db2ead78797023f1d50631e6967519cfbd096",
+  "tests": "t108 新增 reconcile_unknown_remote_operations，在推送租约内按本地权威同步状态消费 remote_outcome_unknown/滞留 move/trash，不再有无人消费的未知行（历史 pending resolved 迁移）",
+  "blackbox": "历史直修迁移，无独立黑盒重跑",
+  "review": "无（delivery_mode=direct，历史 pending resolved 迁移）",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "2d8db2ead78797023f1d50631e6967519cfbd096"
+}

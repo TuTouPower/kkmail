@@ -1,0 +1,12 @@
+{
+  "tid": "t0006",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "9010734104e919aa4d9a9a3f5ccee8fe149d571b",
+  "tests": "contract: 148 passed; mail_core: 217 passed; frontend: 161 passed + tsc ok + build ok; desktop: ok",
+  "blackbox": "playwright e2e smoke 3 passed",
+  "review": "full review PASS (Round 1: review_code PASS, review_test PASS)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "c13523b74f47490a999cadd348eb12d3e330e644"
+}

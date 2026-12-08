@@ -1,0 +1,19 @@
+{
+  "tid": "t0113",
+  "status": "done",
+  "delivery_mode": "standard",
+  "base_sha": "3582a3e0e9096b6a16eaa8aa15e9f3e174e37cd0",
+  "tests": "`scripts/run-mail-core-tests.sh run` 2592 passed / 2 skipped；`(cd src/frontend && npm test)`、`npx tsc -b`、`npm run build`、`(cd src/desktop && npm test)`、`pytest .repo_template/tests -q -m contract` 全通过",
+  "blackbox": "`npm --prefix src/frontend run test:e2e` 32 passed（含新增 sent 视图同步 scope E2E）",
+  "review": "Round 1 FAIL → Round 2 FAIL → Round 3 PASS → Round 4 PASS；code/test 双轴 10/10 AC 均 TICK-VALID，无 remaining finding",
+  "attempt": 1,
+  "execution_id": "0bb66cfe23934b629a877164de4005c6",
+  "spec_source_sha": "3582a3e0e9096b6a16eaa8aa15e9f3e174e37cd0",
+  "review_scope": "f24bec57b429029f",
+  "branch": "t0113_sync_scope_and_deferred_settlement",
+  "follow_up_tasks": [
+    "t0238"
+  ],
+  "findings": [],
+  "legacy_impl_sha": "ee10816f18d3eb65b27b876ff6fcdc1ddb44352a"
+}

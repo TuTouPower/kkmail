@@ -1,0 +1,12 @@
+{
+  "tid": "t0056",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "6105e02038c594ae5d185da55a6fe35c3b7adc8d",
+  "tests": "Backend targeted tests: 29 passed. Frontend tests: 446 passed; TypeScript, build, lint passed. Template contract suite: 150 passed.",
+  "blackbox": "Playwright UI E2E: 18 passed. Full-stack E2E: 8 passed.",
+  "review": "Code and test review PASS in Round 1; review scope e7c80477ce7bcb4d; zero findings.",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "7f24e26b4d4e4cc3b6f5648744ab36c349f340f6"
+}

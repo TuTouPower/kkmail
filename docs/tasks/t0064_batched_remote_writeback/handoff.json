@@ -1,0 +1,12 @@
+{
+  "tid": "t0064",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "c648c87e58ba8886a527d0f890fc990afb17a477",
+  "tests": "scripts/run-mail-core-tests.sh run -k test_t064_batched_remote_writeback: 9 passed. Desktop npm test passed.",
+  "blackbox": "npm --prefix src/frontend run test:e2e: 18 passed.",
+  "review": "Code and test review PASS in Round 1; review scope df150c1f6ab25c0b; zero findings.",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "dda2613523504447888cf695fa32b6868ce0b2ad"
+}

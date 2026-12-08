@@ -1,0 +1,12 @@
+{
+  "tid": "t0062",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "9bbe0991a56575ce32645bfea41a4f8777c59f1a",
+  "tests": "pytest .repo_template/tests -q -m contract: 189 passed. Backend targeted tests: 9 passed. Desktop npm test passed. Frontend tests and build passed.",
+  "blackbox": "npm --prefix src/frontend run test:e2e: 18 passed.",
+  "review": "Code and test review PASS in Round 1; review scope 3e72bde6e8fdf0bf; zero findings.",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "6fd78aef33f7b145f9301da4144cd37b73cf71b1"
+}

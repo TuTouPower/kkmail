@@ -1,0 +1,12 @@
+{
+  "tid": "t0224",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "2d8db2ead78797023f1d50631e6967519cfbd096",
+  "tests": "t102 链尾官方 PG 全量 2458 通过、0 失败、2 项环境条件跳过，退出码 0（运行 b184660c36c0465a95cf58bbe969327e）。IDLE 与执行血缘定向 49 项全过（运行 a279bbe99f91422a9d1c62bc9ade2be8）。（历史 pending resolved 迁移）",
+  "blackbox": "历史直修迁移，无独立黑盒重跑",
+  "review": "无（delivery_mode=direct，历史 pending resolved 迁移）",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "2d8db2ead78797023f1d50631e6967519cfbd096"
+}

@@ -1,0 +1,12 @@
+{
+  "tid": "t0046",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "eccfa7a378e2114d09c40b8eaf696fa557f4a68a",
+  "tests": "frontend: 39 files, 265 passed; contract: 150 passed; desktop: 9 passed; mail_core: 309 passed",
+  "blackbox": "stub UI E2E: 14 passed; real full-stack E2E: 8 passed",
+  "review": "single review PASS (Round 1 PASS 0 finding; scope: a1c4169e6ab77a54)",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "e81f39e5a0b9dd558516a28196c4a1db8a33648b"
+}

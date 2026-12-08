@@ -132,7 +132,7 @@ scripts/run-mail-core-tests.sh cleanup <run_uuid>
 
 所有权或实例身份不符时拒绝清理；不扫描删除未知数据库。显式 `stop` 遇到带运行标记的数据库时拒绝停止。每轮使用独立 NOLOGIN owner role 原子标记建库归属，覆盖建库与 comment 写入间中断；creating 状态仅回收所有者匹配的确切数据库，运行态额外要求 comment 匹配。回收范围严格限于本 worktree 派生 project：`docker compose -p kkmail_test` 等无法确认归属的遗留资源拒绝回收并在 `session-status` 输出诊断。
 
-早期测试基础设施任务的用例数量、seed 与运行产物见 [t013 task](../tasks/t013_test_pg_runtime/task.md) 与 [t014 task](../tasks/t014_backend_test_isolation/task.md)。
+早期测试基础设施任务的用例数量、seed 与运行产物见 [t013 task](../tasks/t0013_test_pg_runtime/task.md) 与 [t014 task](../tasks/t0014_backend_test_isolation/task.md)。
 
 ## 后端逐用例隔离与确定性验证
 

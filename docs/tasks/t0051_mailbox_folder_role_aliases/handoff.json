@@ -1,0 +1,12 @@
+{
+  "tid": "t0051",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "9e2dfd7cca10f94f517bc78dd82c2a769185c3f6",
+  "tests": "Backend: 505 passed. Frontend: 276 passed; OpenAPI checks, TypeScript, production build and lint passed. Desktop unit and packaged tests passed. Template contract suite: 149 passed, 1 skipped.",
+  "blackbox": "UI E2E: 16 passed. Full-stack E2E: 8 passed.",
+  "review": "Code and test review PASS for source commit 970f74c relative to 00c951b; lifecycle worktree scope f6cdab3a7590865a.",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "f02e6dc23afb463f20d6f4f3186b5ccdc9119705"
+}

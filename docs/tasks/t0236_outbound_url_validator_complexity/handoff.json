@@ -1,0 +1,12 @@
+{
+  "tid": "t0236",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "2d8db2ead78797023f1d50631e6967519cfbd096",
+  "tests": "在 main 拆分 validate_http_url 为 \\_parse_url_parts/\\_validate_url_scheme_and_auth/\\_validate_url_host_and_port/\\_enforce_public_host_syntax 并让 validate_remote_url 复用 validate_http_url 与 \\_STANDARD_SCHEME_PORTS（各函数 McCabe 复杂度 2~7）（历史 pending resolved 迁移）",
+  "blackbox": "历史直修迁移，无独立黑盒重跑",
+  "review": "无（delivery_mode=direct，历史 pending resolved 迁移）",
+  "follow_up_tasks": [],
+  "findings": [],
+  "legacy_impl_sha": "2d8db2ead78797023f1d50631e6967519cfbd096"
+}
