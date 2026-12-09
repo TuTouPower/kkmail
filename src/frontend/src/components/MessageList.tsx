@@ -1,7 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Search, RefreshCw, CheckCircle, SortAsc, Paperclip, X, Check, Flag, Mail, MailOpen, Trash2, ExternalLink, PanelLeft } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
 import { api, apiRequest } from '../api/client'
+import { CollapseDisclosure, GlidingPill, RollingNumber } from '../design-system/motion'
+import { IS_TEST_ENV, POPOVER_ENTER_TRANSITION, POPOVER_EXIT_TRANSITION } from '../design-system/motionTokens'
 import { syncPlanFailureDetail, syncPlanProgress, waitForSyncPlan, zeroTargetNote } from '../api/sync'
 import { accountScope, applyCachedReadStateWithRollback, beginReadMutation, fetchAccounts, flagOptimistic, invalidateMailListQueries, invalidateMailStatsQueries, markReadOptimistic, setReadOptimistic, queryClient, queryKeys, removeCachedMail, type MailItem } from '../api/queries'
 import { resolveViewScope, syncScopeForView } from '../lib/viewScope'
@@ -344,6 +347,8 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const [contextMenu, setContextMenu] = useState<{
     x: number
     y: number
+    originX: number
+    originY: string
     mail: MailItem
   } | null>(null)
   useEffect(() => {
@@ -515,7 +520,16 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
             )}
             <div>
               <div data-ui="ML02" className="list-title" title={title}>{title}</div>
-              <div className="list-count" aria-live="polite">{countLabel}</div>
+              <div className="list-count ds-tabular-num" aria-live="polite">
+                {loading ? (
+                  countLabel
+                ) : (
+                  <>
+                    <RollingNumber value={(isUnreadView ? unreadUnknown : totalUnknown) ? null : displayTotal} /> 封邮件 ·{' '}
+                    <RollingNumber value={unreadUnknown ? null : unreadCount} /> 封未读
+                  </>
+                )}
+              </div>
             </div>
           </div>
           <div className="list-primary-actions">
@@ -556,7 +570,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
         </label>
         {selecting ? (
           <div className="list-controls selection-bar" role="toolbar" aria-label="多选操作">
-            <span className="selection-count">已选 {selectedIds.length} 封</span>
+            <span className="selection-count ds-tabular-num">已选 <RollingNumber value={selectedIds.length} /> 封</span>
             <div className="list-control-group">
               <button data-ui="ML19" className="sort-btn" onClick={() => selectAll(visible.map((m) => mailKey(m)))} title="选择当前列表全部邮件">全选</button>
               <button data-ui="ML17" className="sort-btn danger" onClick={deleteSelected} title="移到废纸篓（删除所选）" aria-label="移到废纸篓（删除所选）">移到废纸篓</button>
@@ -567,13 +581,16 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
           <div className="list-controls">
             <div className="segmented" role="tablist" aria-label="筛选">
               <button data-ui="ML20" role="tab" aria-selected={listFilter === 'all'} className={`segment-btn ${listFilter === 'all' ? 'active' : ''}`} onClick={() => setListFilter('all')} >
-                全部
+                {listFilter === 'all' && <GlidingPill layoutId="mail-list-filter-pill" />}
+                <span className="segment-btn-label">全部</span>
               </button>
               <button data-ui="ML21" role="tab" aria-selected={listFilter === 'unread'} className={`segment-btn ${listFilter === 'unread' ? 'active' : ''}`} onClick={() => setListFilter('unread')} >
-                未读
+                {listFilter === 'unread' && <GlidingPill layoutId="mail-list-filter-pill" />}
+                <span className="segment-btn-label">未读</span>
               </button>
               <button data-ui="ML22" role="tab" aria-selected={listFilter === 'flagged'} className={`segment-btn ${listFilter === 'flagged' ? 'active' : ''}`} onClick={() => setListFilter('flagged')} >
-                已标记
+                {listFilter === 'flagged' && <GlidingPill layoutId="mail-list-filter-pill" />}
+                <span className="segment-btn-label">已标记</span>
               </button>
             </div>
             <div className="list-control-group">
@@ -592,14 +609,22 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
           </div>
         )}
       </div>
-      {actionStatus && actionStatus.includes('失败') && <div role="status" className="list-note error">{actionStatus}</div>}
-      {syncFailure && <div role="status" className="list-note error">{syncFailure}</div>}
-      {syncProgress && (
-        <div role="status" className={`list-note ${syncProgress.isError ? 'error' : ''}`} data-testid="sync-progress" >
-          {syncProgress.text}
-        </div>
-      )}
-      {failure && <div role="alert" className="list-note error">{failure}</div>}
+      <CollapseDisclosure open={Boolean(actionStatus && actionStatus.includes('失败'))}>
+        <div role="status" className="list-note error">{actionStatus}</div>
+      </CollapseDisclosure>
+      <CollapseDisclosure open={Boolean(syncFailure)}>
+        <div role="status" className="list-note error">{syncFailure}</div>
+      </CollapseDisclosure>
+      <CollapseDisclosure open={Boolean(syncProgress)}>
+        {syncProgress && (
+          <div role="status" className={`list-note ${syncProgress.isError ? 'error' : ''}`} data-testid="sync-progress" >
+            {syncProgress.text}
+          </div>
+        )}
+      </CollapseDisclosure>
+      <CollapseDisclosure open={Boolean(failure)}>
+        <div role="alert" className="list-note error">{failure}</div>
+      </CollapseDisclosure>
       <div ref={messageListRef} className={`message-list windowed ${selecting ? 'selecting' : ''}`} onScroll={handleScroll}>
         {!loading && visible.length === 0 && (
           <div data-ui="ML13" style={{ padding: 45, textAlign: 'center', color: 'var(--muted)', fontSize: 12 }}>
@@ -628,7 +653,9 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
                   const menuHeight = 260
                   const x = Math.min(e.clientX, (window.innerWidth || 800) - menuWidth - 8)
                   const y = Math.min(e.clientY, (window.innerHeight || 600) - menuHeight - 8)
-                  setContextMenu({ x, y, mail: m })
+                  const originX = Math.max(8, Math.min(menuWidth - 8, Math.round(e.clientX - x)))
+                  const originY = e.clientY > y + 12 ? '100%' : '0px'
+                  setContextMenu({ x, y, originX, originY, mail: m })
                   setSelectedKey(mailKey(m))
                 }}
                 onKeyDown={(e) => {
@@ -681,36 +708,85 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
           </div>
         )}
       </div>
-      {contextMenu && (
-        <div className="context-menu" role="menu" style={{ top: contextMenu.y, left: contextMenu.x }} onClick={(e) => e.stopPropagation()} >
-          <button
-            type="button"
-            className="context-menu-item"
-            role="menuitem"
-            onClick={() => {
-              const m = contextMenu.mail
-              setContextMenu(null)
-              openMessage(m)
-            }}
-          >
-            <ExternalLink size={14} />
-            <span>打开</span>
-          </button>
-          <div className="context-menu-separator" />
-          <button type="button" className="context-menu-item" role="menuitem" onClick={() => handleToggleRead(contextMenu.mail)} >
-            {contextMenu.mail.is_read ? <Mail size={14} /> : <MailOpen size={14} />}
-            <span>{contextMenu.mail.is_read ? '标为未读' : '标为已读'}</span>
-          </button>
-          <button type="button" className="context-menu-item" role="menuitem" onClick={() => handleToggleFlag(contextMenu.mail)} >
-            <Flag size={14} />
-            <span>{contextMenu.mail.is_flagged ? '取消旗标' : '标记旗标'}</span>
-          </button>
-          <div className="context-menu-separator" />
-          <button type="button" className="context-menu-item danger" role="menuitem" onClick={() => handleTrash(contextMenu.mail)} >
-            <Trash2 size={14} />
-            <span>移到废纸篓</span>
-          </button>
-        </div>
+      {IS_TEST_ENV ? (
+        contextMenu && (
+          <div className="context-menu" role="menu" style={{ top: contextMenu.y, left: contextMenu.x }} onClick={(e) => e.stopPropagation()} >
+            <button
+              type="button"
+              className="context-menu-item"
+              role="menuitem"
+              onClick={() => {
+                const m = contextMenu.mail
+                setContextMenu(null)
+                openMessage(m)
+              }}
+            >
+              <ExternalLink size={14} />
+              <span>打开</span>
+            </button>
+            <div className="context-menu-separator" />
+            <button type="button" className="context-menu-item" role="menuitem" onClick={() => handleToggleRead(contextMenu.mail)} >
+              {contextMenu.mail.is_read ? <Mail size={14} /> : <MailOpen size={14} />}
+              <span>{contextMenu.mail.is_read ? '标为未读' : '标为已读'}</span>
+            </button>
+            <button type="button" className="context-menu-item" role="menuitem" onClick={() => handleToggleFlag(contextMenu.mail)} >
+              <Flag size={14} />
+              <span>{contextMenu.mail.is_flagged ? '取消旗标' : '标记旗标'}</span>
+            </button>
+            <div className="context-menu-separator" />
+            <button type="button" className="context-menu-item danger" role="menuitem" onClick={() => handleTrash(contextMenu.mail)} >
+              <Trash2 size={14} />
+              <span>移到废纸篓</span>
+            </button>
+          </div>
+        )
+      ) : (
+        <AnimatePresence>
+          {contextMenu && (
+            <motion.div
+              key="mail-context-menu"
+              className="context-menu"
+              role="menu"
+              initial={{ opacity: 0, scale: 0.96, filter: 'blur(4px)' }}
+              animate={{ opacity: 1, scale: 1, filter: 'blur(0px)', transition: POPOVER_ENTER_TRANSITION }}
+              exit={{ opacity: 0, scale: 0.97, filter: 'blur(3px)', transition: POPOVER_EXIT_TRANSITION }}
+              style={{
+                top: contextMenu.y,
+                left: contextMenu.x,
+                transformOrigin: `${contextMenu.originX}px ${contextMenu.originY}`,
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                className="context-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const m = contextMenu.mail
+                  setContextMenu(null)
+                  openMessage(m)
+                }}
+              >
+                <ExternalLink size={14} />
+                <span>打开</span>
+              </button>
+              <div className="context-menu-separator" />
+              <button type="button" className="context-menu-item" role="menuitem" onClick={() => handleToggleRead(contextMenu.mail)} >
+                {contextMenu.mail.is_read ? <Mail size={14} /> : <MailOpen size={14} />}
+                <span>{contextMenu.mail.is_read ? '标为未读' : '标为已读'}</span>
+              </button>
+              <button type="button" className="context-menu-item" role="menuitem" onClick={() => handleToggleFlag(contextMenu.mail)} >
+                <Flag size={14} />
+                <span>{contextMenu.mail.is_flagged ? '取消旗标' : '标记旗标'}</span>
+              </button>
+              <div className="context-menu-separator" />
+              <button type="button" className="context-menu-item danger" role="menuitem" onClick={() => handleTrash(contextMenu.mail)} >
+                <Trash2 size={14} />
+                <span>移到废纸篓</span>
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
       )}
     </section>
   )

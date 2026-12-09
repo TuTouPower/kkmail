@@ -29,39 +29,38 @@ export default class ErrorBoundary extends Component<Props, State> { private cop
       this.setState({ copied: false, copyFailed: false }) }, 2000) }
   copyReport = async () => { try { await copyTextToClipboard(exportDiagnosticsAsText())
       this.showCopyFeedback(true) } catch { this.showCopyFeedback(false) } }
-  render() { if (!this.state.error) return this.props.children
+  render() {
+    if (!this.state.error) return this.props.children
     const isInline = Boolean(this.props.inline)
-    return (<div
-        role="alert"
-        style={ isInline
-            ? { height: '100%', minHeight: 180, display: 'grid', placeItems: 'center', padding: 16, background: 'var(--surface-2)', color: 'var(--text)', textAlign: 'center', boxSizing: 'border-box',
-              }
-            : { minHeight: '100dvh', display: 'grid', placeItems: 'center', padding: 24, background: 'var(--canvas)', color: 'var(--text)', textAlign: 'center', } }
-      >
-        <div style={{ maxWidth: 420 }}>
-          <strong style={{ fontSize: isInline ? 15 : 18, display: 'block', marginBottom: 16 }}>{this.props.fallbackTitle || '页面出错了'}</strong>
-          <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
+    return (
+      <div role="alert" className={isInline ? 'error-boundary-inline' : 'error-boundary-screen'}>
+        <div className="error-boundary-card">
+          <strong className="error-boundary-title">{this.props.fallbackTitle || '页面出错了'}</strong>
+          <div className="error-boundary-actions">
             <button
               type="button"
-              onClick={() => { if (isInline) { this.clearCopyFeedbackTimer()
-                  this.setState({ error: null, copied: false, copyFailed: false }) } else { window.location.reload() } }}
-              style={{ height: isInline ? 32 : 36, padding: '0 16px', borderRadius: 8, border: '1px solid var(--line)', background: 'var(--primary)', color: 'var(--on-primary)', cursor: 'pointer',
-                fontSize: isInline ? 13 : 14, }}
+              className="settings-button is-primary"
+              onClick={() => {
+                if (isInline) {
+                  this.clearCopyFeedbackTimer()
+                  this.setState({ error: null, copied: false, copyFailed: false })
+                } else {
+                  window.location.reload()
+                }
+              }}
             >
               {isInline ? '重试模块' : '刷新页面'}
             </button>
             <button
               type="button"
+              className={`settings-button${this.state.copyFailed ? ' is-danger' : ''}`}
               onClick={this.copyReport}
-              style={{ height: isInline ? 32 : 36, padding: '0 16px', borderRadius: 8, border: '1px solid var(--line)', background: 'transparent',
-                color: this.state.copyFailed ? 'var(--red)' : 'var(--text)', cursor: 'pointer', fontSize: isInline ? 13 : 14, }}
             >
-              {this.state.copied
-                ? '已复制日志'
-                : this.state.copyFailed
-                  ? '复制失败'
-                  : '复制诊断日志'}
+              {this.state.copied ? '已复制日志' : this.state.copyFailed ? '复制失败' : '复制诊断日志'}
             </button>
           </div>
         </div>
-      </div>) } }
+      </div>
+    )
+  }
+}

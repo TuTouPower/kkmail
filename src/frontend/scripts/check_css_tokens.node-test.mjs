@@ -35,6 +35,6 @@ test('rejects raw hex colors outside token declaration blocks', () => { const re
 test('project token CSS declares the design system essentials', () => { const declared = extractDeclaredTokens(tokensCss)
   for (const name of ['--primary', '--surface', '--surface-2', '--line', '--text', '--muted', '--subtle', '--accent', '--warning']) { assert.ok(declared.has(name), `missing ${name}`) } })
 test('dark design colors match shipped CSS tokens', () => { assert.deepEqual(validateDesignDarkTokens(designMarkdown, tokensCss), []) })
-test('dark design token gate reports value drift', () => { const driftedDesign = designMarkdown.replace('background-dark: "#16191A"', 'background-dark: "#000000"')
+test('dark design token gate reports value drift', () => { const driftedDesign = designMarkdown.replace(/background-dark:\s*"#[0-9a-fA-F]{6}"/, 'background-dark: "#000000"')
   const errors = validateDesignDarkTokens(driftedDesign, tokensCss)
   assert.ok(errors.some((error) => error.designColor === 'background-dark' && error.cssToken === '--canvas')) })

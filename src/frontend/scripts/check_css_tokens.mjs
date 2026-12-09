@@ -13,7 +13,7 @@ const TOKEN_BLOCK_REGEX = /^\s*(?::root|html\[data-theme="(?:dark|light)"\])\s*\
 const TOKEN_COLOR_DECLARATION_REGEX = /--[a-zA-Z0-9_-]+\s*:[^;]*;/g
 const DESIGN_DARK_TOKEN_MAP = Object.freeze({ 'background-dark': ['--canvas'], 'sidebar-dark': ['--sidebar'], 'list-dark': ['--list'], 'reader-dark': ['--reader', '--mail-body'],
   'surface-dark': ['--surface'], 'surface-container-dark': ['--surface-2'], 'hover-dark': ['--surface-hover'], 'selected-dark': ['--selected'], 'text-dark': ['--text'], 'muted-dark': ['--muted'],
-  'subtle-dark': ['--subtle'], 'border-dark': ['--line', '--line-strong'], 'icons-dark': ['--icon'], 'icons-hover-dark': ['--icon-hover'], 'danger-dark': ['--danger', '--red'], })
+  'subtle-dark': ['--subtle'], 'border-dark': ['--line'], 'border-strong-dark': ['--line-strong'], 'icons-dark': ['--icon'], 'icons-hover-dark': ['--icon-hover'], 'danger-dark': ['--danger', '--red'], })
 export function extractDeclaredTokens(css) { const set = new Set()
   TOKEN_DECL_REGEX.lastIndex = 0
   let match

@@ -4,37 +4,39 @@ name: Mail Multi-Account
 description: A restrained, Apple Mail-inspired design system for a cross-platform multi-account email client.
 colors:
   primary: "#0066CC"
-  primary-hover: "#0058B8"
+  primary-hover: "#0055B3"
   accent: "#0A84FF"
   secondary: "#555961"
   tertiary: "#30D158"
-  neutral: "#171819"
+  neutral: "#141719"
   on-primary: "#FFFFFF"
-  background-dark: "#16191A"
-  sidebar-dark: "#1C1F21"
-  list-dark: "#212628"
-  reader-dark: "#222729"
-  surface-dark: "#282D30"
-  surface-container-dark: "#31373A"
-  hover-dark: "#2B3134"
-  selected-dark: "#33393D"
+  background-dark: "#141719"
+  sidebar-dark: "#1A1E21"
+  list-dark: "#1F2427"
+  reader-dark: "#212629"
+  surface-dark: "#272D31"
+  surface-container-dark: "#2F363B"
+  hover-dark: "#2B3236"
+  selected-dark: "#343C42"
   selected-focused-dark: "#0066CC"
   text-dark: "#FFFFFF"
   muted-dark: "#8E8E93"
-  subtle-dark: "#E4E4E6"
-  border-dark: "#2C3235"
+  subtle-dark: "#E4E6EA"
+  border-dark: "#2A3035"
+  border-strong-dark: "#384047"
   icons-dark: "#98989D"
   icons-hover-dark: "#FFFFFF"
-  background-light: "#E9EAED"
-  sidebar-light: "#F2F3F5"
+  background-light: "#EEF0F4"
+  sidebar-light: "#F4F5F8"
   surface-light: "#FFFFFF"
-  surface-container-light: "#F4F5F7"
-  hover-light: "#E9EBEF"
-  selected-light: "#E5E7EB"
+  surface-container-light: "#F2F4F7"
+  hover-light: "#EAECEF"
+  selected-light: "#E4E7EC"
   text-light: "#1D1D1F"
   muted-light: "#686A70"
   subtle-light: "#555961"
-  border-light: "#DADCE0"
+  border-light: "#E4E7EC"
+  border-strong-light: "#D5D9E0"
   danger-dark: "#FF6B65"
   danger-light: "#D92D20"
   focus: "#0A84FF"
@@ -108,11 +110,11 @@ spacing:
   message-list-width: 350px
   mobile-breakpoint: 760px
 rounded:
-  xs: 4px
-  sm: 6px
-  md: 8px
-  lg: 12px
-  xl: 15px
+  xs: 6px
+  sm: 8px
+  md: 10px
+  lg: 14px
+  xl: 18px
   full: 9999px
 components:
   app-shell-dark:
@@ -305,13 +307,13 @@ Dark mode is the default visual reference for the current prototype. Light mode 
 
 ## Colors
 
-The palette uses layered charcoal surfaces in dark mode and cool neutral surfaces in light mode. A single blue family identifies the primary action, focus, unread indicators, and active navigation. Filled buttons and focused selected message rows use the high-contrast primary blue (`#0066CC`, with sub-elements derived via `color-mix` rather than disconnected arbitrary hues); defocused selection uses the neutral selected surface (`#33393D` in dark mode, `#E5E7EB` in light mode). The brighter accent blue is reserved for icons, focus indicators, and small emphasis. Green is reserved for positive connection or synchronization status. Red is reserved for destructive actions and security-critical errors. Avoid adding a second competing accent color.
+The palette uses layered charcoal surfaces in dark mode and cool neutral surfaces in light mode. A single blue family identifies the primary action, focus, unread indicators, and active navigation. Filled buttons and focused selected message rows use the high-contrast primary blue (`#0066CC`, with sub-elements derived via `color-mix` rather than disconnected arbitrary hues); defocused selection uses the neutral selected surface (`#343C42` in dark mode, `#E4E7EC` in light mode). The brighter accent blue is reserved for icons, focus indicators, and small emphasis. Green is reserved for positive connection or synchronization status. Red is reserved for destructive actions and security-critical errors. Avoid adding a second competing accent color.
 
 - **Primary (`#0066CC`):** high-contrast blue for filled primary actions and selected message rows with white foreground text.
 - **Accent (`#0A84FF`):** brighter blue for focus indicators, unread dots, active icons, and subtle interactive emphasis.
 - **Secondary (`#555961`):** readable secondary text in the light theme and utility controls.
 - **Tertiary (`#30D158`):** positive status only, such as a healthy connection indicator.
-- **Neutral (`#171819`):** deepest base neutral for the dark workspace.
+- **Neutral (`#141719`):** deepest base neutral for the dark workspace.
 - **Dark surfaces:** use separate tokens for the application canvas, sidebar, list, reader, elevated controls, and hover states. Do not flatten the entire application to one charcoal value.
 - **Light surfaces:** use a cool-gray canvas and sidebar with white list and reading surfaces. Keep dividers subtle but visible against both white and gray backgrounds.
 - **Text:** primary text must be strong and readable. Muted text is for timestamps, account metadata, helper copy, and secondary counts—not for essential content or action labels.
@@ -362,15 +364,30 @@ The bottom-left sidebar control is Settings. Account management, add-account flo
 
 ## Elevation & Depth
 
-Use tonal separation first and shadows second. Column boundaries and panel boundaries are defined by thin neutral dividers. Hover and selection states use surface changes, not large elevation jumps. Reserve a soft, stronger shadow for overlays such as Settings and contextual menus so they read as temporary layers above the workspace. Compose mockups are non-shipped visual references.
+Use tonal plane separation for the three main workspace columns (`--sidebar`, `--list`, `--reader` separated by subtle `--line` hairlines), and use **optical multi-layer hairline shadows** instead of harsh `1px solid` gray borders on elevated cards, segmented pills, popovers, context menus, and dialogs:
 
-Avoid stacking cards inside cards. The email client is a dense productivity tool; the list itself should remain a continuous surface, with individual message rows separated primarily by spacing and subtle state backgrounds. Popovers and modals must have enough contrast from the content behind them and must close predictably with Escape or an explicit close action.
+- **Light mode optical surfaces:** pair a clean white/cool surface with a multi-layer hairline shadow (`0 0 0 1px rgba(15, 23, 42, 0.055), 0 2px 8px rgba(15, 23, 42, 0.035), 0 8px 24px rgba(15, 23, 42, 0.035)`) so cards feel crisp without boxy gray outlines.
+- **Dark mode optical surfaces:** pair layered charcoal surfaces with soft dark elevation and a subtle top-edge inner highlight (`inset 0 1px 0 rgba(255, 255, 255, 0.07)`) plus a delicate perimeter ring on floating menus.
+- **Floating popovers and menus:** combine `--shadow-popover` with restrained surface translucency (`backdrop-filter: blur(14px)`) so temporary layers read clearly above dense mail lists without visual heaviness.
 
-## Shapes
+## Shapes & Concentric Geometry
 
-Use a consistent, moderately rounded shape language. Small controls and filter chips use 6–8px radii, message rows and inputs use 8px, larger panels and modals use 12–15px, and avatars/status dots may use full rounding. Do not mix sharp, square corners with highly pill-shaped controls without a clear semantic reason.
+All nested rounded containers must follow strict **concentric border curvature** (`outerRadius = innerRadius + padding`):
 
-Borders are thin and low-contrast at rest, but must become more visible on hover, keyboard focus, selected states, and validation errors. Focus rings should be clearly visible against both themes and must not rely on a subtle shadow alone. Icons use a consistent outlined stroke style and should be optically centered; avoid mixing filled and outlined styles for equivalent actions unless the filled form communicates an active state, such as a flagged message.
+- **Concentric scale:** `xs: 6px` (checkboxes, micro-badges), `sm: 8px` (pills inside `4px`-padded `12px` tracks), `md: 10px` (standard buttons, inputs, message rows, and menu items inside `4px`-padded `14px` popovers), `lg: 14px` (popovers, context menus, and elevated cards), `xl: 18px` (dialogs and login card).
+- **Focus and icon discipline:** focus rings (`2px solid var(--accent)` with `2px` offset) must remain unmistakably clear in both themes. Icons use `shrink-0` (`flex: 0 0 auto`) so flex rows never squish glyphs, and keep consistent outlined stroke weight unless filled state communicates an active toggle.
+
+## Motion & Choreography
+
+Motion preserves spatial orientation and tactile responsiveness while never delaying high-frequency mail triage:
+
+- **Frequency budget:** high-frequency continuous or repeated actions (virtualized list scrolling, column resize scrubbing, rapid keyboard cursor movement) run at `0–80ms` with zero layout spring overhead. Micro-interactions (hover, press, focus, dropdown open) decelerate rapidly via `--ease-out-quint` (`cubic-bezier(0.23, 1, 0.32, 1)`, `140–180ms`) with a tactile button press (`scale(0.97)`). Spatial state transitions (segmented pill gliding, sidebar tree disclosures, dynamic form height changes) use interruptible physical springs (`duration: 0.32–0.36s, bounce: 0.06–0.14`). Exit transitions run ~25% faster (`120ms`) than entrances.
+- **Five signature mechanics:**
+    1. *Trigger-anchored popovers:* menus and dropdowns bind `transform-origin` directly to the trigger anchor and enter from `opacity: 0, scale: 0.96, filter: blur(4px)` without growing from `0` or screen center.
+    2. *Zero-snap auto-height containers:* multi-step account dialogs, dynamic settings cards, and inline disclosures animate container height smoothly via `ResizeObserver` springs instead of snapping.
+    3. *Shared `layoutId` gliding surfaces:* segmented filter tabs, settings navigation items, and theme cards share a single gliding highlight pill that retargets mid-flight.
+    4. *Tabular rolling counters & multi-stage confirmations:* dynamic counts and timers use `font-variant-numeric: tabular-nums` with rolling `<NumberFlow />` digits; copy actions morph `Copy` to `Check` and sweep a subtle highlight over the copied address.
+    5. *Reduced motion safety:* honor `prefers-reduced-motion: reduce` globally via `<MotionConfig reducedMotion="user">` and CSS media fallbacks so spatial motion degrades cleanly to instant opacity transitions.
 
 ## Components
 

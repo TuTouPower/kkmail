@@ -133,5 +133,29 @@ describe('ColumnResize', () => {
     expect(onDrag).not.toHaveBeenCalled()
     expect(onDragEnd).toHaveBeenCalledTimes(1)
   })
+
+  it('toggles data-dragging and global col-resize cursor cleanly across pointer drag lifecycle', async () => {
+    const { container } = await render(
+      <ColumnResize ariaLabel="resize" value={300} min={180} max={420} onDrag={() => {}} />,
+    )
+    const handle = container.querySelector('[role="separator"]') as HTMLDivElement
+    expect(handle.querySelector('.column-resize-pill')).not.toBeNull()
+    expect(handle.getAttribute('data-dragging')).toBeNull()
+    Object.defineProperty(handle, 'setPointerCapture', { configurable: true, value: vi.fn() })
+    Object.defineProperty(handle, 'releasePointerCapture', { configurable: true, value: vi.fn() })
+    Object.defineProperty(handle, 'hasPointerCapture', { configurable: true, value: vi.fn(() => true) })
+
+    act(() => {
+      handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 80, pointerId: 9 }))
+    })
+    expect(handle.getAttribute('data-dragging')).toBe('true')
+    expect(document.body.style.cursor).toBe('col-resize')
+
+    act(() => {
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 9 }))
+    })
+    expect(handle.getAttribute('data-dragging')).toBeNull()
+    expect(document.body.style.cursor).toBe('')
+  })
 })
 

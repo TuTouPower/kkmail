@@ -17,6 +17,16 @@ body {
   font-family: var(--font-sans);
   font-size: 13px;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+h1, h2, h3 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
 }
 
 button, input, textarea {
@@ -26,6 +36,12 @@ button, input, textarea {
 
 button {
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button svg,
+a svg {
+  flex-shrink: 0;
 }
 
 button:focus-visible,
@@ -36,8 +52,12 @@ textarea:focus-visible {
 }
 
 button:disabled {
-  opacity: 0.35;
+  opacity: 0.38;
   cursor: default;
+}
+
+.ds-tabular-num {
+  font-variant-numeric: tabular-nums;
 }
 
 .icon {
@@ -51,10 +71,20 @@ button:disabled {
   stroke-linecap: round;
   stroke-linejoin: round;
   color: var(--icon);
+  transition: color var(--duration-fast) var(--ease-out-quint);
 }
 
 .icon:hover,
 button:hover .icon,
 .side-item:hover .icon {
   color: var(--icon-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -6,6 +6,7 @@ import { errorMessage } from '../lib/actions'
 import { vendors, inferVendor, defaultProtocol, buildMicrosoftAuthorizeUrl, MICROSOFT_PUBLIC_CLIENT_ID, MICROSOFT_DEFAULT_REDIRECT_URI, type Vendor, type Protocol } from '../lib/account_providers'
 import { copyTextToClipboard } from '../lib/clipboard'
 import { Select, Combobox } from '../design-system/Select'
+import { CollapseDisclosure, RollingNumber, SmoothHeight } from '../design-system/motion'
 import { getDesktopPlatform } from '../lib/desktopShell'
 import CredentialHelp from './credential_help'
 export function DeviceCodeCountdown({ expiresAt }: { expiresAt: number }) {
@@ -14,7 +15,7 @@ export function DeviceCodeCountdown({ expiresAt }: { expiresAt: number }) {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [])
-  return <>{Math.max(0, Math.ceil(expiresAt - now / 1000))}</>
+  return <RollingNumber value={Math.max(0, Math.ceil(expiresAt - now / 1000))} />
 }
 export default function AccountDialog({ account, groups, groupsAvailable, onClose, onSaved }: {
   account?: AccountSummary
@@ -367,7 +368,10 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
         <label className="settings-field" htmlFor="account-vendor"><span>邮箱供应商</span><Select id="account-vendor" value={vendor} disabled={!!account} onChange={value => changeVendor(value as Vendor)} options={Object.entries(vendors).map(([key, info]) => ({ value: key, label: info.label }))} /></label>
         <div className="settings-fields"><label className="settings-field" htmlFor="account-provider"><span>连接方式</span><Select id="account-provider" value={provider} disabled={!!account} onChange={value => { clearActiveFlow(true); setProvider(value as Protocol); setPassword(''); setOauth({ client_id: '', refresh_token: '', client_secret: '', token_uri: '', scope: '' }); setClearClientSecret(false) }} options={vendor === 'microsoft' ? [{ value: 'graph', label: 'Microsoft OAuth / Graph' }] : vendor === 'google' ? [{ value: 'imap', label: 'IMAP（应用专用密码）' }] : [{ value: 'imap', label: 'IMAP' }]} /></label><label className="settings-field" htmlFor="account-group"><span>所属分组</span><Select id="account-group" value={groupId} onChange={setGroupId} disabled={!groupsAvailable} options={[{ value: '', label: '不加入分组' }, ...groups.map(group => ({ value: group.id, label: group.name }))]} /></label></div>
         <button type="button" className="settings-button" aria-label="如何获取账户凭据" onClick={() => setHelp(true)}><CircleHelp size={16} /> 如何获取凭据</button>
-        {/@(proton\.me|protonmail\.com|pm\.me|protonmail\.ch)$/i.test(email.trim()) && <p className="settings-notice">Proton 邮箱不支持直连公网 IMAP。</p>}
+        <CollapseDisclosure open={/@(proton\.me|protonmail\.com|pm\.me|protonmail\.ch)$/i.test(email.trim())}>
+          {/@(proton\.me|protonmail\.com|pm\.me|protonmail\.ch)$/i.test(email.trim()) && <p className="settings-notice">Proton 邮箱不支持直连公网 IMAP。</p>}
+        </CollapseDisclosure>
+        <SmoothHeight>
         {provider === 'imap' ? <>
           {isGoogleImap ? <>
             {imapPasswordField}
@@ -447,8 +451,11 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
             <label className="settings-field" htmlFor="account-scope"><span>已授权范围</span><input id="account-scope" value={oauth.scope} onChange={event => setOauth(old => ({ ...old, scope: event.target.value }))} /></label>
           </details>
         </>}
+        </SmoothHeight>
       </fieldset>
-      {status && <div className="settings-feedback is-error" role="alert">{status}</div>}
+      <CollapseDisclosure open={Boolean(status)}>
+        {status && <div className="settings-feedback is-error" role="alert">{status}</div>}
+      </CollapseDisclosure>
       <div className="settings-dialog-actions"><button type="button" className="settings-button" onClick={handleClose} disabled={busy && !status}>取消</button>{!showMicrosoftSimplified && <button type="submit" className="settings-button is-primary" disabled={busy}>{busy && !status ? '正在保存…' : account ? '保存修改' : '添加'}</button>}</div>
     </form>
     {help && <CredentialHelp vendor={vendor} protocol={provider} onClose={() => setHelp(false)} />}

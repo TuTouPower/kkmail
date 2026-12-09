@@ -5,6 +5,7 @@ import { adjacentCachedMailIds, findCachedMail, flagOptimistic, invalidateMailLi
 import { api } from '../api/client'
 import { allowMessageRemoteImages, allowSenderRemoteImages, fetchMailCoreMessage, mailCoreAttachmentUrl, mailCoreToMailDetail, postMailCoreMessageTrash, postMailCoreSyncMessageBody, } from '../api/mailCore'
 import { PopoverSurface } from '../design-system/PopoverSurface'
+import { CollapseDisclosure, IconSwap } from '../design-system/motion'
 import { usePopover } from '../design-system/usePopover'
 import { translateSegments, TranslationNotConfiguredError, TranslationRequestError, type TranslationEnginePreference } from '../lib/translationProvider'
 import { mailKey } from '../lib/mailKey'
@@ -108,7 +109,7 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
   const [showOriginal, setShowOriginal] = useState(false)
   const translationGenerationRef = useRef(0)
   const translationAbortRef = useRef<AbortController | null>(null)
-  const { open: imageMenuOpen, anchorRef: imageMenuTriggerRef, popoverRef: imageMenuRef, placement: imageMenuPlacement, portalTarget: imageMenuPortalTarget, toggle: toggleImageMenu, hide: closeImageMenu, } = usePopover<HTMLButtonElement>({ initialFocus: 'first-menuitem' })
+  const { open: imageMenuOpen, anchorRef: imageMenuTriggerRef, popoverRef: imageMenuRef, placement: imageMenuPlacement, transformOrigin: imageMenuOrigin, portalTarget: imageMenuPortalTarget, toggle: toggleImageMenu, hide: closeImageMenu } = usePopover<HTMLButtonElement>({ initialFocus: 'first-menuitem' })
   const currentTranslation = selected?.id ? translationStates[selected.id] : undefined
   const translationStatus = currentTranslation?.status ?? 'idle'
   const showingTranslation = currentTranslation?.status === 'done' && currentTranslation.fingerprint === translationFingerprint && !showOriginal && Boolean(currentTranslation.translatedBody)
@@ -298,13 +299,21 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
                 const nextMode = isDarkInverted ? 'original' : 'smart'
                 setStoreViewModeOverride(currentMailKey, nextMode) }}
             >
-              {isDarkInverted ? <Sun size={18} /> : <Moon size={18} />}
+              <IconSwap stateKey={isDarkInverted ? 'sun' : 'moon'}>
+                {isDarkInverted ? <Sun size={18} /> : <Moon size={18} />}
+              </IconSwap>
             </button>)}
           <button data-ui="MR02" className="reader-action" title={selected.is_read ? '标为未读' : '标为已读'} aria-label={selected.is_read ? '标为未读' : '标为已读'} onClick={toggleReadCurrent} >
-            {selected.is_read ? <Mail size={18} /> : <MailOpen size={18} />}
+            <IconSwap stateKey={selected.is_read ? 'read' : 'unread'}>
+              {selected.is_read ? <Mail size={18} /> : <MailOpen size={18} />}
+            </IconSwap>
           </button>
           <button data-ui="MR04" className="reader-action" title="移到废纸篓（删除）" aria-label="移到废纸篓（删除）" onClick={trashCurrent}><Trash2 size={18} /></button>
-          <button data-ui="MR03" className="reader-action" title={selected.is_flagged ? '取消标记' : '标记邮件'} aria-label={selected.is_flagged ? '取消标记' : '标记邮件'} aria-pressed={selected.is_flagged ?? 'mixed'} onClick={toggleFlagged} ><Flag size={18} /></button>
+          <button data-ui="MR03" className="reader-action" title={selected.is_flagged ? '取消标记' : '标记邮件'} aria-label={selected.is_flagged ? '取消标记' : '标记邮件'} aria-pressed={selected.is_flagged ?? 'mixed'} onClick={toggleFlagged} >
+            <IconSwap stateKey={selected.is_flagged ? 'flagged' : 'unflagged'}>
+              <Flag size={18} />
+            </IconSwap>
+          </button>
         </div>
       </div>
       <div className="reader-scroll">
@@ -317,7 +326,9 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
                 译文 · {currentTranslation!.targetLang === 'zh-CN' ? '简体中文' : currentTranslation!.targetLang}
               </span>)}
           </div>
-          {currentTranslation?.status === 'error' && (<div role="status" className="reader-translation-error">{currentTranslation.error}</div>)}
+          <CollapseDisclosure open={currentTranslation?.status === 'error'}>
+            {currentTranslation?.status === 'error' && (<div role="status" className="reader-translation-error">{currentTranslation.error}</div>)}
+          </CollapseDisclosure>
           <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 4, overflowWrap: 'anywhere' }}>
             {senderAddress ? <>发件人：<CopyAddress address={senderAddress}>{senderAddress}</CopyAddress></> : ''}
           </div>
@@ -366,29 +377,30 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
                   </button>
                 </div>) : (<p style={{ margin: 0, fontWeight: 600 }}>邮件正文尚未完成同步</p>)}
             </div>) : html ? (<>
-              {!loadRemoteImages && preparedMailHtml && hasRemoteImages(preparedMailHtml.sanitizedHtml) && (<div data-ui="MR12" className="remote-image-notice" role="status" aria-label="远程图片已拦截">
-                  <span className="remote-image-notice-label">远程图片已拦截</span>
-                  <span data-ui="MR13" className="remote-image-split">
-                    <button type="button" className="remote-image-main" disabled={allowingImages} onClick={handleAllowMessageImages} >加载图片</button>
-                    {canAllowSender && (<>
-                        <button ref={imageMenuTriggerRef} type="button" className="remote-image-arrow" aria-label="更多图片选项" aria-haspopup="menu" aria-expanded={imageMenuOpen} disabled={allowingImages} onClick={toggleImageMenu} >▾</button>
-                        <PopoverSurface controller={{ open: imageMenuOpen, popoverRef: imageMenuRef, placement: imageMenuPlacement, portalTarget: imageMenuPortalTarget }} className="remote-image-menu" role="menu">
-                          <button
-                            type="button"
-                            role="menuitem"
-                            disabled={allowingImages}
-                            onClick={() => { closeImageMenu()
-                              void handleAllowSenderImages() }}
-                          >始终加载此发件人的图片</button>
-                        </PopoverSurface>
-                      </>)}
-                  </span>
-                  {allowImagesError && (<span className="remote-image-error" role="alert">{allowImagesError}</span>)}
-                </div>)}
+              <CollapseDisclosure open={Boolean(!loadRemoteImages && preparedMailHtml && hasRemoteImages(preparedMailHtml.sanitizedHtml))}>
+                {!loadRemoteImages && preparedMailHtml && hasRemoteImages(preparedMailHtml.sanitizedHtml) && (<div data-ui="MR12" className="remote-image-notice" role="status" aria-label="远程图片已拦截">
+                    <span className="remote-image-notice-label">远程图片已拦截</span>
+                    <span data-ui="MR13" className="remote-image-split">
+                      <button type="button" className="remote-image-main" disabled={allowingImages} onClick={handleAllowMessageImages} >加载图片</button>
+                      {canAllowSender && (<>
+                          <button ref={imageMenuTriggerRef} type="button" className="remote-image-arrow" aria-label="更多图片选项" aria-haspopup="menu" aria-expanded={imageMenuOpen} disabled={allowingImages} onClick={toggleImageMenu} >▾</button>
+                          <PopoverSurface controller={{ open: imageMenuOpen, popoverRef: imageMenuRef, placement: imageMenuPlacement, transformOrigin: imageMenuOrigin, portalTarget: imageMenuPortalTarget }} className="remote-image-menu" role="menu">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={allowingImages}
+                              onClick={() => { closeImageMenu()
+                                void handleAllowSenderImages() }}
+                            >始终加载此发件人的图片</button>
+                          </PopoverSurface>
+                        </>)}
+                    </span>
+                    {allowImagesError && (<span className="remote-image-error" role="alert">{allowImagesError}</span>)}
+                  </div>)}
+              </CollapseDisclosure>
               {resolvedTheme === 'dark' && mailThemeClass === 'light' && !isDarkInverted ? (<div
                   className="mail-paper-card"
-                  style={{ background: '#FFFFFF', borderRadius: 8, padding: '16px', boxSizing: 'border-box', boxShadow: '0 4px 16px rgba(0, 0, 0, 0.28)', flex: 1, display: 'flex',
-                    flexDirection: 'column', minHeight: 'calc(100vh - 240px)', }}
+                  style={{ background: 'rgb(255, 255, 255)' }}
                 >
                   <iframe
                     key={`${currentMailKey}-${resolvedTheme}-original-${loadRemoteImages ? 'remote' : 'blocked'}`}
@@ -396,22 +408,20 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
                     title="邮件正文"
                     sandbox={MAIL_IFRAME_SANDBOX}
                     referrerPolicy="no-referrer"
-                    srcDoc={mailSrcdoc}
-                    style={{ width: '100%', flex: 1, minHeight: 'calc(100vh - 272px)', border: 0, background: '#FFFFFF', borderRadius: 6, display: 'block' }} />
+                    srcDoc={mailSrcdoc} />
                 </div>) : (<iframe
                   key={`${currentMailKey}-${resolvedTheme}-${isDarkInverted ? 'inverted' : 'normal'}-${loadRemoteImages ? 'remote' : 'blocked'}`}
                   className="email-body email-body-frame"
                   title="邮件正文"
                   sandbox={MAIL_IFRAME_SANDBOX}
                   referrerPolicy="no-referrer"
-                  srcDoc={mailSrcdoc}
-                  style={{ width: '100%', flex: 1, minHeight: 'calc(100vh - 240px)', border: 0, background: resolvedTheme === 'dark' ? '#222729' : '#FFFFFF', borderRadius: 8, display: 'block', }} />
+                  srcDoc={mailSrcdoc} />
               )}
-            </>) : displayBody ? (<div className="email-body email-body-text" style={{ flex: 1, minHeight: 'calc(100vh - 240px)' }}>{displayBody}</div>) : null}
+            </>) : displayBody ? (<div className="email-body email-body-text" style={{ flex: 1, minHeight: 'calc(100dvh - 240px)' }}>{displayBody}</div>) : null}
             </>)}
           {(detail?.attachments || []).length > 0 && (<div data-ui="MR09" className="attachment-list" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 18 }}>
               {detail!.attachments!.map((att, i) => { const href = att.id ? mailCoreAttachmentUrl(att.id) : undefined
-                return (<a key={att.id || i} href={href} download={att.name || true} target="_blank" rel="noopener noreferrer" style={{ padding: '10px 12px', border: '1px solid var(--line)', borderRadius: 9, color: 'inherit', textDecoration: 'none' }} >
+                return (<a key={att.id || i} href={href} download={att.name || true} target="_blank" rel="noopener noreferrer" className="attachment-chip" >
                     <strong>{att.name || '附件'}</strong>
                     {att.size ? <small style={{ display: 'block', color: 'var(--muted)' }}>{formatFileSize(att.size)}</small> : null}
                   </a>) })}

@@ -14,19 +14,20 @@ const css = [tokensCss, baseCss, componentsCss].join('\n')
 
 describe('Dark mode Apple Mail theme and contrast (AC-001, AC-002)', () => {
   it('declares exact Apple Mail dark mode color tokens (AC-001)', () => {
-    // 侧栏 #1C1F21、列表 #212628、阅读容器 #222729
-    expect(css).toMatch(/--sidebar:\s*#1C1F21;/i)
-    expect(css).toMatch(/--list:\s*#212628;/i)
-    expect(css).toMatch(/--reader:\s*#222729;/i)
-    // 边框 #2C3235
-    expect(css).toMatch(/--line:\s*#2C3235;/i)
-    // 列表悬停 #2B3134
-    expect(css).toMatch(/--surface-hover:\s*#2B3134;/i)
+    // 侧栏 #1A1E21、列表 #1F2427、阅读容器 #212629
+    expect(css).toMatch(/--sidebar:\s*#1A1E21;/i)
+    expect(css).toMatch(/--list:\s*#1F2427;/i)
+    expect(css).toMatch(/--reader:\s*#212629;/i)
+    // 细分割线 #2A3035 与控件强边界 #384047
+    expect(css).toMatch(/--line:\s*#2A3035;/i)
+    expect(css).toMatch(/--line-strong:\s*#384047;/i)
+    // 列表悬停 #2B3236
+    expect(css).toMatch(/--surface-hover:\s*#2B3236;/i)
     // 未读点 #0A84FF
     expect(css).toMatch(/--accent:\s*#0A84FF;/i)
-    // 主文本 #FFFFFF、辅助文本 #8E8E93、次级文本 #E4E4E6、图标 #98989D、图标悬停 #FFFFFF
+    // 主文本 #FFFFFF、辅助文本 #8E8E93、次级文本 #E4E6EA、图标 #98989D、图标悬停 #FFFFFF
     expect(css).toMatch(/--text:\s*#FFFFFF;/i)
-    expect(css).toMatch(/--subtle:\s*#E4E4E6;/i)
+    expect(css).toMatch(/--subtle:\s*#E4E6EA;/i)
     expect(css).toMatch(/--muted:\s*#8E8E93;/i)
     expect(css).toMatch(/--icon:\s*#98989D;/i)
     expect(css).toMatch(/--icon-hover:\s*#FFFFFF;/i)

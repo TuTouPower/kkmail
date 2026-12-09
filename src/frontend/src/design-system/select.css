@@ -8,9 +8,9 @@
 .ds-select-trigger {
   width: 100%;
   min-height: 36px;
-  padding: 6px 26px 6px 10px;
+  padding: 6px 28px 6px 11px;
   border: 1px solid var(--dropdown-border);
-  border-radius: var(--dropdown-radius);
+  border-radius: var(--radius);
   background: var(--dropdown-surface);
   color: var(--dropdown-text);
   font: inherit;
@@ -18,19 +18,38 @@
   text-align: left;
   cursor: pointer;
   position: relative;
+  box-shadow: inset 0 1px 0 var(--surface-ring);
+  transition: background-color var(--duration-fast) var(--ease-out-quint),
+    border-color var(--duration-fast) var(--ease-out-quint),
+    transform var(--duration-fast) var(--ease-out-quint),
+    box-shadow var(--duration-fast) var(--ease-out-quint);
+}
+
+.ds-select-trigger:hover:not(:disabled) {
+  background: var(--dropdown-hover);
+}
+
+.ds-select-trigger:active:not(:disabled):not(.ds-combobox-input) {
+  transform: scale(0.985);
 }
 
 .ds-select-trigger::after {
   content: "";
   position: absolute;
-  right: 10px;
+  right: 11px;
   top: 50%;
   width: 6px;
   height: 6px;
   border-right: 1.5px solid var(--dropdown-muted);
   border-bottom: 1.5px solid var(--dropdown-muted);
   transform: translateY(-70%) rotate(45deg);
+  transition: transform var(--spring-smooth), border-color var(--duration-fast) var(--ease-out-quint);
   pointer-events: none;
+}
+
+.ds-select-trigger[aria-expanded="true"]::after {
+  transform: translateY(-30%) rotate(-135deg);
+  border-color: var(--dropdown-text);
 }
 
 .ds-select-trigger:disabled {
@@ -58,7 +77,10 @@
   border: 1px solid var(--dropdown-border);
   border-radius: var(--dropdown-radius);
   background: var(--dropdown-surface);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-popover);
+  backdrop-filter: var(--popover-backdrop);
+  -webkit-backdrop-filter: var(--popover-backdrop);
+  overscroll-behavior: contain;
 }
 
 .ds-select-option {
@@ -66,11 +88,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 7px 8px;
-  border-radius: calc(var(--dropdown-radius) - 2px);
+  padding: 7px 10px;
+  border-radius: calc(var(--dropdown-radius) - 4px);
   color: var(--dropdown-text);
   font-size: 12px;
   cursor: pointer;
+  user-select: none;
+  transition: background-color 110ms var(--ease-out-quint), color 110ms var(--ease-out-quint);
 }
 
 .ds-select-option small {
@@ -84,6 +108,7 @@
 
 .ds-select-option[aria-selected="true"] {
   background: var(--dropdown-active);
+  font-weight: 600;
 }
 
 .ds-combobox-input::after {
