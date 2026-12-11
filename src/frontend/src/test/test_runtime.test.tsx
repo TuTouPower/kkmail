@@ -7,7 +7,7 @@ import { render } from './render'
 const initialFetch = fetch
 let leakedEvents = 0
 
-describe.sequential('shared browser test isolation', () => {
+describe('shared browser test isolation', () => {
   it.each([1, 2])('starts case %i with empty storage, cache and mounted roots', async () => {
     expect(localStorage.length).toBe(0)
     expect(sessionStorage.length).toBe(0)
