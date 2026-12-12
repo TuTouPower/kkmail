@@ -81,38 +81,24 @@ def _atomic_swap_dir(staging_dir: Path, dest: Path) -> None:
 @contextmanager
 def _backup_destination_lock(dest: Path) -> Iterator[None]:
     lock_path = dest.with_name(f'.{dest.name}.lock')
-    if os.name == 'nt' and lock_path.is_symlink():
+    if lock_path.is_symlink():
         raise RuntimeError(f'refusing backup lock symlink: {lock_path}')
     flags = os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0); fd = os.open(lock_path, flags, 384)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise RuntimeError(f'refusing non-file backup lock: {lock_path}')
         timeout = _timeout_from_env('MAIL_CORE_BACKUP_LOCK_TIMEOUT'); deadline = time.monotonic() + timeout
-        if os.name != 'nt':
-            os.fchmod(fd, 384)
-            import fcntl
-            while True:
-                try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); break
-                except OSError as exc:
-                    if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK): raise
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError(f'timed out after {timeout:g}s waiting for backup destination lock: {lock_path}')
-                    log.info('waiting for backup destination lock: %s', lock_path); time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
-            try: yield
-            finally: fcntl.flock(fd, fcntl.LOCK_UN)
-        else:
-            import msvcrt
-            if os.fstat(fd).st_size == 0: os.write(fd, b'\x00')
-            while True:
-                os.lseek(fd, 0, os.SEEK_SET)
-                try: msvcrt.locking(fd, msvcrt.LK_NBLCK, 1); break
-                except OSError as exc:
-                    if exc.errno not in (errno.EACCES, errno.EDEADLK, errno.EAGAIN): raise
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError(f'timed out after {timeout:g}s waiting for backup destination lock: {lock_path}')
-                    time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
-            try: yield
-            finally: os.lseek(fd, 0, os.SEEK_SET); msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        os.fchmod(fd, 384)
+        import fcntl
+        while True:
+            try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK): raise
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f'timed out after {timeout:g}s waiting for backup destination lock: {lock_path}')
+                log.info('waiting for backup destination lock: %s', lock_path); time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+        try: yield
+        finally: fcntl.flock(fd, fcntl.LOCK_UN)
     finally: os.close(fd)
 def _ensure_backup_key_separate_from_blobs(backup_key: bytes) -> None:
     if not (os.environ.get('MAIL_CORE_BLOB_KEYS') or os.environ.get('MAIL_CORE_BLOB_KEY_V1')): return

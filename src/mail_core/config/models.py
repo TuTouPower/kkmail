@@ -6,7 +6,7 @@ from mail_core.translation_contract import parse_translation_max_chars, parse_tr
 class ConfigError(ValueError): pass
 @dataclass(frozen=True)
 class MailCoreConfig:
-    host: str = '127.0.0.1'; port: int = 8000; sidecar: bool = False; data_dir: str = ''
+    host: str = '127.0.0.1'; port: int = 8000; data_dir: str = ''
     public_origin: str = ''; allow_loopback_oauth_origin: bool = False; allow_private_hosts: bool = False; allow_test_providers: bool = False
     forwarded_allow_ips: str | None = None; proxy_headers: bool = False; outbound_proxy: str | None = None; no_proxy: str | None = None
     standard_http_proxy: str | None = None; standard_https_proxy: str | None = None; standard_all_proxy: str | None = None
@@ -38,9 +38,7 @@ class MailCoreConfig:
         if not math.isfinite(self.outbound_circuit_cooldown_s) or self.outbound_circuit_cooldown_s < 0:
             raise ConfigError(f'invalid outbound_circuit_cooldown_s: {self.outbound_circuit_cooldown_s} (must be finite >= 0)')
     def validate(self) -> None:
-        if not 0 <= self.port <= 65535: raise ConfigError(f'invalid port: {self.port} (must be between 0 and 65535)')
-        if self.port == 0 and (not self.sidecar):
-            raise ConfigError('invalid port: 0 is reserved for the desktop sidecar (enable KKMAIL_SIDECAR); set MAIL_CORE_PORT to 1..65535 for a fixed port')
+        if not 1 <= self.port <= 65535: raise ConfigError(f'invalid port: {self.port} (must be between 1 and 65535)')
         if self.total_slots <= 0: raise ConfigError(f'invalid total_slots: {self.total_slots} (must be > 0)')
         if not 0 <= self.background_start_slot < self.total_slots:
             raise ConfigError(f'invalid background_start_slot: {self.background_start_slot} (must be >= 0 and < total_slots {self.total_slots})')

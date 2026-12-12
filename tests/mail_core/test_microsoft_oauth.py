@@ -24,11 +24,18 @@ SCOPE = 'https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/
 
 
 @pytest.fixture(autouse=True)
-def _seed_auth_credential():
+def _seed_auth_credential(monkeypatch):
     """A13 made get_session_epoch() fail-closed, and isolated_runtime truncates
     auth_credentials before every test. Seed the authoritative row so Bearer/API-key
     clients (which never call login()) can start an OAuth flow.
+
+    t0242: OAuth runtime is web-only; pin a trusted HTTPS origin so the
+    confidential-client PKCE flow can start without the removed desktop
+    sidecar mode. Individual tests may delete the origin for device-code
+    or missing-origin scenarios.
     """
+    monkeypatch.setenv("MAIL_CORE_PUBLIC_ORIGIN", "https://mail.example.test")
+    monkeypatch.delenv("KKMAIL_SIDECAR", raising=False)
     if not os.environ.get("MAIL_CORE_DATABASE_URL"):
         return
     from mail_core.mail.storage.models import AuthCredential
@@ -49,9 +56,13 @@ def login():
 
 
 def start(client, **extra):
-    response = client.post('/api/accounts/oauth/start', json={
-        'provider': 'microsoft', 'client_id': 'own-microsoft-client', **extra,
-    })
+    # Web confidential-client PKCE requires a Client Secret (device code
+    # uses the public client and never carries one).
+    payload = {'provider': 'microsoft', 'client_id': 'own-microsoft-client'}
+    if extra.get('method') != 'device_code' and 'client_secret' not in extra:
+        payload['client_secret'] = 'test-client-secret'
+    payload.update(extra)
+    response = client.post('/api/accounts/oauth/start', json=payload)
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -88,11 +99,16 @@ def test_microsoft_metadata_reports_effective_client_id(api_client, monkeypatch)
 
 
 def test_microsoft_metadata_code_request_and_device_without_callback(api_client, monkeypatch):
+    # t0242 web-only runtime: trusted HTTPS origin yields the standard web
+    # PKCE callback; the removed desktop dynamic-localhost mode is gone
+    # (legacy KKMAIL_SIDECAR env must not change the metadata).
     monkeypatch.setenv('KKMAIL_SIDECAR', '1')
-    monkeypatch.setenv('MAIL_CORE_PORT', '29654')
     metadata = api_client.get('/api/accounts/oauth/metadata?provider=microsoft')
     assert metadata.status_code == 200
-    assert metadata.json()['redirect_uri'] == 'http://localhost:29654/api/accounts/oauth/callback/microsoft'
+    assert metadata.json()['runtime_mode'] == 'web'
+    assert metadata.json()['default_client_type'] == 'confidential'
+    assert metadata.json()['redirect_uri'] == 'https://mail.example.test/api/accounts/oauth/callback/microsoft'
+    assert metadata.json()['origin_configured'] is True
     flow = start(api_client, tenant='consumers')
     params = parse_qs(urlsplit(flow['auth_url']).query)
     assert urlsplit(flow['auth_url']).hostname == 'login.microsoftonline.com'
@@ -100,7 +116,7 @@ def test_microsoft_metadata_code_request_and_device_without_callback(api_client,
     assert params['response_type'] == ['code'] and params['code_challenge_method'] == ['S256']
     assert set(params['scope'][0].split()) == {'https://graph.microsoft.com/Mail.ReadWrite',
         'https://graph.microsoft.com/User.Read', 'offline_access'}
-    monkeypatch.delenv('KKMAIL_SIDECAR')
+    monkeypatch.delenv('KKMAIL_SIDECAR', raising=False)
     monkeypatch.delenv('MAIL_CORE_PUBLIC_ORIGIN', raising=False)
     forms = []
     oauth_flow.set_oauth_http_hooks(token_post=lambda url, form: (forms.append((url, form)), {
@@ -119,7 +135,6 @@ def test_microsoft_metadata_code_request_and_device_without_callback(api_client,
 
 @pytest.mark.skipif(not os.environ.get('MAIL_CORE_DATABASE_URL'), reason='PG required')
 def test_microsoft_create_identity_duplicate_reauthorize_and_legacy_graph_pg(monkeypatch):
-    monkeypatch.setenv('KKMAIL_SIDECAR', '1')
     client = login()
     email = f'ms-{uuid.uuid4().hex[:8]}@outlook.com'
     successful_hooks(email)
@@ -181,7 +196,6 @@ def test_microsoft_create_identity_duplicate_reauthorize_and_legacy_graph_pg(mon
     ({'id': 'u', 'mail': 'real@outlook.com'}, {'scope': 'User.Read'}, 'Mail.ReadWrite'),
 ])
 def test_microsoft_identity_and_offline_permission_fail_closed(api_client, monkeypatch, profile, token, expected):
-    monkeypatch.setenv('KKMAIL_SIDECAR', '1')
     oauth_flow.set_oauth_http_hooks(
         token_post=lambda *_args: {'access_token': 'opaque-token', 'refresh_token': 'rt', 'scope': SCOPE, **token},
         profile_get=lambda *_args: profile,
@@ -302,89 +316,6 @@ def test_device_untrusted_verification_url_is_rejected(api_client, monkeypatch, 
     assert result.status_code == 400
     assert 'evil.example' not in result.text
 
-@pytest.mark.skipif(
-    not os.environ.get('MAIL_CORE_DATABASE_URL') or os.environ.get('KKMAIL_TEST_ELECTRON') != '1',
-    reason='requires owned PG, production SPA and explicit Electron integration mode',
-)
-def test_microsoft_electron_dynamic_localhost_and_cookie_free_callback_pg(monkeypatch):
-    import json
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    from pathlib import Path
-    import socket
-    import subprocess
-    import threading
-    import urllib.request
-    import uvicorn
-
-    forms = []
-    class Supplier(BaseHTTPRequestHandler):
-        def do_POST(self):
-            form = parse_qs(self.rfile.read(int(self.headers['Content-Length'])).decode())
-            forms.append(form)
-            # Simplified paste flow contract: public-client exchange --
-            # no PKCE code_verifier (that belonged to the removed generic
-            # loopback flow) and no client_secret.
-            assert 'code_verifier' not in form
-            assert form['grant_type'] == ['authorization_code']
-            assert urlsplit(form['redirect_uri'][0]).hostname == 'localhost'
-            assert 'client_secret' not in form
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(json.dumps({'access_token': 'opaque-electron-ms', 'refresh_token': 'electron-ms-refresh',
-                'scope': SCOPE, 'expires_in': 3600}).encode())
-        def do_GET(self):
-            assert self.headers['Authorization'] == 'Bearer opaque-electron-ms'
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(json.dumps({'id': 'electron-ms-user', 'mail': 'electron@outlook.com'}
-                if '/me?' in self.path else {'id': 'mailbox-inbox'}).encode())
-        def log_message(self, *_args):
-            pass
-
-    supplier = ThreadingHTTPServer(('127.0.0.1', 0), Supplier)
-    supplier_thread = threading.Thread(target=supplier.serve_forever, daemon=True)
-    supplier_thread.start()
-    from mail_core.net.http_client import urlopen_outbound as real_gateway
-    from mail_core.net.policy import OutboundSecurityPolicy
-
-    def route(req, *args, **kwargs):
-        if urlsplit(req.full_url).hostname in ('login.microsoftonline.com', 'graph.microsoft.com'):
-            parsed = urlsplit(req.full_url)
-            target = f'http://127.0.0.1:{supplier.server_port}{parsed.path}' + (f'?{parsed.query}' if parsed.query else '')
-            req = urllib.request.Request(target, data=req.data, headers=dict(req.header_items()), method=req.method)
-        kwargs.pop('security_policy', None)
-        return real_gateway(req, security_policy=OutboundSecurityPolicy(allow_private_hosts=True), **kwargs)
-
-    monkeypatch.setattr('mail_core.providers.oauth.urlopen_outbound', route)
-    monkeypatch.setenv('MAIL_CORE_ALLOW_PRIVATE_HOSTS', '1')
-    from mail_core.config import reset_config
-    reset_config()
-    sock = socket.socket()
-    sock.bind(('127.0.0.1', 0))
-    port = sock.getsockname()[1]
-    monkeypatch.setenv('KKMAIL_SIDECAR', '1')
-    monkeypatch.setenv('MAIL_CORE_PORT', str(port))
-    server = uvicorn.Server(uvicorn.Config(app, lifespan='off', access_log=False, log_level='warning'))
-    thread = threading.Thread(target=lambda: server.run(sockets=[sock]), daemon=True)
-    thread.start()
-    try:
-        result = subprocess.run(['node', 'src/desktop/oauth_integration.test.js'],
-            cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True, timeout=60,
-            env={**os.environ, 'KKMAIL_OAUTH_TEST_ORIGIN': f'http://127.0.0.1:{port}',
-                 'KKMAIL_OAUTH_TEST_PASSWORD': TEST_LOGIN_PASSWORD, 'KKMAIL_OAUTH_TEST_PROVIDER': 'microsoft'})
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert len(forms) == 1
-        with get_session_factory()() as db:
-            row = db.scalar(select(Account).where(Account.email == 'electron@outlook.com'))
-            assert row is not None and row.config['microsoft_user_id'] == 'electron-ms-user'
-            assert load_json_secret(get_credential_store(), row.credential_ref)['refresh_token'] == 'electron-ms-refresh'
-    finally:
-        server.should_exit = True
-        thread.join(5)
-        sock.close()
-        supplier.shutdown()
-        supplier.server_close()
-        supplier_thread.join(5)
 
 @pytest.mark.parametrize('error,description,expected', [
     ('authorization_declined', '', '拒绝'), ('expired_token', '', '失效'),
@@ -394,7 +325,6 @@ def test_microsoft_electron_dynamic_localhost_and_cookie_free_callback_pg(monkey
     ('unauthorized_client', 'AADSTS700016', '租户'),
 ])
 def test_microsoft_errors_are_actionable_and_never_echo_secrets(api_client, monkeypatch, error, description, expected):
-    monkeypatch.setenv('KKMAIL_SIDECAR', '1')
     flow = start(api_client)
     oauth_flow.set_oauth_http_hooks(token_post=lambda *_args: {
         'error': error, 'error_description': description + ' access_token=do-not-echo',
@@ -505,7 +435,6 @@ def test_device_reauthorization_checks_identity_and_preserves_original_on_failur
 
 
 def test_microsoft_callback_cross_provider_replay_and_missing_mailbox_fail_closed(api_client, monkeypatch):
-    monkeypatch.setenv('KKMAIL_SIDECAR', '1')
     browser = TestClient(app)
     flow = start(api_client)
     state = parse_qs(urlsplit(flow['auth_url']).query)['state'][0]
@@ -522,7 +451,6 @@ def test_microsoft_callback_cross_provider_replay_and_missing_mailbox_fail_close
 
 @pytest.mark.skipif(not os.environ.get('MAIL_CORE_DATABASE_URL'), reason='PG required')
 def test_verified_oauth_save_rejects_mixed_manual_credentials_without_consuming_result_pg(api_client, monkeypatch):
-    monkeypatch.setenv('KKMAIL_SIDECAR', '1')
     successful_hooks('verified-only@outlook.com')
     flow = start(api_client)
     assert authorize(flow).status_code == 200

@@ -4,7 +4,6 @@ import contextlib
 import logging
 import os
 import secrets
-import sys
 import threading
 import uuid
 from pathlib import Path; from typing import Callable, Iterator
@@ -31,22 +30,14 @@ def _bootstrap_lock(secrets_dir: Path) -> Iterator[None]:
     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 384)
     try:
         _restrict_secret_file_permissions(lock_path)
-        if sys.platform == 'win32':
-            import msvcrt
-            try:
-                if os.fstat(fd).st_size == 0: os.write(fd, b'\x00'); os.fsync(fd)
-            except OSError: pass
-            os.lseek(fd, 0, os.SEEK_SET); msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-        elif fcntl is not None and hasattr(fcntl, 'flock'): fcntl.flock(fd, fcntl.LOCK_EX)
+        if fcntl is None or not hasattr(fcntl, 'flock'):
+            raise RuntimeError('fcntl.flock is required for the bootstrap lock')
+        fcntl.flock(fd, fcntl.LOCK_EX)
         _thread_local.locks[lock_path] = fd
         try: yield
         finally:
             del _thread_local.locks[lock_path]
-            try:
-                if sys.platform == 'win32':
-                    import msvcrt
-                    os.lseek(fd, 0, os.SEEK_SET); msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-                elif fcntl is not None and hasattr(fcntl, 'flock'): fcntl.flock(fd, fcntl.LOCK_UN)
+            try: fcntl.flock(fd, fcntl.LOCK_UN)
             except OSError: pass
     finally: os.close(fd)
 def _atomic_write_secret(path: Path, content_bytes: bytes) -> None:

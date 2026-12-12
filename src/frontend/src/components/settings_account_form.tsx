@@ -7,7 +7,6 @@ import { vendors, inferVendor, defaultProtocol, buildMicrosoftAuthorizeUrl, MICR
 import { copyTextToClipboard } from '../lib/clipboard'
 import { Select, Combobox } from '../design-system/Select'
 import { CollapseDisclosure, RollingNumber, SmoothHeight } from '../design-system/motion'
-import { getDesktopPlatform } from '../lib/desktopShell'
 import CredentialHelp from './credential_help'
 export function DeviceCodeCountdown({ expiresAt }: { expiresAt: number }) {
   const [now, setNow] = useState(() => Date.now())
@@ -198,7 +197,7 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
     const missing: string[] = []
     if (!account && !oauth.client_id.trim()) missing.push('Client ID')
     const device = provider === 'graph' && oauthMethod === 'device_code'
-    const requiresSecret = !device && (clientType === 'confidential' || (provider === 'graph' && oauthMeta?.runtime_mode === 'web'))
+    const requiresSecret = !device && (clientType === 'confidential' || provider === 'graph')
     if (!account && requiresSecret && !oauth.client_secret.trim()) missing.push('Client Secret')
     if (!device && oauthMeta && !oauthMeta.origin_configured) missing.push('可信回调地址 (MAIL_CORE_PUBLIC_ORIGIN)')
     if (missing.length) {
@@ -239,11 +238,10 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
         auth_url: started.auth_url,
       })
       if (device) return
-      const isDesktop = getDesktopPlatform() !== null || oauthMeta?.runtime_mode === 'desktop'
       const opened = typeof window.open === 'function' ? window.open(started.auth_url, '_blank', 'noopener') : null
       if (opened && typeof opened === 'object') {
         try { opened.opener = null } catch { /* ignore */ }
-      } else if (!isDesktop) { setPopupBlockedUrl(started.auth_url) }
+      } else { setPopupBlockedUrl(started.auth_url) }
     } catch (err) {
       setStatus(errorMessage(err, `发起 ${oauthLabel} 登录授权失败`))
     } finally {

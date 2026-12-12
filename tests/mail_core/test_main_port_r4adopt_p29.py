@@ -1,17 +1,18 @@
-"""A216: an invalid MAIL_CORE_PORT must fail as an argparse error
-(SystemExit with a usage message), not as a bare ValueError traceback
-from ``int()`` evaluated while the parser is being built. The env value
-and the ``--port`` flag share one validation callable.
+"""A216/t0242: port parsing is argparse-validated, and port 0 (the former
+desktop-sidecar handshake) is always rejected — no KKMAIL_SIDECAR_READY
+line is ever emitted in web-only runtime.
 """
 
 from __future__ import annotations
 
-import json
 import os
+import socket
 import subprocess
 import sys
-import threading
+import time
 from pathlib import Path
+from types import ModuleType
+
 import pytest
 
 from mail_core import __main__ as main_module
@@ -23,6 +24,13 @@ def _ensure_clean_config():
     reset_config()
     yield
     reset_config()
+
+
+def _install_fake_app(monkeypatch):
+    fake_app_module = ModuleType("mail_core.api.app")
+    fake_app_module.app = object()
+    monkeypatch.setitem(sys.modules, "mail_core.api.app", fake_app_module)
+    return fake_app_module
 
 
 def test_invalid_env_port_is_argparse_error(monkeypatch):
@@ -41,14 +49,9 @@ def test_invalid_cli_port_is_argparse_error(monkeypatch):
 
 def test_valid_env_port_still_parses(monkeypatch):
     monkeypatch.setenv("MAIL_CORE_PORT", "8123")
+    _install_fake_app(monkeypatch)
     captured = {}
 
-    import sys
-    from types import ModuleType
-
-    fake_app_module = ModuleType("mail_core.api.app")
-    fake_app_module.app = object()
-    monkeypatch.setitem(sys.modules, "mail_core.api.app", fake_app_module)
     import uvicorn
 
     monkeypatch.setattr(uvicorn, "run", lambda _app, **kwargs: captured.update(kwargs))
@@ -56,85 +59,60 @@ def test_valid_env_port_still_parses(monkeypatch):
     assert captured["port"] == 8123
 
 
-def test_sidecar_mode_binds_socket_and_outputs_ready(monkeypatch, capsys):
-    import json
-    import sys
-    from types import ModuleType
-    import uvicorn
-
+def test_port_zero_env_rejected_even_with_legacy_sidecar_flag(monkeypatch, capsys):
     monkeypatch.setenv("KKMAIL_SIDECAR", "1")
     monkeypatch.setenv("MAIL_CORE_PORT", "0")
-
-    fake_app_module = ModuleType("mail_core.api.app")
-    fake_app_module.app = object()
-    monkeypatch.setitem(sys.modules, "mail_core.api.app", fake_app_module)
-
-    captured = {}
-
-    class FakeServer:
-        def __init__(self, config):
-            self.config = config
-
-        def run(self, sockets=None):
-            captured["sockets"] = sockets
-            captured["port"] = self.config.port
-
-    monkeypatch.setattr(uvicorn, "Server", FakeServer)
-    main_module.main(["--skip-migrations", "--no-worker"])
-
-    out = capsys.readouterr().out
-    assert "KKMAIL_SIDECAR_READY:" in out
-    data = json.loads(out.split("KKMAIL_SIDECAR_READY:")[1].strip())
-    assert data["status"] == "ready"
-    assert data["host"] == "127.0.0.1"
-    assert isinstance(data["port"], int) and data["port"] > 0
-    assert captured["port"] == data["port"]
-    assert len(captured["sockets"]) == 1
+    with pytest.raises(SystemExit) as excinfo:
+        main_module.main(["--skip-migrations", "--no-worker"])
+    assert excinfo.value.code == 2
+    assert "KKMAIL_SIDECAR_READY" not in capsys.readouterr().out
 
 
-def test_port_0_outputs_ready_handshake(monkeypatch, capsys):
-    import json
-    import sys
-    from types import ModuleType
-    import uvicorn
-
+def test_port_zero_cli_rejected_without_sidecar_handshake(monkeypatch, capsys):
     monkeypatch.delenv("KKMAIL_SIDECAR", raising=False)
     monkeypatch.delenv("MAIL_CORE_PORT", raising=False)
+    with pytest.raises(SystemExit) as excinfo:
+        main_module.main(["--port", "0", "--skip-migrations", "--no-worker"])
+    assert excinfo.value.code == 2
+    assert "KKMAIL_SIDECAR_READY" not in capsys.readouterr().out
 
-    fake_app_module = ModuleType("mail_core.api.app")
-    fake_app_module.app = object()
-    monkeypatch.setitem(sys.modules, "mail_core.api.app", fake_app_module)
 
+def test_valid_port_runs_web_server_without_sidecar_handshake(monkeypatch, capsys):
+    monkeypatch.delenv("KKMAIL_SIDECAR", raising=False)
+    _install_fake_app(monkeypatch)
     captured = {}
 
-    class FakeServer:
-        def __init__(self, config):
-            self.config = config
+    import uvicorn
 
-        def run(self, sockets=None):
-            captured["sockets"] = sockets
-            captured["port"] = self.config.port
+    def fake_run(_app, **kwargs):
+        captured.update(kwargs)
+        captured["app"] = _app
 
-    monkeypatch.setattr(uvicorn, "Server", FakeServer)
-    main_module.main(["--port", "0", "--skip-migrations", "--no-worker"])
-
-    out = capsys.readouterr().out
-    assert "KKMAIL_SIDECAR_READY:" in out
-    data = json.loads(out.split("KKMAIL_SIDECAR_READY:")[1].strip())
-    assert data["status"] == "ready"
-    assert data["host"] == "127.0.0.1"
-    assert isinstance(data["port"], int) and data["port"] > 0
-    assert captured["port"] == data["port"]
-    assert len(captured["sockets"]) == 1
+    monkeypatch.setattr(uvicorn, "run", fake_run)
+    main_module.main(["--skip-migrations", "--no-worker", "--port", "8124"])
+    assert captured["port"] == 8124
+    assert "KKMAIL_SIDECAR_READY" not in capsys.readouterr().out
 
 
-def test_real_subprocess_port_0_sidecar_startup():
+def test_real_subprocess_web_startup_binds_fixed_port():
+    # Replaces the former port-0 sidecar subprocess test: the web server
+    # must start through plain uvicorn on its fixed port and never emit
+    # the KKMAIL_SIDECAR_READY handshake. Without a database the app
+    # lifespan fails after startup begins, so the assertion targets the
+    # uvicorn startup lines rather than a successful HTTP bind.
+    import threading
+
     repo_root = Path(__file__).resolve().parent.parent.parent
     src_dir = str(repo_root / "src")
 
-    env = os.environ.copy()
-    env["KKMAIL_SIDECAR"] = "1"
-    env["MAIL_CORE_PORT"] = "0"
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+
+    env = dict(os.environ)
+    env.pop("KKMAIL_SIDECAR", None)
+    env["MAIL_CORE_PORT"] = str(port)
     env["PYTHONPATH"] = f"{src_dir}:{env.get('PYTHONPATH', '')}".rstrip(":")
 
     proc = subprocess.Popen(
@@ -142,29 +120,34 @@ def test_real_subprocess_port_0_sidecar_startup():
         cwd=str(repo_root),
         env=env,
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         text=True,
     )
+    lines: list[str] = []
+
+    def drain():
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            lines.append(line)
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
     try:
-        line_box = {}
-
-        def read_line():
-            line_box["line"] = proc.stdout.readline()
-
-        reader = threading.Thread(target=read_line, daemon=True)
-        reader.start()
-        reader.join(timeout=15)
-        first_line = line_box.get("line", "")
-        assert "KKMAIL_SIDECAR_READY:" in first_line
-        data = json.loads(first_line.split("KKMAIL_SIDECAR_READY:")[1].strip())
-        assert data.get("status") == "ready"
-        port = data.get("port")
-        assert isinstance(port, int) and port > 0
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if any("Started server process" in line for line in lines):
+                break
+            if proc.poll() is not None and not reader.is_alive():
+                break
+            time.sleep(0.2)
+        assert any("Started server process" in line for line in lines), lines
+        assert not any("KKMAIL_SIDECAR_READY" in line for line in lines)
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        reader.join(timeout=5)

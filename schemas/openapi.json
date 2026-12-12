@@ -1862,10 +1862,7 @@
             "title": "Redirect Uri"
           },
           "runtime_mode": {
-            "enum": [
-              "desktop",
-              "web"
-            ],
+            "const": "web",
             "title": "Runtime Mode",
             "type": "string"
           }

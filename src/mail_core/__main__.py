@@ -1,10 +1,8 @@
 """``python -m mail_core`` — run migrations, API, and an embedded worker thread."""
 from __future__ import annotations
 import argparse
-import json
 import logging
 import os
-import socket
 import threading
 log = logging.getLogger('mail_core.main')
 
@@ -25,17 +23,14 @@ def run_migrations(*, check_only: bool=False) -> None:
     db_url = cfg.get_main_option('sqlalchemy.url') or database_url()
     baseline.execute_migration(db_url, mode=baseline.MigrationMode.CHECK_ONLY if check_only else baseline.MigrationMode.WRITE, policy=baseline.STARTUP_POLICY)
 
-def _sidecar_address_family(host: str) -> int:
-    try:
-        return socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)[0][0]
-    except socket.gaierror:
-        return socket.AF_INET
-
 def _port_value(raw: str) -> int:
     try:
-        return int(raw)
+        value = int(raw)
     except (TypeError, ValueError):
         raise argparse.ArgumentTypeError(f'invalid port value: {raw!r}') from None
+    if not 1 <= value <= 65535:
+        raise argparse.ArgumentTypeError(f'invalid port value: {raw!r} (must be between 1 and 65535)')
+    return value
 
 def _run_label_backfill(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     import uuid
@@ -72,7 +67,6 @@ def _run_label_backfill(args: argparse.Namespace, parser: argparse.ArgumentParse
 
 def main(argv: list[str] | None=None) -> int | None:
     from mail_core.config import ConfigError, get_config, reset_config
-    from mail_core.config.loader import is_sidecar_enabled
     parser = argparse.ArgumentParser(prog='python -m mail_core')
     try:
         default_port = _port_value(os.environ.get('MAIL_CORE_PORT') or '8000')
@@ -106,9 +100,6 @@ def main(argv: list[str] | None=None) -> int | None:
         get_config()
     except ConfigError as exc:
         parser.error(str(exc))
-    is_sidecar = is_sidecar_enabled() or args.port == 0
-    if is_sidecar:
-        os.environ['KKMAIL_SIDECAR'] = '1'
     reset_config()
     from mail_core.logging_config import configure_logging
     configure_logging(service_name='mail-core')
@@ -126,23 +117,6 @@ def main(argv: list[str] | None=None) -> int | None:
         threading.Thread(target=worker_main.run, name='mail-core-worker', daemon=True).start()
     import uvicorn
     from mail_core.api.app import app
-    if is_sidecar:
-        sock = socket.socket(_sidecar_address_family(args.host), socket.SOCK_STREAM)
-        sock.bind((args.host, args.port))
-        sock.listen(128)
-        bound_port = sock.getsockname()[1]
-        os.environ['MAIL_CORE_PORT'] = str(bound_port)
-        print(f"KKMAIL_SIDECAR_READY:{json.dumps({'status': 'ready', 'port': bound_port, 'host': args.host})}", flush=True)
-        config = uvicorn.Config(app, host=args.host, port=bound_port, log_level='info', proxy_headers=False)
-        server = uvicorn.Server(config)
-        try:
-            server.run(sockets=[sock])
-        finally:
-            try:
-                sock.close()
-            except Exception:
-                pass
-    else:
-        uvicorn.run(app, host=args.host, port=args.port, log_level='info', proxy_headers=False)
+    uvicorn.run(app, host=args.host, port=args.port, log_level='info', proxy_headers=False)
 if __name__ == '__main__':
     main()

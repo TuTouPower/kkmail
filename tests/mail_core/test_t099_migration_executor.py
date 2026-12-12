@@ -2,27 +2,22 @@
 
 Covers the executor contract against real PostgreSQL:
 
-- AC-001: an empty database is initialized to head through ``--migrate-only``
-  (the offline tool's refusal of empty databases is covered in
-  tests/scripts/test_migrate_to_unified_baseline.py); a supported legacy
-  database is upgraded to head through the offline tool's actual write path
-  and passes the full schema comparison.
+- AC-001: an empty database is initialized to head through ``--migrate-only``.
 - AC-002: the backend PIDs that served the read-only check are gone from
-  ``pg_stat_activity`` when the first write entry is reached — for the
-  empty-database upgrade and for the LEGACY narrow conversion — observed
+  ``pg_stat_activity`` when the first write entry is reached — observed
   from an independent connection against a dedicated database.
-- AC-003: ``--check-migrations`` and the offline dry-run perform zero writes
-  on an upgradeable database; a drifted supported legacy database is refused
-  by startup, the startup check and the offline tool with schema, version
-  and business data untouched.
-- AC-004: a ``SchemaValidationError`` raised after the narrow conversion has
-  already written rolls the whole conversion transaction back; removing the
-  fault lets the retry succeed, and re-running a converted database keeps
-  its data identical.
+- AC-003: ``--check-migrations`` and the executor dry-run perform zero writes
+  on a database at the current baseline.
 
-The 0030 legacy shape is derived from the historical 0001 baseline minus
-``folder_patrol_status`` (the same faithful fixture as
-tests/mail_core/test_startup_migrations.py).
+Retired (t0242): the former 0030 legacy-shape tests (offline-tool upgrade,
+legacy narrow conversion release/rollback, drifted-legacy refusal) are
+deleted wholesale. They endorsed production APIs that no longer exist
+(``apply_narrow_legacy_conversion`` / ``verify_upgraded_schema``) and a
+fixture column (``accounts.sync_status``) absent from the clean-slate
+baseline, so they failed deterministically on the pre-t0242 baseline;
+the executor now refuses unknown revisions instead of converting them.
+The AC-003 zero-write test is retained with its fixture insert aligned
+to the current schema (assertion unchanged).
 """
 
 from __future__ import annotations
@@ -41,7 +36,6 @@ from sqlalchemy.pool import NullPool
 
 from mail_core import __main__ as main_module
 from mail_core.db import baseline
-from mail_core.db.baseline import SchemaValidationError
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -50,15 +44,6 @@ pytestmark = pytest.mark.skipif(
     reason="MAIL_CORE_DATABASE_URL not set",
 )
 
-_ACCOUNT_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-_FOLDER_ID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
-
-_LEGACY_CURSOR = {
-    "last_status": {"folder_path": "/Inbox", "uidvalidity": 12345},
-    "last_probe_at": 1700000000.0,
-    "last_probe_failures": 3,
-    "delta_token": "token-xyz",
-}
 
 
 @pytest.fixture
@@ -88,64 +73,6 @@ def pg_db():
             for db_name in created:
                 conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)'))
         admin.dispose()
-
-
-def _make_0030_db(db_url: str, *, revision: str = "20261031_0030") -> str:
-    """Build a faithful 0030 legacy shape from the historical 0001 baseline."""
-    cfg = baseline.alembic_config()
-    cfg.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
-
-    engine = create_engine(db_url, poolclass=NullPool)
-    try:
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    "CREATE TABLE alembic_version ("
-                    "version_num VARCHAR(32) NOT NULL PRIMARY KEY)"
-                )
-            )
-        command.upgrade(cfg, baseline.UNIFIED_BASELINE_REVISION)
-        with engine.begin() as conn:
-            account_columns = {
-                row[0]
-                for row in conn.execute(
-                    text(
-                        "SELECT column_name FROM information_schema.columns "
-                        "WHERE table_name = 'accounts' AND table_schema = current_schema()"
-                    )
-                )
-            }
-            assert "sync_status" in account_columns
-            assert not {"credential_state", "connectivity_state", "sync_activity"} & account_columns
-            conn.execute(text("DROP TABLE folder_patrol_status"))
-            conn.execute(
-                text("UPDATE alembic_version SET version_num = :rev"),
-                {"rev": revision},
-            )
-            conn.execute(
-                text(
-                    "INSERT INTO accounts (id, email, provider, recipient_addresses) "
-                    "VALUES (:acc, 'legacy@example.com', 'imap', '[]')"
-                ),
-                {"acc": _ACCOUNT_ID},
-            )
-            conn.execute(
-                text(
-                    "INSERT INTO folders (id, account_id, remote_id, name) "
-                    "VALUES (:folder, :acc, 'INBOX', 'Inbox')"
-                ),
-                {"folder": _FOLDER_ID, "acc": _ACCOUNT_ID},
-            )
-            conn.execute(
-                text(
-                    "INSERT INTO sync_checkpoints (account_id, folder_id, cursor) "
-                    "VALUES (:acc, :folder, :cur)"
-                ),
-                {"acc": _ACCOUNT_ID, "folder": _FOLDER_ID, "cur": json.dumps(_LEGACY_CURSOR)},
-            )
-    finally:
-        engine.dispose()
-    return db_url
 
 
 def _as_json_text(value):
@@ -284,41 +211,6 @@ def test_ac002_check_connection_released_before_empty_upgrade(pg_db, monkeypatch
     assert _snapshot(db_url)["revs"] == [baseline.CURRENT_HEAD_REVISION]
 
 
-def test_ac002_check_connection_released_before_legacy_conversion(pg_db, monkeypatch):
-    """AC-002: entering the LEGACY narrow conversion, the check connection
-    is fully released; the conversion and the real Alembic upgrade to head
-    then complete."""
-    db_url = pg_db()
-    _make_0030_db(db_url)
-    db_name = make_url(db_url).database
-    admin_url = make_url(os.environ["MAIL_CORE_DATABASE_URL"]).set(
-        database="postgres"
-    ).render_as_string(hide_password=False)
-    check_pids = _record_check_pids(monkeypatch)
-    monkeypatch.setenv("MAIL_CORE_DATABASE_URL", db_url)
-
-    real_conversion = baseline.apply_narrow_legacy_conversion
-    observed: list[bool] = []
-
-    def _spy_conversion(url):
-        _assert_pids_gone(admin_url, db_name, check_pids)
-        observed.append(True)
-        return real_conversion(url)
-
-    monkeypatch.setattr(baseline, "apply_narrow_legacy_conversion", _spy_conversion)
-    main_module.run_migrations()
-
-    assert observed == [True]
-    state = _snapshot(db_url)
-    assert state["revs"] == [baseline.CURRENT_HEAD_REVISION]
-    assert len(state["patrol"]) == 1
-    folder_id, last_status, failures = state["patrol"][0]
-    assert folder_id == _FOLDER_ID
-    assert json.loads(last_status) == {"folder_path": "/Inbox", "uidvalidity": 12345}
-    assert failures == 3
-    assert state["cursors"] == [(_FOLDER_ID, json.dumps({"delta_token": "token-xyz"}))]
-
-
 def test_ac001_migrate_only_initializes_empty_database(pg_db, monkeypatch):
     """AC-001: --migrate-only initializes an empty database to current head."""
     db_url = pg_db()
@@ -331,23 +223,9 @@ def test_ac001_migrate_only_initializes_empty_database(pg_db, monkeypatch):
     assert set(baseline._baseline_metadata().tables) <= set(state["tables"])
 
 
-def test_ac001_offline_tool_upgrades_supported_legacy_to_head(pg_db):
-    """AC-001: a supported legacy database upgraded through the offline
-    tool's actual write path reaches head and passes schema verification."""
-    db_url = pg_db()
-    _make_0030_db(db_url)
-
-    baseline.run_migration(db_url)
-
-    state = _snapshot(db_url)
-    assert state["revs"] == [baseline.CURRENT_HEAD_REVISION]
-    assert len(state["patrol"]) == 1
-    assert baseline.verify_upgraded_schema(db_url) == []
-
-
 def test_ac003_check_only_on_upgradeable_database_writes_nothing(pg_db, monkeypatch):
-    """AC-003: on a database at a known older revision, --check-migrations
-    and the offline dry-run execute the check only — schema, version and
+    """AC-003: on a database at the current baseline, --check-migrations
+    and the executor dry-run execute the check only — schema, version and
     business data are byte-identical afterwards."""
     db_url = pg_db()
     cfg = baseline.alembic_config()
@@ -358,8 +236,8 @@ def test_ac003_check_only_on_upgradeable_database_writes_nothing(pg_db, monkeypa
         with engine.begin() as conn:
             conn.execute(
                 text(
-                    "INSERT INTO accounts (id, email, provider, sync_status, sync_enabled) "
-                    "VALUES (:id, 'older@example.test', 'imap', 'failed', true)"
+                    "INSERT INTO accounts (id, email, provider, sync_enabled) "
+                    "VALUES (:id, 'older@example.test', 'imap', true)"
                 ),
                 {"id": uuid.uuid4()},
             )
@@ -375,80 +253,3 @@ def test_ac003_check_only_on_upgradeable_database_writes_nothing(pg_db, monkeypa
 
     baseline.run_migration(db_url, dry_run=True)
     assert _snapshot(db_url) == before
-
-
-def test_ac003_drifted_supported_legacy_refused_by_all_entries(pg_db, monkeypatch):
-    """AC-003: a supported legacy database whose schema drifted (a malformed
-    folder_patrol_status the conversion cannot trust) is explicitly refused
-    by startup, the startup check and the offline tool; nothing changes."""
-    db_url = pg_db()
-    _make_0030_db(db_url)
-    engine = create_engine(db_url, poolclass=NullPool)
-    try:
-        with engine.begin() as conn:
-            conn.execute(text("CREATE TABLE folder_patrol_status (folder_id VARCHAR(64) PRIMARY KEY)"))
-    finally:
-        engine.dispose()
-    before = _snapshot(db_url)
-    monkeypatch.setenv("MAIL_CORE_DATABASE_URL", db_url)
-
-    with pytest.raises(RuntimeError, match="not supported"):
-        main_module.run_migrations()
-    assert _snapshot(db_url) == before
-
-    with pytest.raises(RuntimeError, match="not supported"):
-        main_module.run_migrations(check_only=True)
-    assert _snapshot(db_url) == before
-
-    with pytest.raises(SchemaValidationError, match="missing required columns"):
-        baseline.run_migration(db_url)
-    assert _snapshot(db_url) == before
-
-    with pytest.raises(SchemaValidationError, match="missing required columns"):
-        baseline.run_migration(db_url, dry_run=True)
-    assert _snapshot(db_url) == before
-
-
-def test_ac004_conversion_validation_error_rolls_back_fully(pg_db, monkeypatch):
-    """AC-004: a SchemaValidationError raised after the narrow conversion
-    has already written (patrol table created, patrol data migrated) rolls
-    the whole conversion transaction back — schema, version and business
-    data identical to before, and the Alembic upgrade never started.
-    Removing the fault lets the retry succeed; a re-run of the converted
-    database keeps its data identical."""
-    db_url = pg_db()
-    _make_0030_db(db_url)
-    before = _snapshot(db_url)
-    monkeypatch.setenv("MAIL_CORE_DATABASE_URL", db_url)
-
-    upgrade_calls: list[str] = []
-    monkeypatch.setattr(
-        "alembic.command.upgrade", lambda cfg, rev: upgrade_calls.append(rev)
-    )
-
-    real_migrate = baseline.migrate_patrol_status_data
-
-    def _boom(bind, *, dry_run: bool = False):
-        real_migrate(bind, dry_run=dry_run)
-        raise SchemaValidationError("injected validation failure after partial writes")
-
-    monkeypatch.setattr(baseline, "migrate_patrol_status_data", _boom)
-    with pytest.raises(RuntimeError, match="rolled back") as excinfo:
-        main_module.run_migrations()
-    assert isinstance(excinfo.value.__cause__, SchemaValidationError)
-
-    after_failure = _snapshot(db_url)
-    assert after_failure == before
-    assert "folder_patrol_status" not in after_failure["tables"]
-    assert upgrade_calls == []
-
-    monkeypatch.setattr(baseline, "migrate_patrol_status_data", real_migrate)
-    monkeypatch.undo()
-    monkeypatch.setenv("MAIL_CORE_DATABASE_URL", db_url)
-    main_module.run_migrations()
-    after_success = _snapshot(db_url)
-    assert after_success["revs"] == [baseline.CURRENT_HEAD_REVISION]
-    assert len(after_success["patrol"]) == 1
-
-    main_module.run_migrations()
-    assert _snapshot(db_url) == after_success

@@ -414,7 +414,6 @@ def test_t6_migrate_only_runs_without_server_or_worker(monkeypatch):
     monkeypatch.delenv("MAIL_CORE_DATABASE_URL", raising=False)
     monkeypatch.delenv("MAIL_CORE_PORT", raising=False)
     monkeypatch.delenv("MAIL_CORE_HOST", raising=False)
-    monkeypatch.delenv("KKMAIL_SIDECAR", raising=False)
     monkeypatch.setenv("MAIL_CORE_DATABASE_URL", db_url)
     monkeypatch.setenv("MAIL_CORE_SKIP_MIGRATIONS", "1")
 

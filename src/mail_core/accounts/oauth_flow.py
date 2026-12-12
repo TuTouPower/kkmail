@@ -9,7 +9,7 @@ import secrets
 import time
 from typing import Any, Callable; from urllib.parse import urlencode, urlsplit
 import uuid
-from sqlalchemy import select; from sqlalchemy.orm import Session; from mail_core.config.loader import is_sidecar_enabled
+from sqlalchemy import select; from sqlalchemy.orm import Session
 from mail_core.security.credentials import CompositeCredentialStore, CredentialStore, DbCredentialStore, DictCredentialStore, credential_edit, get_credential_store, load_json_secret, save_json_secret
 from mail_core.db.session import get_session_factory; from mail_core.mail.domain.enums import CredentialState; from mail_core.mail.storage.models import Account, AccountGroup
 from mail_core.providers.oauth import default_urllib_token_post, urllib_json_request; from mail_core.security.auth import AuthPrincipal, get_session_epoch
@@ -73,10 +73,6 @@ def get_oauth_metadata(provider: str='microsoft') -> dict[str, Any]:
     if norm != 'microsoft':
         raise ValueError(f'不支持的 OAuth 供应商: {provider}')
     callback_path = f'/api/accounts/oauth/callback/{norm}'; microsoft_client_id = default_microsoft_client_id()
-    if is_sidecar_enabled():
-        port_raw = (os.environ.get('MAIL_CORE_PORT') or '18765').strip()
-        if not port_raw.isdigit() or not 1 <= int(port_raw) <= 65535: raise ValueError('桌面端本地服务端口无效')
-        return {'provider': norm, 'runtime_mode': 'desktop', 'default_client_type': 'public', 'redirect_uri': f'http://localhost:{int(port_raw)}{callback_path}', 'callback_path': callback_path, 'origin_configured': True, 'notice': None, 'microsoft_client_id': microsoft_client_id}
     raw_origin = (os.environ.get('MAIL_CORE_PUBLIC_ORIGIN') or '').strip()
     if not raw_origin:
         return {'provider': norm, 'runtime_mode': 'web', 'default_client_type': 'confidential', 'redirect_uri': None, 'callback_path': callback_path, 'origin_configured': False, 'notice': f'自托管网页部署需配置可信 HTTPS 公网 Origin（MAIL_CORE_PUBLIC_ORIGIN），固定回调路径为 {callback_path}', 'microsoft_client_id': microsoft_client_id}
@@ -113,10 +109,10 @@ def start_oauth_flow(principal: AuthPrincipal, *, provider: str='microsoft', int
     elif account_id is not None: raise ValueError('新增账户流程不能指定已有账户 ID')
     effective_client_type = 'public' if device else (client_type or '').strip() or str(saved_config.get('oauth_client_type') or '').strip() or str(meta['default_client_type'])
     if effective_client_type not in ('public', 'confidential') or (device and client_type == 'confidential'): raise ValueError('设备码登录需使用允许公共客户端流程的 Client ID；不使用 Client Secret')
-    if not device and effective_client_type != meta['default_client_type']: raise ValueError('微软浏览器登录需使用与运行环境匹配的应用：网页选择 Web 机密客户端，Electron 选择公共客户端；设备码请选择设备码登录')
+    if not device and effective_client_type != meta['default_client_type']: raise ValueError('微软浏览器登录需使用与运行环境匹配的应用：网页选择 Web 机密客户端；设备码请选择设备码登录；粘贴重定向链接请使用简化授权流程')
     cid = (client_id or '').strip() or str(saved_creds.get('client_id') or '').strip()
     csecret = '' if device else (client_secret or '').strip() or (str(saved_creds.get('client_secret') or '').strip() if effective_client_type == 'confidential' else '')
-    missing = [name for condition, name in ((not cid, 'Client ID'), (not device and (effective_client_type == 'confidential' or meta['runtime_mode'] == 'web') and (not csecret), 'Client Secret'), (not device and (not meta['redirect_uri']), '可信回调地址 (MAIL_CORE_PUBLIC_ORIGIN)')) if condition]
+    missing = [name for condition, name in ((not cid, 'Client ID'), (not device and effective_client_type == 'confidential' and (not csecret), 'Client Secret'), (not device and (not meta['redirect_uri']), '可信回调地址 (MAIL_CORE_PUBLIC_ORIGIN)')) if condition]
     if missing: raise ValueError(f"缺少 OAuth 配置项：{'、'.join(missing)}。请补齐配置或打开凭据帮助查看步骤。")
     from mail_core.accounts.microsoft_oauth import resolve_tenant
     effective_tenant = resolve_tenant(tenant, saved_config, saved_creds)

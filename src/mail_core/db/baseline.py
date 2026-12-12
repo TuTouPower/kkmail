@@ -5,7 +5,7 @@ from contextlib import contextmanager; from dataclasses import dataclass; from e
 from typing import TYPE_CHECKING, Any, Iterator
 if TYPE_CHECKING: from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text; from sqlalchemy.engine import Connection, Engine, make_url
-LOG = logging.getLogger('migrate_to_unified_baseline'); UNIFIED_BASELINE_REVISION = '20261204_0001'; CURRENT_HEAD_REVISION = '20261204_0001'
+LOG = logging.getLogger('mail_core.db.baseline'); UNIFIED_BASELINE_REVISION = '20261204_0001'; CURRENT_HEAD_REVISION = '20261204_0001'
 CORE_CRITICAL_TABLES: frozenset[str] = frozenset({'accounts', 'folders', 'messages', 'sync_checkpoints', 'worker_jobs'})
 REMOVED_LEGACY_APP_SETTING_KEYS: tuple[str, ...] = ('translation_target_lang', 'translation_credential_ref')
 def purge_legacy_app_settings(bind: Engine | Connection) -> None:

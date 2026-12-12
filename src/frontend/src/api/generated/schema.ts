@@ -1389,9 +1389,9 @@ export interface components {
             redirect_uri?: string | null;
             /**
              * Runtime Mode
-             * @enum {string}
+             * @constant
              */
-            runtime_mode: "desktop" | "web";
+            runtime_mode: "web";
         };
         /** OAuthStartIn */
         OAuthStartIn: {

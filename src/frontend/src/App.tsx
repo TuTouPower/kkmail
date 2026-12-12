@@ -1,5 +1,4 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { PanelLeft } from 'lucide-react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { useMailStore } from './store/mailStore'
 import MessageList from './components/MessageList'
@@ -17,7 +16,6 @@ import { useIsWide } from './lib/viewport'
 import { workspaceGridColumns } from './lib/workspaceLayout'
 import { useMailCoreRealtime } from './hooks/useMailCoreRealtime'
 import { resolveTheme } from './lib/theme'
-import { getDesktopPlatform } from './lib/desktopShell'
 
 const Sidebar = lazy(() => import('./components/Sidebar'))
 const MessageReader = lazy(() => import('./components/MessageReader'))
@@ -34,8 +32,6 @@ function App() {
   const view = useMailStore((s) => s.view)
   const selectedKey = useMailStore((s) => s.selectedKey)
   const listFilter = useMailStore((s) => s.listFilter)
-  const toggleSidebar = useMailStore((s) => s.toggleSidebar)
-  const toggleMobileSidebar = useMailStore((s) => s.toggleMobileSidebar)
   const sidebarWidth = useMailStore((s) => s.sidebarWidth)
   const listWidth = useMailStore((s) => s.listWidth)
   const setSidebarWidth = useMailStore((s) => s.setSidebarWidth)
@@ -64,10 +60,6 @@ function App() {
 
   const wide = useIsWide()
   const drawerOpen = mobileSidebarOpen && !wide
-  const isMacDesktop = getDesktopPlatform() === 'darwin'
-  const macLoginDragRegion = isMacDesktop ? (
-    <div className="mac-login-drag-region" data-testid="mac-login-drag-region" aria-hidden="true" />
-  ) : null
   const sidebarToggleRef = useRef<HTMLButtonElement | null>(null)
   const drawerWasOpen = useRef(false)
 
@@ -149,7 +141,6 @@ function App() {
   if (authed === null) {
     return (
       <MotionConfig reducedMotion="user">
-        {macLoginDragRegion}
         <div className="session-gate-screen">
           <div className="session-gate-card">
             {sessionCheckFailed ? (
@@ -179,7 +170,6 @@ function App() {
   if (!authed) {
     return (
       <MotionConfig reducedMotion="user">
-        {macLoginDragRegion}
         <LoginPage
           onSuccess={() => {
             setAuthed(true)
@@ -207,30 +197,12 @@ function App() {
     <MotionConfig reducedMotion="user">
       <div
         ref={appRef}
-        className={['app', isMacDesktop ? 'mac-desktop-shell' : '', drawerOpen ? 'sidebar-open' : '']
+        className={['app', drawerOpen ? 'sidebar-open' : '']
           .filter(Boolean)
           .join(' ')}
         data-mobile-view={mobileView}
         style={{ ['--sidebar-w' as string]: `${sidebarWidth}px`, ['--list-w' as string]: `${listWidth}px` }}
       >
-        {isMacDesktop && (
-          <div className="mac-titlebar-controls" data-testid="mac-titlebar-controls">
-            <div className="mac-titlebar-drag-region" aria-hidden="true" />
-            <button
-              ref={sidebarToggleRef}
-              data-ui="ML01"
-              data-testid="sidebar-toggle"
-              className="mac-titlebar-sidebar-toggle"
-              type="button"
-              title={wide ? (sidebarCollapsed ? '展开侧栏' : '收起侧栏') : mobileSidebarOpen ? '关闭导航' : '打开导航'}
-              aria-label={wide ? (sidebarCollapsed ? '展开侧栏' : '收起侧栏') : mobileSidebarOpen ? '关闭导航' : '打开导航'}
-              aria-expanded={wide ? !sidebarCollapsed : mobileSidebarOpen}
-              onClick={wide ? toggleSidebar : toggleMobileSidebar}
-            >
-              <PanelLeft size={16} />
-            </button>
-          </div>
-        )}
         <div
           ref={workspaceRef}
           className="workspace"

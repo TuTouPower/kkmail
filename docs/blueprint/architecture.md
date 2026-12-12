@@ -6,12 +6,10 @@ kkmail 是基于 `mail-core` 的自托管多账号邮件客户端，采用前后
 
 1. **后端核心 (`src/mail_core/`)**：
     - **框架与职责**：FastAPI + SQLAlchemy 2.0 (`psycopg`) + Alembic，提供统一 REST API、事务性 Outbox 实时分发、多协议邮件增量同步引擎与后台工作进程 (Worker)。SQLAlchemy Session 在 `before_commit` 对写入 `OutboxEvent` 的事务向 `mail_core_outbox` 发送单次 `NOTIFY`，对新增立即可执行 `WorkerJob` 的事务向 `mail_core_jobs` 发送单次 `NOTIFY`。
-    - **进程与编排模型**：单机自托管默认采用单进程嵌入式（`docker-compose.embedded.yml`，API 与内嵌 Worker 同进程，先执行迁移后对外服务）；多机或高吞吐场景可选分布式扩展（`docker-compose.mail-core.yml --profile distributed`，独立 `migrate`、`api`、`worker` 容器）；两种形态互斥并共享同一 PostgreSQL 与 Blob 数据卷。
+    - **进程与编排模型**：唯一单机单进程容器拓扑（`docker-compose.embedded.yml`，API 与内嵌 Worker 同进程，先执行迁移后对外服务，PostgreSQL 与 Blob 各一个共享数据卷）；`backup` 仅为维护 profile 下的一次性服务（与 `app` 同镜像、只读 Blob 卷），不构成第二种运行拓扑。分布式多容器栈与 Electron 桌面端已于 t0242 永久移除。
     - **单一并发预算**：DB 连接池（默认 `4 + 4`）、IMAP IDLE 配额（默认 `8`）与 Worker 执行槽位（默认 `total_slots = 8`，前台保留起点 `background_start_slot = 2`）均由 `mail_core/runtime_budget.py` 单一来源派生，使单进程最坏连接峰值（`24`）稳妥落在 Compose PostgreSQL `max_connections = 40` 内。Worker 内置 `JobWakeListener` 即时唤醒、同账号租约任务认领互斥、全局心跳续期、停机优雅结算与主循环看门狗超时自退机制。
 2. **前端界面 (`src/frontend/`)**：
-    - **技术栈与壳层**：React 19 + TypeScript + Vite + TanStack React Query + Zustand，由 `mail-core` 同源托管。采用三栏响应式工作区（侧栏导航、游标深翻页邮件列表、安全沙箱阅读器），通过 `/api/events` SSE 流式同步状态。阅读器在无脚本 `srcDoc` `iframe` 内渲染净化后的 HTML 正文，支持深色模式智能滤镜反转与单信原色切换（`MR11`）、服务端图片安全代理与浏览器优先/服务端回退的正文翻译。详细交互契约见 [`docs/specs/inbox_ui_and_search.md`](../specs/inbox_ui_and_search.md)。
-3. **桌面集成 (`src/desktop/`)**：
-    - **生命周期与隔离**：Electron 主进程负责启动仅绑定回环地址的本地 PostgreSQL 16 实例与 `mail_core` sidecar（动态端口 `0` 握手），在 `userData/desktop.log` 维护轮转日志，并通过 `hardening.js` 实施会话级 CSP、禁 `webview` 与仅限顶层主框架同源页面的 `clipboard-sanitized-write` 最小剪贴板授权。详见 [`docs/guides/desktop.md`](../guides/desktop.md) 与 [`src/desktop/README.md`](../../src/desktop/README.md)。
+    - **技术栈与壳层**：React 19 + TypeScript + Vite + TanStack React Query + Zustand，由 `mail-core` 同源托管。采用三栏响应式工作区（侧栏导航、游标深翻页邮件列表、安全沙箱阅读器），通过 `/api/events` SSE 流式同步状态。阅读器在无脚本 `srcDoc` `iframe` 内渲染净化后的 HTML 正文，支持深色模式智能滤镜反转与单信原色切换（`MR11`）、服务端图片安全代理与浏览器优先/服务端回退的正文翻译。详细交互契约见 [`docs/specs/inbox_ui_and_search.md`](../specs/inbox_ui_and_search.md)。前端仅运行于浏览器，不存在桌面外壳探测、原生标题栏或窗口拖拽区逻辑。
 
 ## 模块分层与核心数据流
 

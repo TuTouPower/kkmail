@@ -15,7 +15,7 @@ log = logging.getLogger('mail_core.api.oauth_routes')
 def prevent_oauth_cache(response: Response) -> None: response.headers['Cache-Control'] = 'no-store'; response.headers['Referrer-Policy'] = 'no-referrer'
 router = APIRouter(tags=['accounts-oauth'], dependencies=[Depends(prevent_oauth_cache)])
 class OAuthMetadataOut(BaseModel):
-    provider: str; runtime_mode: Literal['desktop', 'web']; default_client_type: Literal['public', 'confidential']; redirect_uri: str | None = None; callback_path: str
+    provider: str; runtime_mode: Literal['web']; default_client_type: Literal['public', 'confidential']; redirect_uri: str | None = None; callback_path: str
     origin_configured: bool; notice: str | None = None; microsoft_client_id: str | None = None
 class OAuthStartIn(BaseModel):
     provider: str = Field(default='microsoft', max_length=32); intent: Literal['create', 'reauthorize'] = 'create'; account_id: UUID | None = None

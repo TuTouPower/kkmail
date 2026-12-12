@@ -110,7 +110,6 @@ def _clean_worker_env(monkeypatch, tmp_path):
         "MAIL_CORE_LIVENESS_STAMP",
         "MAIL_CORE_DATA_DIR",
         "MAIL_CORE_REQUIRE_WORKER_READY",
-        "KKMAIL_SIDECAR",
     ):
         monkeypatch.delenv(name, raising=False)
     default_stamp = tmp_path / "default" / "worker-liveness.json"

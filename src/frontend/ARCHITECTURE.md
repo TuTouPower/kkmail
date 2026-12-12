@@ -1,6 +1,6 @@
 # 前端架构规范 (kkmail SPA)
 
-kkmail 的 React + TypeScript + Vite 单页应用架构。由后端 mail-core 在同源路径（`/`）下托管提供，或由 Electron 桌面主进程加载。
+kkmail 的 React + TypeScript + Vite 单页应用架构。由后端 mail-core 在同源路径（`/`）下托管提供，通过浏览器访问（不存在桌面外壳加载路径）。
 
 ## 架构原则
 

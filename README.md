@@ -1,6 +1,6 @@
 # kkmail
 
-基于 mail-core 的现代化自托管多账号邮件客户端。后端为 FastAPI + PostgreSQL + Worker，前端为 React SPA（同源托管），桌面版基于 Electron 调度本地嵌入式后端。
+基于 mail-core 的现代化自托管多账号邮件客户端。后端为 FastAPI + PostgreSQL + Worker，前端为 React SPA（同源托管），唯一交付形态为单机单进程 Docker 容器并通过浏览器访问。
 
 - 代码仓库：https://github.com/TuTouPower/kkmail
 - 规范框架：采用 `repo_template` 自动化工作流与 Blueprint 契约体系
@@ -42,7 +42,6 @@ python3 -m mail_core --data-dir ./.kkmail-data
 |**部署指南**|[docs/guides/deployment.md](docs/guides/deployment.md)|Docker Compose 自托管与多环境配置手册|
 |**故障排查手册**|[docs/guides/troubleshooting.md](docs/guides/troubleshooting.md)|数据库改密、常见连接与运行故障解决|
 |**升级与备份**|[docs/guides/upgrade.md](docs/guides/upgrade.md)|数据备份、加密还原与数据库迁移操作|
-|**桌面端指南**|[docs/guides/desktop.md](docs/guides/desktop.md)|Electron 架构与跨平台 PostgreSQL 依赖|
 |**安全配置指南**|[docs/guides/security.md](docs/guides/security.md)|会话吊销、反向代理受信与请求限速说明|
 |**版本发布说明**|[docs/guides/release.md](docs/guides/release.md)|标签发布与产物验证指南|
 |**接口数据契约**|[schemas/openapi.json](schemas/openapi.json)|统一 OpenAPI 3.1 机器可读接口契约|

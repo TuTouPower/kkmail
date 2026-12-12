@@ -115,11 +115,3 @@ def test_operator_managed_environment_refresh_caches_access_and_rotated_refresh_
     assert len(calls) == 2
     assert calls[1]['refresh_token'] == 'rotated-1'
     assert json.loads(EnvCredentialStore().get_secret('env:TEST_PROVIDER_ENV')) == {'client_id': 'id', 'refresh_token': 'r'}
-
-
-@pytest.mark.parametrize('email,host', [('legacy@outlook.com', 'imap.example.test'), ('legacy@example.test', 'outlook.office365.com'), ('legacy@example.test', '')])
-def test_legacy_import_does_not_create_microsoft_imap_defaults(email, host):
-    from scripts.migrate_from_legacy_db import legacy_account_connection
-    row = {'id': 7, 'email': email, 'authorization_type': 'imap', 'refresh_token': '', 'imap_host': host, 'imap_port': 993}
-    with pytest.raises(ValueError):
-        legacy_account_connection(row)

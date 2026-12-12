@@ -61,7 +61,7 @@
     - 分组范围按每次请求数据库当前成员解析，空分组返回空结果与零统计，分组与账号/文件夹混用的歧义请求失败关闭；`sync_enabled=false` 账户排除在全局/分组聚合之外；
     - 读状态乐观更新严格依据邮件 DTO 携带的 `locations: [{folder_id, role}]` 逐目录增减已知统计（`null` 保持未知），禁止按当前视图名猜测；同一邮件状态写操作串行化并与批量「全部标记已读」互斥，本地写期间延后合并 SSE 失效。导航与读状态完整规格见 [`docs/specs/mail_account_navigation_and_read_state.md`](../specs/mail_account_navigation_and_read_state.md)。
 2. **侧栏、标题栏与设置工作区纪律**：
-    - 侧栏折叠在桌面端完全移出 DOM 与网格轨（0px），展开入口位于列表/设置标题左侧（macOS 桌面端紧邻原生交通灯且处于 `no-drag` 区）；`?shell=desktop` 等 URL 参数严禁授予桌面能力，Electron preload 是唯一桌面识别源；
+    - 侧栏折叠时完全移出 DOM 与网格轨（0px），展开入口恒位于列表/设置标题左侧；产品仅运行于浏览器，不存在桌面外壳、原生标题栏或平台探测逻辑，任何 URL 参数不得授予特殊运行态能力；
     - 账号图标偏好（`none` / `brand` / `initials`）按精确域名匹配离线渲染，严禁运行时向第三方请求头像资源；
     - 邮件列表采用 `IntersectionObserver` 触底自动加载，原手动加载按钮编号 `data-ui="ML14"` 永久废弃不复用；
     - 设置页草稿（通用时区/超时 vs 翻译服务）与操作反馈（账户、分组、`general`、`translation`、`allowedSenders`、`password`）按卡片严格隔离，保存或报错只作用于触发区域，后台刷新不得覆盖未保存草稿。
@@ -86,8 +86,8 @@
     - 账号健康由 `credential_state`、`connectivity_state`、`sync_activity` 三维正交维护，文件夹生命周期由 `kind`、`selectable`、`remote_state` 三轴正交维护，两层互不覆盖；
     - `WorkerJob.execution_origin`（`foreground` / `background`）必须在入队时显式声明并在重排/派生链自动继承，后台传输错误严禁污染账号 `connectivity_state` 或触发侧栏全局报警；
     - 故障域只由生产者通过 `StructuredFailure` 定型（按异常类型、受控阶段、HTTP 状态码与网络 `errno` 判定），消费者只读 `domain`，严禁对自由文本做关键字猜测，非网络 `OSError` 不计入传输健康；`redact()` 仅作用于不可信自由文本与凭据字段。同步与健康完整状态机见 [`docs/specs/mail_sync_and_storage.md`](../specs/mail_sync_and_storage.md)。
-3. **桌面复制与 MIME 解析错误可见性**：
-    - 桌面端仅允许受信任顶层页面（`appOrigin` 且 `isMainFrame === true`）触发 `clipboard-sanitized-write`，正文 `iframe` 无任何剪贴板权限，全局禁止 `clipboard-read`；前端统一经 `copyTextToClipboard` 执行复制，不可靠解析的收件人片段（`address === null`）不渲染复制入口；主进程日志写入 `userData/desktop.log`（ISO 8601 带时区时间戳，10MB 轮转保留 3 份）；
+3. **剪贴板复制与 MIME 解析错误可见性**：
+    - 前端统一经 `copyTextToClipboard` 使用浏览器剪贴板 API 执行复制，正文 `iframe` 沙箱不授予任何剪贴板权限；不可靠解析的收件人片段（`address === null`）不渲染复制入口；
     - 远端 MIME 拉取网络失败仅记入 `MessageArchiveState.last_error`，解析或严格解码失败必须保存原始 MIME 并记录脱敏 `MessageBody.parse_error`，阅读器在存在可读正文时将解析错误横幅与正文并存展示，切换邮件立即清空旧错误状态；正文渲染只用详情 `body`，禁止回退列表摘要。
 
 ## 八、 账户供应商、统一出站网关与单机运行时红线
@@ -101,7 +101,7 @@
 3. **单机并发预算、探针分离与提交耐久性**：
     - DB 连接池、IDLE 配额与 Worker 槽位默认值只由 `mail_core/runtime_budget.py` 一处定义，禁止跨模块重复硬编码；
     - 内嵌 Worker 启用态只由 `mail_core.config.loader.resolve_embedded_worker()` 裁决，存活戳路径与必需性只由 `mail_core.liveness` 解析；`/ready` 探针一律使用 Core Connection（`AUTOCOMMIT`），禁止打开 ORM Session，断开或失败时立即 `invalidate()` 就绪缓存；
-    - `docker-compose.embedded.yml` 与 `docker-compose.mail-core.yml` 固定容器名、宿主端口（`5433`/`37281`）与共享卷名，分布式 `api` 硬编码关闭内嵌 Worker 与自动迁移，杜绝同库双启 Worker；
+    - 唯一 `docker-compose.embedded.yml` 固定容器名、宿主端口（`5433`/`37281`）与共享卷名，`app` 服务硬编码启用内嵌 Worker 与自动迁移，杜绝同库双启 Worker；维护 profile 的 `backup` 服务仅一次性运行密封备份，不启动常驻计算进程；
     - 仅独立心跳等可丢弃状态允许异步提交，邮件、检查点、Outbox、同步结算与远端写回事务必须同步提交（禁止全局关闭 `synchronous_commit`）；同表同列同操作符类禁止重复建索引。
 
 ## 九、 正文翻译与界面简洁性约定
@@ -113,4 +113,4 @@
     - 翻译 API 密钥**仅限**在「设置 → 通用 → 翻译服务」密码框（`type="password"`）录入并写入 `CredentialStore`（`credential_secrets` 表固定键 `setting:translation_api_key`），严禁写入 `app_settings` 明文表或读取环境变量密钥，接口仅返回 `translation_api_key_configured` 布尔值且永不回显密钥。
 2. **远程图片提示条与全局界面文案纪律**：
     - 阅读器远程图片拦截横幅（`MR12`）固定呈现单行状态文本「远程图片已拦截」（`aria-label="远程图片已拦截"`，无悬停 `title` 属性）与「加载图片」分裂按钮（基于 `usePopover` 管理菜单开合、焦点恢复与外部点击收起），切换原文/译文不改变图片授权状态；
-    - 全局界面（设置页、账户弹窗、登录页、邮件列表、阅读器、错误边界、OAuth 回调落地页及桌面初始密码弹窗）统一使用自解释纯字段名与精简状态短语，「唤出快捷键」在行右侧直接展示键值，长篇供应商凭据获取步骤统一收归独立按需帮助弹窗。
+    - 全局界面（设置页、账户弹窗、登录页、邮件列表、阅读器、错误边界与 OAuth 回调落地页）统一使用自解释纯字段名与精简状态短语，「唤出快捷键」在行右侧直接展示键值，长篇供应商凭据获取步骤统一收归独立按需帮助弹窗。
