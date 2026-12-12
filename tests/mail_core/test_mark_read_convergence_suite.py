@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mail_core.sync.coordinator import get_coordinator_pool
 
 import os
 import uuid
@@ -15,15 +16,7 @@ from mail_core.mail.application.remote_ops import (
     mark_remote_operation,
 )
 from mail_core.mail.domain.enums import JobStatus, JobType, RemoteOperationStatus
-from mail_core.mail.storage.models import (
-    Account,
-    Folder,
-    FolderStats,
-    Message,
-    MessageLocation,
-    RemoteOperation,
-    WorkerJob,
-)
+from mail_core.mail.storage.models import Account, Folder, FolderStats, Message, MessageLocation, RemoteOperation
 from mail_core.providers.base import DeltaChange, DeltaPage, MetadataPage, RemoteMessageMeta
 from mail_core.sync.delta import apply_delta_page
 from mail_core.sync.jobs import claim_jobs, complete_job, enqueue_job
@@ -116,12 +109,7 @@ def test_ac001_multi_batch_mark_read_auto_convergence(monkeypatch):
 
         # CRITICAL ASSERTION: After job 1 completes, a follow-up job MUST be automatically PENDING!
         # (Without any manual secondary call to push)
-        followup_job = session.scalar(
-            select(WorkerJob)
-            .where(WorkerJob.account_id == acc.id)
-            .where(WorkerJob.status == JobStatus.PENDING.value)
-            .where(WorkerJob.dedupe_key == f"remote-op-push:{acc.id}")
-        )
+        followup_job = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'remote-op-push:{acc.id}' and t.status == JobStatus.PENDING.value and t.account_id == acc.id), None)
         assert followup_job is not None, "Follow-up job was swallowed by claimed job!"
 
         # Worker loop 2: Claim follow-up job

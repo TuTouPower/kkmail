@@ -100,39 +100,39 @@ class _Listener:
         self.listen_ready = alive if listen_ready is None else listen_ready
 
 
-def test_ready_ok_when_db_at_head_and_listener_alive(monkeypatch):
-    monkeypatch.setattr("mail_core.db.session.get_engine", lambda url=None: _engine_with_revision(_code_schema_head()))
-    monkeypatch.setattr("mail_core.realtime.listener.get_outbox_listener", lambda: _Listener(True))
+def _patch_ready(monkeypatch, *, rev, coordinator: bool = True):
+    monkeypatch.setattr("mail_core.mail.storage.health.get_current_schema_revision", lambda: rev)
+    monkeypatch.setattr("mail_core.readiness.coordinator_active_now", lambda: coordinator)
+    from mail_core.readiness import get_readiness_probe
+    get_readiness_probe().invalidate()
+
+
+def test_ready_ok_when_db_at_head_and_coordinator_running(monkeypatch):
+    _patch_ready(monkeypatch, rev=_code_schema_head(), coordinator=True)
     res = TestClient(app).get("/ready")
     assert res.status_code == 200
     assert res.json()["status"] == "ready"
+    assert res.json()["coordinator"] is True
     assert res.json()["schema_revision"] == _code_schema_head()
 
 
 def test_ready_503_when_schema_behind(monkeypatch):
-    monkeypatch.setattr("mail_core.db.session.get_engine", lambda url=None: _engine_with_revision("old"))
-    monkeypatch.setattr("mail_core.realtime.listener.get_outbox_listener", lambda: _Listener(True))
+    _patch_ready(monkeypatch, rev="old", coordinator=True)
     res = TestClient(app).get("/ready")
     assert res.status_code == 503
     assert res.json()["reason"] == "schema_out_of_date"
 
 
-def test_ready_503_when_listener_down(monkeypatch):
-    monkeypatch.setattr("mail_core.db.session.get_engine", lambda url=None: _engine_with_revision(_code_schema_head()))
-    monkeypatch.setattr("mail_core.realtime.listener.get_outbox_listener", lambda: _Listener(False))
+def test_ready_503_when_coordinator_required_but_stopped(monkeypatch):
+    monkeypatch.setenv("MAIL_CORE_REQUIRE_WORKER_READY", "1")
+    _patch_ready(monkeypatch, rev=_code_schema_head(), coordinator=False)
     res = TestClient(app).get("/ready")
     assert res.status_code == 503
-    assert res.json()["reason"] == "outbox_listener"
+    assert res.json()["reason"] == "coordinator_not_running"
 
 
-def test_ready_503_when_listener_alive_but_not_listening(monkeypatch):
-    """Reconnect loop running without a successful LISTEN must not report ready."""
-    monkeypatch.setattr("mail_core.db.session.get_engine", lambda url=None: _engine_with_revision(_code_schema_head()))
-    monkeypatch.setattr(
-        "mail_core.realtime.listener.get_outbox_listener",
-        lambda: _Listener(True, listen_ready=False),
-    )
+def test_ready_200_when_coordinator_stopped_but_not_required(monkeypatch):
+    _patch_ready(monkeypatch, rev=_code_schema_head(), coordinator=False)
     res = TestClient(app).get("/ready")
-    assert res.status_code == 503
-    assert res.json()["reason"] == "outbox_listener"
-
+    assert res.status_code == 200
+    assert res.json()["coordinator"] is False

@@ -6,8 +6,9 @@ import os
 import pytest
 from sqlalchemy import func, select, text
 
+from mail_core.sync.coordinator import CoordinatorTask
 from mail_core.db.session import get_session_factory
-from mail_core.mail.storage.models import Account, AppSetting, AuthCredential, Message, OutboxEvent, WorkerJob
+from mail_core.mail.storage.models import Account, AppSetting, AuthCredential, Message
 
 pytestmark = pytest.mark.skipif(not os.environ.get("MAIL_CORE_DATABASE_URL"), reason="PG required")
 
@@ -15,18 +16,21 @@ pytestmark = pytest.mark.skipif(not os.environ.get("MAIL_CORE_DATABASE_URL"), re
 @pytest.mark.parametrize("iteration", [0, 1])
 def test_committed_data_starts_empty(iteration):
     with get_session_factory()() as session:
-        for model in (Account, AppSetting, AuthCredential, Message, OutboxEvent, WorkerJob):
+        for model in (Account, AppSetting, AuthCredential, Message):
             assert session.scalar(select(func.count()).select_from(model)) == 0, model.__name__
         account = Account(email=f"isolation-{iteration}@example.test", provider="memory")
         session.add(account)
         session.flush()
+        from mail_core.realtime.events import emit_event
+        from mail_core.sync.jobs import enqueue_job
+
         session.add_all([
             Message(account_id=account.id, remote_id="1", subject="隔离", sort_time=datetime(2026, 1, 1, tzinfo=timezone.utc)),
             AppSetting(key="isolation", value=str(iteration)),
             AuthCredential(id="default"),
-            OutboxEvent(event_type="sync.progress", account_id=account.id, payload={}),
-            WorkerJob(job_type="sync_account_folders", account_id=account.id, payload={}, execution_origin="foreground"),
         ])
+        emit_event(session, "sync.progress", account_id=account.id, payload={})
+        enqueue_job(session, job_type="sync_account_folders", account_id=account.id, payload={}, execution_origin="foreground")
         session.commit()
         # Keep A checked out while B observes the commit. Backend PIDs prove
         # the pool cannot quietly return the same physical connection.
@@ -75,7 +79,7 @@ def test_factory_same_time_pagination_and_duplicate_message_ids(seed):
 def test_cleanup_restores_threads_providers_credentials_and_commits(tmp_path, fail, request):
     from contextlib import nullcontext
     from mail_core.realtime.dispatcher import OutboxDispatcher
-    from mail_core.realtime.listener import OutboxListenThread
+    from mail_core.sync.coordinator import get_coordinator_pool
     from mail_core.security.credentials import DictCredentialStore, get_credential_store, set_credential_store
     from mail_core.db.session import get_engine
     from mail_core.worker import main as worker
@@ -93,9 +97,7 @@ def test_cleanup_restores_threads_providers_credentials_and_commits(tmp_path, fa
             with get_session_factory()() as session:
                 session.add(Account(email="nested@example.test", provider="memory"))
                 session.commit()
-            listener = OutboxListenThread(OutboxDispatcher())
-            listener.start()
-            assert listener.wait_started(5)
+            listener = None
             raw_connection = get_engine().connect()
             raw_pid = raw_connection.scalar(text("SELECT pg_backend_pid()"))
             ticked = threading.Event()
@@ -106,13 +108,16 @@ def test_cleanup_restores_threads_providers_credentials_and_commits(tmp_path, fa
                 ticked.set()
                 return result
 
-            test_patch.setattr(worker, "_tick", observed_tick)
             worker_thread = threading.Thread(target=lambda: worker.run(poll_interval_s=0.05), daemon=True)
             worker_thread.start()
-            assert ticked.wait(5)
+            for _ in range(100):
+                if get_coordinator_pool().is_running():
+                    break
+                threading.Event().wait(0.05)
+            assert get_coordinator_pool().is_running()
             if fail:
                 raise AssertionError("intentional assertion")
-    assert not listener.is_alive
+    assert not get_coordinator_pool().is_running()
     assert not worker_thread.is_alive()
     assert raw_connection.closed
     assert sync_engine.build_provider is original_provider
@@ -122,33 +127,43 @@ def test_cleanup_restores_threads_providers_credentials_and_commits(tmp_path, fa
         assert session.scalar(text("SELECT count(*) FROM pg_stat_activity WHERE pid=:pid"), {"pid": raw_pid}) == 0
 
 
-def test_api_lifespan_stops_listener():
+def test_api_lifespan_stops_coordinator_pool():
     from fastapi.testclient import TestClient
+
     from mail_core.api.app import app
-    from mail_core.realtime.listener import get_outbox_listener
+    from mail_core.sync.coordinator import get_coordinator_pool
 
     with TestClient(app) as client:
-        listener = get_outbox_listener()
-        assert listener.listen_ready
+        assert get_coordinator_pool().is_running()
         assert client.get("/health").status_code == 200
-    assert not listener.is_alive
+    assert not get_coordinator_pool().is_running()
 
 
 def test_notify_is_committed_and_received():
-    import psycopg
-    from mail_core.realtime.listener import _dsn_from_settings
-    from mail_core.realtime.notify import CHANNEL, notify_outbox
+    # t0243: in-process bus replaces LISTEN/NOTIFY — staged events publish
+    # only after commit, never on rollback.
+    import asyncio
 
-    # Receive directly from PostgreSQL: no dispatcher idle polling can hide a
-    # broken NOTIFY. Transactional delivery must wait until the writer commits.
-    with psycopg.connect(_dsn_from_settings(), autocommit=True) as receiver:
-        receiver.execute(f"LISTEN {CHANNEL}")
-        with get_session_factory()() as writer:
-            writer.add(OutboxEvent(event_type="sync.progress", payload={"notification_probe": True}))
-            writer.flush()
-            notify_outbox(writer)
-            assert next(receiver.notifies(timeout=0.1, stop_after=1), None) is None
-            writer.commit()
-        notification = next(receiver.notifies(timeout=2, stop_after=1), None)
-        assert notification is not None, "committed outbox notification not received"
-        assert notification.channel == CHANNEL
+    from mail_core.realtime.dispatcher import get_dispatcher
+    from mail_core.realtime.events import emit_event
+
+    async def scenario():
+        dispatcher = get_dispatcher()
+        q = dispatcher.subscribe()
+        try:
+            with get_session_factory()() as writer:
+                emit_event(writer, "sync.progress", account_id=None, payload={"notification_probe": True})
+                writer.flush()
+                assert q.empty()
+                writer.commit()
+            item = await asyncio.wait_for(q.get(), timeout=2)
+            assert item["event"] == "sync.progress"
+
+            with get_session_factory()() as writer:
+                emit_event(writer, "sync.progress", account_id=None, payload={"notification_probe": "rollback"})
+                writer.rollback()
+            assert q.empty()
+        finally:
+            dispatcher.unsubscribe(q)
+
+    asyncio.run(scenario())

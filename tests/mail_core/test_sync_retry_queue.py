@@ -8,10 +8,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from sqlalchemy import select
 
+from mail_core.sync.coordinator import CoordinatorTask, get_coordinator_pool
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import JobStatus, JobType
 from mail_core.mail.application.queries import list_folder_stats_for_account
-from mail_core.mail.storage.models import Account, Folder, Message, MessageLocation, SyncCheckpoint, WorkerJob
+from mail_core.mail.storage.models import Account, Folder, Message, MessageLocation, SyncCheckpoint
 from mail_core.providers.base import RemoteFolder
 from mail_core.providers.http import CursorInvalidError
 from mail_core.sync.delta import sync_folder_delta
@@ -30,7 +31,7 @@ pytestmark_db = pytest.mark.skipif(
 
 
 def test_evaluate_result_completes_job_when_retry_is_already_scheduled():
-    job = WorkerJob(
+    job = CoordinatorTask(
         job_type=JobType.SYNC_FOLDER_DELTA.value,
         account_id=uuid.uuid4(),
         payload={"folder_id": str(uuid.uuid4())},
@@ -67,7 +68,7 @@ def test_evaluate_result_completes_job_when_retry_is_already_scheduled():
 
 
 def test_evaluate_result_still_fails_without_a_scheduled_followup():
-    job = WorkerJob(
+    job = CoordinatorTask(
         job_type=JobType.SYNC_FOLDER_DELTA.value,
         payload={"folder_id": str(uuid.uuid4())},
         status=JobStatus.CLAIMED.value,
@@ -119,7 +120,7 @@ def test_delta_provider_error_requeues_same_job_with_counted_failure(monkeypatch
     Session = get_session_factory()
     account_id, folder_id = _seed_folder(full_scan_complete=True)
     with Session() as session:
-        job = WorkerJob(
+        job = CoordinatorTask(
             job_type=JobType.SYNC_FOLDER_DELTA.value,
             account_id=account_id,
             payload={"folder_id": str(folder_id)},
@@ -129,7 +130,7 @@ def test_delta_provider_error_requeues_same_job_with_counted_failure(monkeypatch
             dedupe_key=f"delta:{account_id}:{folder_id}",
             execution_origin="foreground",
         )
-        session.add(job)
+        get_coordinator_pool().submit(job)
         session.commit()
         job_id = job.id
 
@@ -147,7 +148,7 @@ def test_delta_provider_error_requeues_same_job_with_counted_failure(monkeypatch
 
     monkeypatch.setattr(handlers_mod, "_evaluate_result", capture_result)
     with Session() as session:
-        job = session.get(WorkerJob, job_id)
+        job = get_coordinator_pool().get(job_id)
         assert job is not None
         with patch("mail_core.worker.handlers.get_credential_store", return_value=object()):
             assert handle_job(session, job, worker_id="retry-worker") is False
@@ -157,12 +158,7 @@ def test_delta_provider_error_requeues_same_job_with_counted_failure(monkeypatch
     assert "followup_scheduled" not in observed_results[0]
     with Session() as session:
         jobs = list(
-            session.scalars(
-                select(WorkerJob).where(
-                    WorkerJob.account_id == account_id,
-                    WorkerJob.job_type == JobType.SYNC_FOLDER_DELTA.value,
-                )
-            )
+            [t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.job_type == JobType.SYNC_FOLDER_DELTA.value]
         )
         # Exactly one row: the original claim, requeued in place.
         assert len(jobs) == 1
@@ -196,12 +192,7 @@ def test_delta_and_metadata_lease_busy_results_mark_existing_retries():
     assert metadata_result["status"] == "lease_busy"
     assert metadata_result["followup_scheduled"] is True
     with Session() as session:
-        jobs = session.scalars(
-            select(WorkerJob).where(
-                WorkerJob.account_id == account_id,
-                WorkerJob.status == JobStatus.PENDING.value,
-            )
-        ).all()
+        jobs = [t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.status == JobStatus.PENDING.value]
         assert {job.dedupe_key for job in jobs} == {
             f"delta:{account_id}:{folder_id}",
             f"metadata:{account_id}:{folder_id}",
@@ -223,7 +214,7 @@ def test_claimed_sync_job_coalesces_lease_busy_followup(job_type, key_prefix):
     dedupe_key = f"{key_prefix}:{account_id}:{folder_id}"
     with Session() as session:
         acquire_lease(session, account_id=account_id, owner_id="lease-holder", ttl=timedelta(minutes=5))
-        job = WorkerJob(
+        job = CoordinatorTask(
             job_type=job_type,
             account_id=account_id,
             payload={"folder_id": str(folder_id)},
@@ -233,25 +224,19 @@ def test_claimed_sync_job_coalesces_lease_busy_followup(job_type, key_prefix):
             dedupe_key=dedupe_key,
             execution_origin="foreground",
         )
-        session.add(job)
+        get_coordinator_pool().submit(job)
         session.commit()
         job_id = job.id
 
     with Session() as session:
-        job = session.get(WorkerJob, job_id)
+        job = get_coordinator_pool().get(job_id)
         assert job is not None
         with patch("mail_core.worker.handlers.get_credential_store", return_value=object()):
             assert handle_job(session, job, worker_id=worker_id) is True
         session.commit()
 
     with Session() as session:
-        followups = session.scalars(
-            select(WorkerJob).where(
-                WorkerJob.account_id == account_id,
-                WorkerJob.dedupe_key == dedupe_key,
-                WorkerJob.status == JobStatus.PENDING.value,
-            )
-        ).all()
+        followups = [t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.dedupe_key == dedupe_key and t.status == JobStatus.PENDING.value]
         assert len(followups) == 1
         assert followups[0].run_after >= datetime.now(timezone.utc) + timedelta(seconds=4)
 
@@ -292,14 +277,7 @@ def test_page_followups_use_job_type_dedupe_key(monkeypatch, sync_path, exhauste
 
     dedupe_key = f"{key_prefix}:{account_id}:{folder_id}"
     with Session() as session:
-        followups = session.scalars(
-            select(WorkerJob).where(
-                WorkerJob.account_id == account_id,
-                WorkerJob.job_type == expected_type,
-                WorkerJob.dedupe_key == dedupe_key,
-                WorkerJob.status == JobStatus.PENDING.value,
-            )
-        ).all()
+        followups = [t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.job_type == expected_type and t.dedupe_key == dedupe_key and t.status == JobStatus.PENDING.value]
         assert len(followups) == 1
 
 
@@ -318,13 +296,7 @@ def test_delta_cursor_invalid_marks_metadata_rebuild_as_scheduled(monkeypatch):
     assert result["status"] == "cursor_invalid"
     assert result["followup_scheduled"] is True
     with Session() as session:
-        successor = session.scalar(
-            select(WorkerJob).where(
-                WorkerJob.account_id == account_id,
-                WorkerJob.job_type == JobType.SYNC_FOLDER_METADATA.value,
-                WorkerJob.status == JobStatus.PENDING.value,
-            )
-        )
+        successor = next((t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.job_type == JobType.SYNC_FOLDER_METADATA.value and t.status == JobStatus.PENDING.value), None)
         assert successor is not None
         assert successor.dedupe_key == f"metadata:{account_id}:{folder_id}"
         assert successor.payload.get("reason") == "cursor_invalid"
@@ -346,13 +318,7 @@ def test_metadata_cursor_invalid_marks_rebuild_as_scheduled(monkeypatch):
     assert result["followup_scheduled"] is True
     with Session() as session:
         successors = list(
-            session.scalars(
-                select(WorkerJob).where(
-                    WorkerJob.account_id == account_id,
-                    WorkerJob.job_type == JobType.SYNC_FOLDER_METADATA.value,
-                    WorkerJob.status == JobStatus.PENDING.value,
-                )
-            )
+            [t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.job_type == JobType.SYNC_FOLDER_METADATA.value and t.status == JobStatus.PENDING.value]
         )
         assert len(successors) == 1
         assert successors[0].dedupe_key == f"metadata:{account_id}:{folder_id}"
@@ -387,7 +353,7 @@ def test_noselect_folder_discovery_preserves_parent_and_skips_metadata_job(monke
         )
         session.add(checkpoint)
         old_jobs = {
-            job_type: WorkerJob(
+            job_type: CoordinatorTask(
                 job_type=job_type.value,
                 account_id=account.id,
                 payload={"folder_id": str(parent.id)},
@@ -402,7 +368,8 @@ def test_noselect_folder_discovery_preserves_parent_and_skips_metadata_job(monke
                 JobType.RECONCILE_FOLDER,
             )
         }
-        session.add_all(old_jobs.values())
+        for _old in old_jobs.values():
+            get_coordinator_pool().submit(_old)
         session.commit()
         account_id, parent_id, message_id = account.id, parent.id, message.id
         old_job_ids = {job_type: job.id for job_type, job in old_jobs.items()}
@@ -456,27 +423,15 @@ def test_noselect_folder_discovery_preserves_parent_and_skips_metadata_job(monke
         assert parent_stats["total_count"] is None
         assert parent_stats["unread_count"] is None
         child_jobs = list(
-            session.scalars(
-                select(WorkerJob).where(
-                    WorkerJob.account_id == account_id,
-                    WorkerJob.job_type == JobType.SYNC_FOLDER_METADATA.value,
-                    WorkerJob.payload["folder_id"].astext == str(child.id),
-                )
-            )
+            [t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.job_type == JobType.SYNC_FOLDER_METADATA.value and (t.payload or {}).get('folder_id') == str(child.id)]
         )
         assert len(child_jobs) == 1
         assert child_jobs[0].status == JobStatus.PENDING.value
         for job_type, job_id in old_job_ids.items():
-            old_job = session.get(WorkerJob, job_id)
+            old_job = get_coordinator_pool().get(job_id)
             assert old_job is not None
             parent_jobs = list(
-                session.scalars(
-                    select(WorkerJob).where(
-                        WorkerJob.account_id == account_id,
-                        WorkerJob.job_type == job_type.value,
-                        WorkerJob.payload["folder_id"].astext == str(parent_id),
-                    )
-                )
+                [t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.job_type == job_type.value and (t.payload or {}).get('folder_id') == str(parent_id)]
             )
             assert [job.id for job in parent_jobs] == [job_id]
             with patch("mail_core.worker.handlers.get_credential_store", return_value=object()):
@@ -485,7 +440,7 @@ def test_noselect_folder_discovery_preserves_parent_and_skips_metadata_job(monke
 
     with Session() as session:
         for job_id in old_job_ids.values():
-            completed = session.get(WorkerJob, job_id)
+            completed = get_coordinator_pool().get(job_id)
             assert completed is not None
             assert completed.status == JobStatus.DONE.value
             assert completed.attempts == 1
@@ -498,7 +453,7 @@ def test_noselect_folder_discovery_preserves_parent_and_skips_metadata_job(monke
 
 @pytestmark_db
 def test_folder_discovery_pauses_missing_remote_and_deduplicates_metadata_job(monkeypatch):
-    from mail_core.mail.storage.models import OutboxEvent
+    pass
 
     Session = get_session_factory()
     with Session() as session:
@@ -551,29 +506,19 @@ def test_folder_discovery_pauses_missing_remote_and_deduplicates_metadata_job(mo
         ) is not None
         checkpoint = session.get(SyncCheckpoint, {"account_id": account_id, "folder_id": missing_id})
         assert checkpoint is not None and checkpoint.cursor == {"uid_next": 10}
-        events = session.scalars(
-            select(OutboxEvent).where(
-                OutboxEvent.account_id == account_id,
-                OutboxEvent.event_type == "folder.stats_updated",
-                OutboxEvent.payload["folder_id"].astext == str(missing_id),
-            )
-        ).all()
+        from mail_core.realtime.dispatcher import get_dispatcher
+
+        _rows = get_dispatcher().fetch_since(after_seq=0, limit=1000) or []
+        events = [
+            item for _seq, item in _rows
+            if item.account_id == str(account_id)
+            and item.event_type == "folder.stats_updated"
+            and item.payload.get("folder_id") == str(missing_id)
+        ]
         assert len(events) == 1
-        assert session.scalar(
-            select(WorkerJob.id).where(
-                WorkerJob.account_id == account_id,
-                WorkerJob.job_type == JobType.SYNC_FOLDER_METADATA.value,
-                WorkerJob.payload["folder_id"].astext == str(missing_id),
-            )
-        ) is None
+        assert ([t.id for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.job_type == JobType.SYNC_FOLDER_METADATA.value and (t.payload or {}).get('folder_id') == str(missing_id)] or [None])[0] is None
 
         inbox = session.scalar(select(Folder).where(Folder.account_id == account_id, Folder.remote_id == "INBOX"))
         assert inbox is not None
-        jobs = session.scalars(
-            select(WorkerJob).where(
-                WorkerJob.account_id == account_id,
-                WorkerJob.job_type == JobType.SYNC_FOLDER_METADATA.value,
-                WorkerJob.dedupe_key == f"metadata:{account_id}:{inbox.id}",
-            )
-        ).all()
+        jobs = [t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.job_type == JobType.SYNC_FOLDER_METADATA.value and t.dedupe_key == f'metadata:{account_id}:{inbox.id}']
         assert len(jobs) == 1

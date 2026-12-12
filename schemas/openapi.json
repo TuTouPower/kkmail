@@ -530,20 +530,6 @@
         "title": "AccountsPage",
         "type": "object"
       },
-      "ActivityIn": {
-        "properties": {
-          "account_ids": {
-            "items": {
-              "format": "uuid",
-              "type": "string"
-            },
-            "title": "Account Ids",
-            "type": "array"
-          }
-        },
-        "title": "ActivityIn",
-        "type": "object"
-      },
       "AttachmentOut": {
         "properties": {
           "contentType": {
@@ -675,48 +661,6 @@
           "is_flagged"
         ],
         "title": "FlagBody",
-        "type": "object"
-      },
-      "FolderStatsOut": {
-        "properties": {
-          "folder_id": {
-            "title": "Folder Id",
-            "type": "string"
-          },
-          "total_count": {
-            "title": "Total Count",
-            "type": "integer"
-          },
-          "unread_count": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Unread Count"
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          }
-        },
-        "required": [
-          "folder_id",
-          "total_count",
-          "unread_count"
-        ],
-        "title": "FolderStatsOut",
         "type": "object"
       },
       "GlobalInboxStatsResponseOut": {
@@ -2189,7 +2133,7 @@
       },
       "ReadyOut": {
         "properties": {
-          "listener": {
+          "coordinator": {
             "anyOf": [
               {
                 "type": "boolean"
@@ -2198,7 +2142,7 @@
                 "type": "null"
               }
             ],
-            "title": "Listener"
+            "title": "Coordinator"
           },
           "reason": {
             "anyOf": [
@@ -2236,17 +2180,6 @@
           "status": {
             "title": "Status",
             "type": "string"
-          },
-          "worker": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Worker"
           }
         },
         "required": [
@@ -4292,57 +4225,6 @@
         ]
       }
     },
-    "/api/mail/folders/{folder_id}/stats": {
-      "get": {
-        "operationId": "api_one_folder_stats_api_mail_folders__folder_id__stats_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "folder_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Folder Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FolderStatsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          },
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "summary": "Api One Folder Stats",
-        "tags": [
-          "mail"
-        ]
-      }
-    },
     "/api/mail/inbox": {
       "get": {
         "operationId": "api_unified_inbox_api_mail_inbox_get",
@@ -5443,48 +5325,6 @@
         ]
       }
     },
-    "/api/mail/sync/activity": {
-      "post": {
-        "operationId": "api_report_sync_activity_api_mail_sync_activity_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ActivityIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          },
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "summary": "Api Report Sync Activity",
-        "tags": [
-          "mail"
-        ]
-      }
-    },
     "/api/mail/sync/intents": {
       "post": {
         "operationId": "api_create_sync_intent_api_mail_sync_intents_post",
@@ -5529,71 +5369,6 @@
           }
         ],
         "summary": "Api Create Sync Intent",
-        "tags": [
-          "mail"
-        ]
-      }
-    },
-    "/api/mail/sync/plans": {
-      "get": {
-        "operationId": "api_list_sync_plans_api_mail_sync_plans_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "open_only",
-            "required": false,
-            "schema": {
-              "default": true,
-              "title": "Open Only",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "title": "Limit",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SyncPlanOut"
-                  },
-                  "title": "Response Api List Sync Plans Api Mail Sync Plans Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          },
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "summary": "Api List Sync Plans",
         "tags": [
           "mail"
         ]
@@ -5872,31 +5647,6 @@
         ]
       }
     },
-    "/api/system/health": {
-      "get": {
-        "description": "Lightweight operational and business health metrics.",
-        "operationId": "system_health_api_system_health_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          },
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "summary": "System Health"
-      }
-    },
     "/health": {
       "get": {
         "operationId": "health_health_get",
@@ -5917,7 +5667,7 @@
     },
     "/ready": {
       "get": {
-        "description": "Readiness: DB reachable, schema at code head, outbox listener running, worker active.",
+        "description": "Readiness: DB reachable, schema at code head, in-process coordinator running.",
         "operationId": "ready_ready_get",
         "responses": {
           "200": {

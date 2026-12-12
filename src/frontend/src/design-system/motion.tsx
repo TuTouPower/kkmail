@@ -49,7 +49,11 @@ export function RollingNumber({
   if (IS_TEST_ENV) {
     return className ? <span className={cls}>{value}</span> : <>{value}</>
   }
-  return <NumberFlow value={value} trend={0} respectMotionPreference className={cls} />
+  return (
+    <span className={cls} aria-label={String(value)}>
+      <NumberFlow value={value} trend={0} respectMotionPreference aria-hidden="true" />
+    </span>
+  )
 }
 
 /**

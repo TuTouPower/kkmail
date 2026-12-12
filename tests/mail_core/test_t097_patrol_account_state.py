@@ -16,15 +16,13 @@ from mail_core.mail.domain.enums import (
     FolderRemoteState,
     SyncActivity,
 )
-from mail_core.mail.storage.models import (
-    Account,
-    Folder,
-    FolderPatrolStatus,
-    SyncCheckpoint,
-)
+from mail_core.mail.storage.models import Account, Folder, SyncCheckpoint
 from mail_core.providers.base import FolderStatus
 from mail_core.providers.http import PermanentAuthError
 from mail_core.sync.patrol import (
+
+
+
     PATROL_COOLDOWN_S,
     PatrolConfig,
     _is_account_in_cooldown,
@@ -32,6 +30,22 @@ from mail_core.sync.patrol import (
     reset_patrol_cooldowns,
     schedule_folder_status_patrol,
 )
+
+class _PatrolSnap:
+    def __init__(self, payload):
+        self.last_status = payload.get("status") if payload else None
+        raw_at = payload.get("last_probe_at") if payload else None
+        self.last_probe_at = datetime.fromisoformat(str(raw_at)) if raw_at else None
+        self.last_probe_failures = int(payload.get("last_probe_failures") or 0) if payload else 0
+
+
+def _fps(session, folder_id):
+    folder = session.get(Folder, folder_id)
+    if folder is None:
+        return None
+    payload = folder.last_patrol_status if isinstance(folder.last_patrol_status, dict) else None
+    return _PatrolSnap(payload) if payload is not None else None
+
 
 _PG_SKIP = pytest.mark.skipif(
     not os.environ.get("MAIL_CORE_DATABASE_URL"),
@@ -120,7 +134,7 @@ def test_ac001_build_failure_settles_once_per_account_with_zero_folder_writes():
     assert res.probed == 1
 
     with Session() as session:
-        fps_rows = list(session.scalars(select(FolderPatrolStatus).where(FolderPatrolStatus.folder_id.in_(bad_folder_ids))).all())
+        fps_rows = list([f for f in session.scalars(select(Folder).where(Folder.id.in_(bad_folder_ids))).all() if f.last_patrol_status])
         assert fps_rows == []
         assert _is_account_in_cooldown(bad_id, now) is True
         assert _is_account_in_cooldown(good_id, now) is False
@@ -164,7 +178,7 @@ def test_ac001_build_auth_failure_invalidates_credential_once():
         row = session.get(Account, acc_id)
         assert row.credential_state == CredentialState.INVALID.value
         assert row.sync_enabled is False
-        assert session.scalars(select(FolderPatrolStatus).where(FolderPatrolStatus.folder_id.in_(folder_ids))).all() == []
+        assert [f for f in session.scalars(select(Folder).where(Folder.id.in_(folder_ids))).all() if f.last_patrol_status] == []
         assert _is_account_in_cooldown(acc_id, now) is True
 
 
@@ -178,7 +192,11 @@ def test_ac002_probe_transport_fault_records_only_the_probed_folder():
         probed_id = folders["sent"].id
         sibling_existing_id = folders["trash"].id
         sibling_missing_id = folders["archive"].id
-        session.add(FolderPatrolStatus(folder_id=sibling_existing_id, last_status={"messages": 7}, last_probe_at=t0, last_probe_failures=3))
+        session.get(Folder, sibling_existing_id).last_patrol_status = {
+            "status": {"messages": 7},
+            "last_probe_at": (t0).isoformat() if t0 else None,
+            "last_probe_failures": 3,
+        }
         session.commit()
 
     probe_calls: list[str] = []
@@ -196,11 +214,11 @@ def test_ac002_probe_transport_fault_records_only_the_probed_folder():
     assert res.failed == 1
     assert len(probe_calls) == 1
     with Session() as session:
-        recorded = [fid for fid in (probed_id, sibling_missing_id) if session.get(FolderPatrolStatus, fid) is not None]
+        recorded = [fid for fid in (probed_id, sibling_missing_id) if _fps(session, fid) is not None]
         assert len(recorded) == 1
-        hit = session.get(FolderPatrolStatus, recorded[0])
+        hit = _fps(session, recorded[0])
         assert hit is not None and hit.last_probe_at == now and hit.last_probe_failures == 1
-        sibling = session.get(FolderPatrolStatus, sibling_existing_id)
+        sibling = _fps(session, sibling_existing_id)
         assert sibling is not None and sibling.last_probe_at == t0 and sibling.last_probe_failures == 3
         row = session.get(Account, acc_id)
         assert row.connectivity_state == ConnectivityState.CONNECTED.value
@@ -233,7 +251,7 @@ def test_ac003_active_cooldown_skips_with_zero_probes_and_zero_folder_writes():
     assert probe_calls == []
     assert res.probed == 0 and res.failed == 0 and res.skipped_not_due >= 3
     with Session() as session:
-        assert session.scalars(select(FolderPatrolStatus).where(FolderPatrolStatus.folder_id.in_(folder_ids))).all() == []
+        assert [f for f in session.scalars(select(Folder).where(Folder.id.in_(folder_ids))).all() if f.last_patrol_status] == []
 
 
 @_PG_SKIP

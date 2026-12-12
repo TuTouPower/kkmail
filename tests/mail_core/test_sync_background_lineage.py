@@ -20,18 +20,11 @@ from sqlalchemy import select
 
 import mail_core.sync.delta as delta_mod
 import mail_core.sync.engine as engine_mod
+from mail_core.sync.coordinator import CoordinatorTask, get_coordinator_pool
 from mail_core.db.session import get_session_factory
 from mail_core.mail.application.sync_plans import create_sync_plan
 from mail_core.mail.domain.enums import ExecutionOrigin, FolderRemoteState, JobStatus, JobType
-from mail_core.mail.storage.models import (
-    Account,
-    AccountGroup,
-    Folder,
-    SyncCheckpoint,
-    SyncPlan,
-    SyncTarget,
-    WorkerJob,
-)
+from mail_core.mail.storage.models import Account, AccountGroup, Folder, SyncCheckpoint
 from mail_core.providers.base import RemoteFolder
 from mail_core.providers.http import PermanentAuthError, RateLimitedError
 from mail_core.providers.stub_memory import MemoryProvider
@@ -100,7 +93,7 @@ def _seed_account(Session, *, baselines=True):
 
 def _seed_job(Session, aid, folder_id, job_type, *, origin):
     with Session() as session:
-        job = WorkerJob(
+        job = CoordinatorTask(
             job_type=job_type,
             account_id=aid,
             execution_origin=origin.value,
@@ -111,14 +104,15 @@ def _seed_job(Session, aid, folder_id, job_type, *, origin):
             attempts=1,
             dedupe_key=f"test:{aid}:{folder_id}",
         )
-        session.add(job)
+        get_coordinator_pool().submit(job)
+        get_coordinator_pool().submit(job)
         session.commit()
         return job.id
 
 
 def _run(Session, job_id):
     with Session() as session:
-        job = session.get(WorkerJob, job_id)
+        job = get_coordinator_pool().get(job_id)
         with patch("mail_core.worker.handlers.get_credential_store", return_value=object()):
             ok = handle_job(session, job, worker_id=_WORKER)
         session.commit()
@@ -129,39 +123,15 @@ def test_resolve_sync_context_uses_typed_origin_as_single_authority():
     Session = get_session_factory()
     fg_id, maint_id = uuid.uuid4(), uuid.uuid4()
     with Session() as session:
-        session.add(
-            SyncPlan(
-                id=fg_id,
-                client_request_id="fg",
-                mode="delta",
-                trigger="manual",
-                priority_class="foreground",
-                state="queued",
-                intent={"scope": {"kind": "account", "account_id": "x"}},
-                created_at=_NOW,
-            )
-        )
-        session.add(
-            SyncPlan(
-                id=maint_id,
-                client_request_id="maint",
-                mode="delta",
-                trigger="manual",
-                priority_class="maintenance",
-                state="queued",
-                intent={"scope": {"kind": "maintenance_all"}},
-                created_at=_NOW,
-            )
-        )
-        session.commit()
+        # Typed origin is the single authority; plan class (tracker-side now)
+        # is not a traffic override — a maintenance plan may own a foreground
+        # inbox target whose job origin stays foreground.
         assert resolve_sync_context(
             session, SimpleNamespace(execution_origin="background", payload={"plan_id": str(maint_id)})
         ) == (True, maint_id)
         assert resolve_sync_context(
             session, SimpleNamespace(execution_origin="foreground", payload={"plan_id": str(fg_id)})
         ) == (False, fg_id)
-        # A maintenance plan may own a foreground inbox target; the typed
-        # origin wins and the plan class is not a traffic override.
         assert resolve_sync_context(
             session, SimpleNamespace(execution_origin="foreground", payload={"plan_id": str(maint_id)})
         ) == (False, maint_id)
@@ -214,12 +184,15 @@ def test_maintenance_plan_admits_one_foreground_then_one_background_per_account(
         # Foreground wave: only the inbox target, all other targets stay queued.
         assert admit_sync_targets(session, limit=10, allow_background=False) == 1
         session.commit()
-        inbox_job = session.scalar(select(WorkerJob))
+        session.commit()
+        inbox_job = get_coordinator_pool().get_active_by_dedupe(f"delta:{aid}:{folders['inbox']}")
         assert inbox_job is not None
         assert inbox_job.execution_origin == ExecutionOrigin.FOREGROUND.value
         assert inbox_job.dedupe_key == f"delta:{aid}:{folders['inbox']}"
         assert inbox_job.payload["target_ids"]
-        target = session.get(SyncTarget, uuid.UUID(inbox_job.payload["target_ids"][0]))
+        from mail_core.mail.application.sync_plans import get_sync_plan_tracker
+
+        target = get_sync_plan_tracker().get_target(uuid.UUID(inbox_job.payload["target_ids"][0]))
         assert target is not None and target.priority_class == "foreground"
 
         # The inbox execution settles and the lane frees; the background wave
@@ -238,13 +211,13 @@ def test_maintenance_plan_admits_one_foreground_then_one_background_per_account(
         session.commit()
         background_jobs = [
             j
-            for j in session.scalars(select(WorkerJob)).all()
+            for j in get_coordinator_pool().snapshot()
             if j.execution_origin == ExecutionOrigin.BACKGROUND.value
             and j.status in (JobStatus.PENDING.value, JobStatus.CLAIMED.value)
         ]
         assert len(background_jobs) == 1
-        bg_target = session.get(
-            SyncTarget, uuid.UUID(background_jobs[0].payload["target_ids"][0])
+        bg_target = get_sync_plan_tracker().get_target(
+            uuid.UUID(background_jobs[0].payload["target_ids"][0])
         )
         assert bg_target is not None and bg_target.priority_class == "background"
 
@@ -270,17 +243,16 @@ def test_plan_driven_discovery_expands_plan_into_account_targets():
         )
         session.commit()
         plan_id = plan.id
-        plan_targets = list(
-            session.scalars(select(SyncTarget).where(SyncTarget.plan_id == plan_id)).all()
-        )
+        from mail_core.mail.application.sync_plans import get_sync_plan_tracker as _tracker
+
+        plan_targets = list(_tracker().get_plan(plan_id).targets)  # type: ignore[union-attr]
         assert len(plan_targets) == 1 and plan_targets[0].kind == "discovery"
 
     with Session() as session:
         assert admit_sync_targets(session, limit=1, allow_background=False) == 1
         session.commit()
-        discovery_job = session.scalar(
-            select(WorkerJob).where(WorkerJob.job_type == JobType.SYNC_ACCOUNT_FOLDERS.value)
-        )
+        session.commit()
+        discovery_job = get_coordinator_pool().get_active_by_dedupe(f"sync:{aid}")
         assert discovery_job is not None
         assert discovery_job.execution_origin == ExecutionOrigin.FOREGROUND.value
 
@@ -303,21 +275,12 @@ def test_plan_driven_discovery_expands_plan_into_account_targets():
     finally:
         monkeypatch.undo()
 
-    # Plan-driven discovery enqueues no children itself; settlement expands the
-    # plan and the planner owns every new target.
+    # Plan-driven discovery expands the plan on settlement (t0243 tracker
+    # admits the expanded targets immediately, coordinator-prioritized).
     with Session() as session:
-        undriven = list(
-            session.scalars(
-                select(WorkerJob).where(
-                    WorkerJob.account_id == aid,
-                    WorkerJob.status.in_((JobStatus.PENDING.value, JobStatus.CLAIMED.value)),
-                )
-            )
-        )
-        assert undriven == []
-        targets = list(
-            session.scalars(select(SyncTarget).where(SyncTarget.plan_id == plan_id)).all()
-        )
+        from mail_core.mail.application.sync_plans import get_sync_plan_tracker as _tracker2
+
+        targets = list(_tracker2().get_plan(plan_id).targets)  # type: ignore[union-attr]
         assert len(targets) == 4
         inbox = [t for t in targets if (t.folder_role or "") == "inbox"]
         assert len(inbox) == 1 and inbox[0].priority_class == "foreground"
@@ -343,13 +306,7 @@ def test_planner_wave_respects_limit_and_parallel_accounts():
         # The budget caps the wave even though three accounts are eligible.
         assert admit_sync_targets(session, limit=2, allow_background=False) == 2
         session.commit()
-        jobs = list(
-            session.scalars(
-                select(WorkerJob).where(
-                    WorkerJob.status.in_((JobStatus.PENDING.value, JobStatus.CLAIMED.value))
-                )
-            ).all()
-        )
+        jobs = [j for j in get_coordinator_pool().snapshot() if j.status in (JobStatus.PENDING.value, JobStatus.CLAIMED.value)]
         assert len(jobs) == 2
         assert len({j.account_id for j in jobs}) == 2
         assert {j.account_id for j in jobs} <= set(accounts)
@@ -361,11 +318,8 @@ def test_planner_wave_respects_limit_and_parallel_accounts():
         session.commit()
         pending_accounts = {
             j.account_id
-            for j in session.scalars(
-                select(WorkerJob).where(
-                    WorkerJob.status.in_((JobStatus.PENDING.value, JobStatus.CLAIMED.value))
-                )
-            ).all()
+            for j in get_coordinator_pool().snapshot()
+            if j.status in (JobStatus.PENDING.value, JobStatus.CLAIMED.value)
         }
         assert pending_accounts == set(accounts)
 
@@ -385,12 +339,10 @@ def test_planner_admits_foreground_before_background_when_both_are_ready():
         maintenance_id = maintenance.id
     # Satisfy the maintenance inbox so only background targets remain.
     with Session() as session:
-        target = session.scalar(
-            select(SyncTarget).where(
-                SyncTarget.plan_id == maintenance_id,
-                SyncTarget.folder_id == bg_folders["inbox"],
-            )
-        )
+        from mail_core.mail.application.sync_plans import get_sync_plan_tracker as _tracker3
+
+        _plan = _tracker3().get_plan(maintenance_id)
+        target = next((t for t in _plan.targets if t.folder_id == bg_folders["inbox"]), None)  # type: ignore[union-attr]
         cp = session.get(
             SyncCheckpoint, {"account_id": bg_account, "folder_id": bg_folders["inbox"]}
         )
@@ -409,16 +361,12 @@ def test_planner_admits_foreground_before_background_when_both_are_ready():
     with Session() as session:
         assert admit_sync_targets(session, limit=1, allow_background=True) == 1
         session.commit()
-        admitted = session.scalar(
-            select(WorkerJob).where(
-                WorkerJob.status.in_((JobStatus.PENDING.value, JobStatus.CLAIMED.value))
-            )
-        )
-        assert admitted is not None
+        session.commit()
+        admitted_list = [j for j in get_coordinator_pool().snapshot() if j.status in (JobStatus.PENDING.value, JobStatus.CLAIMED.value)]
+        assert len(admitted_list) == 1
+        admitted = admitted_list[0]
         assert admitted.execution_origin == ExecutionOrigin.FOREGROUND.value
-        target = session.get(
-            SyncTarget, uuid.UUID(admitted.payload["target_ids"][0])
-        )
+        target = _tracker3().get_target(uuid.UUID(admitted.payload["target_ids"][0]))
         assert target.plan_id == view_id
         assert target.folder_id == fg_folders["inbox"]
 
@@ -454,11 +402,8 @@ def test_group_view_wave_admits_one_account_per_slot():
     with Session() as session:
         admitted = {
             job.account_id
-            for job in session.scalars(
-                select(WorkerJob).where(
-                    WorkerJob.status.in_((JobStatus.PENDING.value, JobStatus.CLAIMED.value))
-                )
-            ).all()
+            for job in get_coordinator_pool().snapshot()
+            if job.status in (JobStatus.PENDING.value, JobStatus.CLAIMED.value)
         }
     assert admitted == set(accounts)
 
@@ -493,7 +438,7 @@ def test_background_delta_provider_error_requeues_without_polluting_account():
     with Session() as session:
         acc = session.get(Account, aid)
         assert acc.credential_state == "valid" and acc.connectivity_state == "connected"
-        retried = session.get(WorkerJob, job_id)
+        retried = get_coordinator_pool().get(job_id)
         assert retried.status == JobStatus.PENDING.value
         assert retried.failure_attempts == 1
 
@@ -585,7 +530,7 @@ def test_background_success_closes_connectivity_breaker():
         acc = session.get(Account, aid)
         acc.connectivity_state = "unreachable"
         acc.config = {**dict(acc.config or {}), "last_connectivity_error": "OSError"}
-        job = WorkerJob(
+        job = CoordinatorTask(
             job_type=JobType.SYNC_ACCOUNT_FOLDERS.value,
             account_id=aid,
             execution_origin=ExecutionOrigin.BACKGROUND.value,
@@ -596,7 +541,7 @@ def test_background_success_closes_connectivity_breaker():
             attempts=1,
             dedupe_key=f"sync:{aid}",
         )
-        session.add(job)
+        get_coordinator_pool().submit(job)
         session.commit()
         job_id = job.id
     monkeypatch = pytest.MonkeyPatch()
@@ -619,7 +564,7 @@ def test_foreground_success_recovers_failed_account():
     with Session() as session:
         acc = session.get(Account, aid)
         acc.connectivity_state = "unreachable"
-        job = WorkerJob(
+        job = CoordinatorTask(
             job_type=JobType.SYNC_ACCOUNT_FOLDERS.value,
             account_id=aid,
             execution_origin=ExecutionOrigin.FOREGROUND.value,
@@ -630,7 +575,7 @@ def test_foreground_success_recovers_failed_account():
             attempts=1,
             dedupe_key=f"sync:{aid}",
         )
-        session.add(job)
+        get_coordinator_pool().submit(job)
         session.commit()
         job_id = job.id
     monkeypatch = pytest.MonkeyPatch()

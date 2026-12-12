@@ -20,8 +20,8 @@ from pathlib import Path
 import pytest
 
 from mail_core.api.mail import GlobalInboxStatsResponseOut, MarkAllReadBody, SearchPageOut, _is_valid_image_magic
+from mail_core.blobs import archive as _archive_mod
 from mail_core.blobs.archive import (
-    MAX_HOT_BODIES,
     MimeParseError,
     classify_html_color_scheme,
     extract_preview_text,
@@ -40,9 +40,12 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_clean_slate_baseline_is_single_head():
     assert UNIFIED_BASELINE_REVISION == "20261204_0001"
-    assert CURRENT_HEAD_REVISION == "20261204_0001"
-    versions = list((ROOT / "src/mail_core/db/alembic/versions").glob("*.py"))
-    assert [v.name for v in versions] == ["20261204_0001_clean_slate_baseline.py"]
+    assert CURRENT_HEAD_REVISION == "20261212_0002"
+    versions = sorted(v.name for v in (ROOT / "src/mail_core/db/alembic/versions").glob("*.py"))
+    assert versions == [
+        "20261204_0001_clean_slate_baseline.py",
+        "20261212_0002_single_process_17_tables.py",
+    ]
 
 
 def test_boundary_1_and_6_composite_immutable_keyset_cursors_with_null_dates():
@@ -86,8 +89,10 @@ def test_boundary_7_8_charset_fault_isolation_and_hot_body_decoupling():
     assert exc_info.value.partial_plain is not None
     assert "Readable plain body survives" in exc_info.value.partial_plain
 
-    assert MAX_HOT_BODIES == 256
-    assert "is_hot_only" in MessageBody.__table__.c
+    assert not hasattr(_archive_mod, "MAX_HOT_BODIES")
+    assert "is_hot_only" not in MessageBody.__table__.c
+    assert "raw_blob_id" in Message.__table__.c
+    assert "archive_state" in Message.__table__.c
     assert "preview_text" in Message.__table__.c
     assert "intent_revision" in Message.__table__.c
     assert "settled_intent_revision" in Message.__table__.c

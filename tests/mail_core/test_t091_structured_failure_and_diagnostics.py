@@ -27,6 +27,7 @@ import mail_core.net.dialer as dial_mod
 import mail_core.sync.delta as delta_mod
 import mail_core.sync.reconcile as reconcile_mod
 import mail_core.sync.remote_push as remote_push_mod
+from mail_core.sync.coordinator import get_coordinator_pool
 from mail_core.db.session import get_session_factory
 from mail_core.logging_config import RedactingTraceFormatter
 from mail_core.mail.application.accounts import list_accounts_app
@@ -45,13 +46,7 @@ from mail_core.mail.domain.failures import (
     StructuredFailure,
     attach_failure_phase,
 )
-from mail_core.mail.storage.models import (
-    Account,
-    Folder,
-    RemoteOperation,
-    SyncCheckpoint,
-    WorkerJob,
-)
+from mail_core.mail.storage.models import Account, Folder, RemoteOperation, SyncCheckpoint
 from mail_core.net.dialer import dial_stream
 from mail_core.net.policy import OutboundSecurityPolicy
 from mail_core.net.proxy import ProxyConfig
@@ -421,14 +416,14 @@ def test_t091_pg_worker_log_job_health_and_api_preserve_structured_diagnostics(m
 
         monkeypatch.setattr(delta_mod, "build_provider", lambda *a, **k: _TcpFailProvider())
         with Session() as session:
-            job = session.get(WorkerJob, jid)
+            job = get_coordinator_pool().get(jid)
             with patch("mail_core.worker.handlers.get_credential_store", return_value=object()):
                 assert handle_job(session, job, worker_id="w-t091") is False
             session.commit()
 
         expected_tcp = f"OSError phase=tcp_connect errno={errno.ENETUNREACH}"
         with Session() as session:
-            job = session.get(WorkerJob, jid)
+            job = get_coordinator_pool().get(jid)
             acc_row = session.get(Account, aid)
             assert job.last_error == expected_tcp
             assert acc_row.connectivity_state == ConnectivityState.DEGRADED.value
@@ -467,14 +462,14 @@ def _run_pg_reconcile_proxy_case(Session: Any, monkeypatch: Any, aid: uuid.UUID,
             rec_id = rec_job.id
             session.commit()
         with Session() as session:
-            rec_job = session.get(WorkerJob, rec_id)
+            rec_job = get_coordinator_pool().get(rec_id)
             with patch("mail_core.worker.handlers.get_credential_store", return_value=object()):
                 assert handle_job(session, rec_job, worker_id="w-t091") is False
             session.commit()
 
     expected_proxy = "ProxyTunnelError phase=proxy_connect status=502"
     with Session() as session:
-        assert session.get(WorkerJob, rec_id).last_error == expected_proxy
+        assert get_coordinator_pool().get(rec_id).last_error == expected_proxy
         assert session.get(Account, aid).config["last_connectivity_error"] == expected_proxy
     return expected_proxy
 

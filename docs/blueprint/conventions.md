@@ -84,11 +84,11 @@
     - `Message.is_read`、`is_flagged`、`has_attachments` 与 `FolderStats.unread_count` 贯穿全链路保留 `null` 未知语义，严禁以 `false` 或 `0` 补造缺失事实，前端以 `-` 呈现未知计数；IMAP `\Noselect` 节点不排同步任务、不展示未读数。
 2. **正交健康与结构化故障分类红线**：
     - 账号健康由 `credential_state`、`connectivity_state`、`sync_activity` 三维正交维护，文件夹生命周期由 `kind`、`selectable`、`remote_state` 三轴正交维护，两层互不覆盖；
-    - `WorkerJob.execution_origin`（`foreground` / `background`）必须在入队时显式声明并在重排/派生链自动继承，后台传输错误严禁污染账号 `connectivity_state` 或触发侧栏全局报警；
+    - 协调器任务的 `execution_origin`（`foreground` / `background`）必须在入队时显式声明并在重排/派生链自动继承（同键合并时 foreground 不降级），后台传输错误严禁污染账号 `connectivity_state` 或触发侧栏全局报警；
     - 故障域只由生产者通过 `StructuredFailure` 定型（按异常类型、受控阶段、HTTP 状态码与网络 `errno` 判定），消费者只读 `domain`，严禁对自由文本做关键字猜测，非网络 `OSError` 不计入传输健康；`redact()` 仅作用于不可信自由文本与凭据字段。同步与健康完整状态机见 [`docs/specs/mail_sync_and_storage.md`](../specs/mail_sync_and_storage.md)。
 3. **剪贴板复制与 MIME 解析错误可见性**：
     - 前端统一经 `copyTextToClipboard` 使用浏览器剪贴板 API 执行复制，正文 `iframe` 沙箱不授予任何剪贴板权限；不可靠解析的收件人片段（`address === null`）不渲染复制入口；
-    - 远端 MIME 拉取网络失败仅记入 `MessageArchiveState.last_error`，解析或严格解码失败必须保存原始 MIME 并记录脱敏 `MessageBody.parse_error`，阅读器在存在可读正文时将解析错误横幅与正文并存展示，切换邮件立即清空旧错误状态；正文渲染只用详情 `body`，禁止回退列表摘要。
+    - 远端 MIME 拉取网络失败仅记入 `messages.archive_error`（旧记于已删的 `message_archive_state.last_error`），解析或严格解码失败必须保存原始 MIME 并记录脱敏 `MessageBody.parse_error`，阅读器在存在可读正文时将解析错误横幅与正文并存展示，切换邮件立即清空旧错误状态；正文渲染只用详情 `body`，禁止回退列表摘要。
 
 ## 八、 账户供应商、统一出站网关与单机运行时红线
 
@@ -99,10 +99,10 @@
     - 代理配置统一由 `MailCoreConfig` 快照注入（`net` 层禁止直读 `os.environ`），异常与日志只输出脱敏 `safe_key()`；私网/回环字面量与非规范数字 IPv4（如 `127.1`、十进制整数、十六进制/八进制）默认拒绝，重定向逐跳重验并剥离跨源 `Authorization`；多 IP 按 IPv4 优先回退且保留远端超时错误；`EndpointBulkhead` 在申请连接槽位前熔断受阻端点；
     - 远程图片代理固定 direct-only，白名单仅限真实文件头校验通过的 PNG/JPEG/GIF/WebP（SVG 一律返回 415），保持全站 `img-src 'self' data: cid:` 零浏览器外部出网；内联附件仅经短期 HMAC 签名路由 `/api/mail/attachments/{id}/preview`（`nosniff` + `inline`）无 Cookie 流式读取。
 3. **单机并发预算、探针分离与提交耐久性**：
-    - DB 连接池、IDLE 配额与 Worker 槽位默认值只由 `mail_core/runtime_budget.py` 一处定义，禁止跨模块重复硬编码；
-    - 内嵌 Worker 启用态只由 `mail_core.config.loader.resolve_embedded_worker()` 裁决，存活戳路径与必需性只由 `mail_core.liveness` 解析；`/ready` 探针一律使用 Core Connection（`AUTOCOMMIT`），禁止打开 ORM Session，断开或失败时立即 `invalidate()` 就绪缓存；
+    - DB 连接池、IDLE 配额与协调执行槽位默认值只由 `mail_core/runtime_budget.py` 一处定义（无 LISTEN 连接预算），禁止跨模块重复硬编码；
+    - 内嵌协调器启用态只由 `mail_core.config.loader.resolve_embedded_worker()` 裁决；`/ready` 检查 DB 连接、schema 版本与进程内协调器运行态，失败时立即 `invalidate()` 就绪缓存（不再写 `worker:heartbeat:*` 键、不再读写存活戳）；
     - 唯一 `docker-compose.embedded.yml` 固定容器名、宿主端口（`5433`/`37281`）与共享卷名，`app` 服务硬编码启用内嵌 Worker 与自动迁移，杜绝同库双启 Worker；维护 profile 的 `backup` 服务仅一次性运行密封备份，不启动常驻计算进程；
-    - 仅独立心跳等可丢弃状态允许异步提交，邮件、检查点、Outbox、同步结算与远端写回事务必须同步提交（禁止全局关闭 `synchronous_commit`）；同表同列同操作符类禁止重复建索引。
+    - 邮件、检查点、同步结算与远端写回事务必须同步提交（禁止全局关闭 `synchronous_commit`）；事件与协调任务一律在事务提交后才广播/执行；同表同列同操作符类禁止重复建索引，全部有效索引必须声明进 ORM metadata（零漂移白名单）。
 
 ## 九、 正文翻译与界面简洁性约定
 

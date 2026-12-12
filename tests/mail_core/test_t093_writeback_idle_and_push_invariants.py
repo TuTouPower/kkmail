@@ -1,6 +1,7 @@
 """Regression invariants, protocol surface, and AST complexity tests for t093."""
 
 from __future__ import annotations
+from mail_core.sync.coordinator import get_coordinator_pool
 
 import ast
 import imaplib
@@ -19,7 +20,7 @@ import mail_core.sync.remote_push as remote_push_mod
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import ExecutionOrigin, RemoteOperationStatus
 from mail_core.mail.domain.failures import FailurePhase, StructuredFailure, failure_phase_of
-from mail_core.mail.storage.models import Account, AccountSyncLease, Message, RemoteOperation, WorkerJob
+from mail_core.mail.storage.models import Account, Message, RemoteOperation
 from mail_core.net.bulkhead import EndpointCircuitOpenError
 from mail_core.providers.base import (
     IdleNotSupportedError,
@@ -431,7 +432,7 @@ def test_t093_remote_push_cas_and_identity_conflicts(monkeypatch):
         assert refreshed_nocopy.status == RemoteOperationStatus.FAILED.value
         assert "RemoteIdentityConflict" in str(refreshed_nocopy.last_error)
         assert session.get(Message, nocopy_msg_id).remote_id == "rid-nocopyuid"
-        followup = session.scalar(select(WorkerJob).where(WorkerJob.dedupe_key == f"remote-op-push:{aid}"))
+        followup = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'remote-op-push:{aid}'), None)
         assert followup is not None and followup.execution_origin == ExecutionOrigin.BACKGROUND.value
         with pytest.raises(RemoteIdentityConflict, match="COPYUID"):
             persist_move_remote_state(
@@ -500,13 +501,11 @@ def test_t093_remote_push_chunk_heartbeat_fencing_break(monkeypatch):
 
     def _apply_and_steal_lease(chunk):
         chunks_seen.append(len(chunk))
-        with Session() as steal_sess:
-            steal_sess.execute(
-                update(AccountSyncLease)
-                .where(AccountSyncLease.account_id == aid)
-                .values(fencing_token=AccountSyncLease.fencing_token + 1)
-            )
-            steal_sess.commit()
+        from mail_core.sync import leases as _lease_mod
+
+        _rec = _lease_mod._records[aid]
+        _rec.fencing_token = int(_rec.fencing_token) + 1
+        _lease_mod._counters[aid] = max(_lease_mod._counters.get(aid, 0), _rec.fencing_token)
         return [(it.op_id, RemoteOperationResult(success=True)) for it in chunk]
 
     monkeypatch.setattr(
@@ -549,13 +548,11 @@ def test_t093_remote_push_claim_and_capacity_fencing_mismatch(monkeypatch):
         aid1, oid1, aid2, oid2, aid3, oid3 = acc1.id, op1.id, acc2.id, op2.id, acc3.id, op3.id
 
     def _build_steal_and_capacity_err(*_a, **_k):
-        with Session() as steal_sess:
-            steal_sess.execute(
-                update(AccountSyncLease)
-                .where(AccountSyncLease.account_id == aid1)
-                .values(fencing_token=AccountSyncLease.fencing_token + 1)
-            )
-            steal_sess.commit()
+        from mail_core.sync import leases as _lease_mod
+
+        _rec = _lease_mod._records[aid1]
+        _rec.fencing_token = int(_rec.fencing_token) + 1
+        _lease_mod._counters[aid1] = max(_lease_mod._counters.get(aid1, 0), _rec.fencing_token)
         raise EndpointCircuitOpenError("open", endpoint=("direct", "imap.example.com", 993), retry_after_s=5.0)
 
     monkeypatch.setattr(remote_push_mod, "build_provider", _build_steal_and_capacity_err)
@@ -568,12 +565,12 @@ def test_t093_remote_push_claim_and_capacity_fencing_mismatch(monkeypatch):
 
     def _mark_and_bump_same_session(sess, op_row, **kwargs):
         out = real_mark(sess, op_row, **kwargs)
-        # Modify the locked lease row in the same uncommitted TX so heartbeat_lease fails cleanly without deadlock.
-        sess.execute(
-            update(AccountSyncLease)
-            .where(AccountSyncLease.account_id == aid2)
-            .values(fencing_token=AccountSyncLease.fencing_token + 1)
-        )
+        # Bump the in-process fencing token so the claim heartbeat fails cleanly.
+        from mail_core.sync import leases as _lease_mod
+
+        _rec = _lease_mod._records[aid2]
+        _rec.fencing_token = int(_rec.fencing_token) + 1
+        _lease_mod._counters[aid2] = max(_lease_mod._counters.get(aid2, 0), _rec.fencing_token)
         return out
 
     monkeypatch.setattr(remote_push_mod, "mark_remote_operation", _mark_and_bump_same_session)

@@ -1,6 +1,7 @@
 """t108: per-item remote push settlement, unknown outcomes and safe reconciliation."""
 
 from __future__ import annotations
+from mail_core.sync.coordinator import get_coordinator_pool
 
 import os
 import uuid
@@ -15,14 +16,7 @@ from mail_core.mail.application.remote_ops import (
     OUTCOME_UNKNOWN_MARKER,
     reclaim_stale_in_progress,
 )
-from mail_core.mail.storage.models import (
-    Account,
-    Folder,
-    Message,
-    MessageLocation,
-    RemoteOperation,
-    WorkerJob,
-)
+from mail_core.mail.storage.models import Account, Folder, Message, MessageLocation, RemoteOperation
 from mail_core.providers.base import RemoteOperationResult
 from mail_core.net.bulkhead import EndpointCircuitOpenError
 
@@ -452,13 +446,7 @@ def test_fresh_unknown_move_waits_for_grace_and_schedules_reconcile(monkeypatch)
     with Session() as session:
         op = session.get(RemoteOperation, op_id)
         assert op is not None and op.status == "in_progress"
-        followup = session.scalar(
-            select(WorkerJob).where(
-                WorkerJob.account_id == account_id,
-                WorkerJob.dedupe_key == f"remote-op-push:{account_id}",
-                WorkerJob.status == "pending",
-            )
-        )
+        followup = next((t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.dedupe_key == f'remote-op-push:{account_id}' and t.status == 'pending'), None)
         assert followup is not None
         assert followup.run_after > datetime.now(timezone.utc)
 

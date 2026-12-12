@@ -34,13 +34,17 @@ _BASE = datetime(2026, 11, 9, 12, 0, 0, tzinfo=timezone.utc)
 class _FakeSession:
     def __init__(self, acc):
         self._acc = acc
-        self.events = []
+        self.info: dict = {}
+
+    @property
+    def events(self):
+        return self.info.get("_pending_bus_events", [])
 
     def get(self, _model, _pk):
         return self._acc
 
     def add(self, event):
-        self.events.append(event)
+        self.info.setdefault("_pending_bus_events", []).append(event)
 
     def flush(self):
         pass
@@ -121,12 +125,12 @@ def test_connectivity_transition_publishes_account_event():
     session = _FakeSession(acc)
     health.record_connectivity_failure(session, uuid.uuid4(), error="timeout", now=_BASE)
     assert len(session.events) == 1
-    assert session.events[0].payload == {"connectivity_state": ConnectivityState.DEGRADED.value}
+    assert session.events[0]["payload"] == {"connectivity_state": ConnectivityState.DEGRADED.value}
     health.record_connectivity_failure(session, uuid.uuid4(), error="timeout", now=_BASE)
     assert len(session.events) == 1
     health.record_connectivity_success(session, uuid.uuid4(), now=_BASE)
     assert len(session.events) == 2
-    assert session.events[1].payload == {"connectivity_state": ConnectivityState.CONNECTED.value}
+    assert session.events[1]["payload"] == {"connectivity_state": ConnectivityState.CONNECTED.value}
 
 
 def test_unreachable_probe_due_uses_explicit_next_at_then_failure_timestamps():
@@ -279,8 +283,12 @@ def test_resolve_sync_context_uses_typed_column_and_ignores_payload_marker():
 
 
 def test_reschedule_job_count_failure_keeps_id_and_counts_failure():
-    job = SimpleNamespace(
+    from mail_core.sync.coordinator import CoordinatorTask
+
+    job = CoordinatorTask(
         id=uuid.uuid4(),
+        job_type="sync_folder_metadata",
+        account_id=uuid.uuid4(),
         status=JobStatus.CLAIMED.value,
         locked_by="w1",
         locked_at=_BASE,
@@ -288,9 +296,8 @@ def test_reschedule_job_count_failure_keeps_id_and_counts_failure():
         failure_attempts=0,
         last_error=None,
         payload={"folder_id": str(uuid.uuid4())},
-        run_after=None,
-        execution_generation=None,
         priority=55,
+        execution_origin="foreground",
     )
     original_id = job.id
     reschedule_job(

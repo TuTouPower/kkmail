@@ -1,6 +1,7 @@
 """POST /messages/{id}/read and /flag enqueue remote_operations."""
 
 from __future__ import annotations
+from mail_core.sync.coordinator import get_coordinator_pool
 
 import os
 import uuid
@@ -14,7 +15,7 @@ from mail_core.api.app import app
 from tests.mail_core.conftest import TEST_API_KEY
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import JobType, RemoteOperationStatus
-from mail_core.mail.storage.models import Account, AccountGroup, Folder, Message, MessageLocation, RemoteOperation, WorkerJob
+from mail_core.mail.storage.models import Account, AccountGroup, Folder, Message, MessageLocation, RemoteOperation
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("MAIL_CORE_DATABASE_URL"),
@@ -105,12 +106,7 @@ def test_mark_read_and_flag_enqueue_ops():
         assert "mark_read" in types and "set_flag" in types
         assert all(o.status == RemoteOperationStatus.PENDING.value for o in ops)
         jobs = list(
-            session.scalars(
-                select(WorkerJob).where(
-                    WorkerJob.account_id == msg.account_id,
-                    WorkerJob.job_type == JobType.REMOTE_OPERATION_PUSH.value,
-                )
-            )
+            [t for t in get_coordinator_pool().snapshot() if t.account_id == msg.account_id and t.job_type == JobType.REMOTE_OPERATION_PUSH.value]
         )
         assert len(jobs) >= 1
 
@@ -120,7 +116,7 @@ def test_mark_read_and_flag_enqueue_ops():
 
 def test_mark_read_recomputes_all_locations_and_is_idempotent():
     from mail_core.mail.application.mutations import set_message_read
-    from mail_core.mail.storage.models import FolderStats, OutboxEvent
+    from mail_core.mail.storage.models import FolderStats
     from unittest.mock import patch
 
     Session = get_session_factory()
@@ -166,14 +162,12 @@ def test_mark_read_recomputes_all_locations_and_is_idempotent():
         ops = list(session.scalars(select(RemoteOperation).where(RemoteOperation.account_id == aid)))
         assert sum(1 for o in ops if o.op_type == "mark_read") == 1
 
-        folder_events = list(
-            session.scalars(
-                select(OutboxEvent).where(
-                    OutboxEvent.account_id == aid,
-                    OutboxEvent.event_type == "folder.stats_updated",
-                )
-            )
-        )
+        from mail_core.realtime.dispatcher import get_dispatcher
+
+        folder_events = [
+            item for _seq, item in (get_dispatcher().fetch_since(after_seq=0, limit=10000) or [])
+            if item.account_id == str(aid) and item.event_type == "folder.stats_updated"
+        ]
         folder_ids = {e.payload.get("folder_id") for e in folder_events}
         assert str(fid1) in folder_ids and str(fid2) in folder_ids
 
@@ -341,7 +335,7 @@ def test_local_only_messages_keep_read_flag_local_and_reject_trash():
         message = session.get(Message, mid)
         assert message is not None and message.is_read is True and message.is_flagged is True
         assert session.scalars(select(RemoteOperation).where(RemoteOperation.account_id == message.account_id)).all() == []
-        assert session.scalars(select(WorkerJob).where(WorkerJob.account_id == message.account_id)).all() == []
+        assert [t for t in get_coordinator_pool().snapshot() if t.account_id == message.account_id] == []
 
     trash = client.post(f"/api/mail/messages/{mid}/trash")
     assert trash.status_code == 409

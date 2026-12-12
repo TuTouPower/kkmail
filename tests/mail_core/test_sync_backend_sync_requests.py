@@ -11,13 +11,7 @@ from sqlalchemy import select
 from mail_core.db.session import get_session_factory
 from mail_core.mail.application.sync_plans import create_sync_plan
 from mail_core.mail.application.sync_scope import canonical_scope, resolve_intent_targets
-from mail_core.mail.storage.models import (
-    Account,
-    Folder,
-    SyncCheckpoint,
-    SyncPlan,
-    SyncTarget,
-)
+from mail_core.mail.storage.models import Account, Folder, SyncCheckpoint
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("MAIL_CORE_DATABASE_URL"),
@@ -136,9 +130,13 @@ def test_maintenance_plan_is_one_plan_with_foreground_inbox_and_background_sibli
         plan_id = plan.id
 
     with Session() as session:
-        plans = list(session.scalars(select(SyncPlan)).all())
+        from mail_core.mail.application.sync_plans import get_sync_plan_tracker
+
+        _plan = get_sync_plan_tracker().get_plan(plan_id)
+        assert _plan is not None
+        plans = [_plan]
         assert [p.id for p in plans] == [plan_id]
-        targets = list(session.scalars(select(SyncTarget).where(SyncTarget.plan_id == plan_id)).all())
+        targets = list(_plan.targets)
         by_folder = {t.folder_id: t for t in targets}
         assert by_folder[inbox_id].priority_class == "foreground"
         assert by_folder[sibling_id].priority_class == "background"

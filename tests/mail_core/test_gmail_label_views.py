@@ -106,110 +106,6 @@ def test_label_membership_becomes_location_and_views_return_real_counts():
         assert sorted(item.subject for item in all_page.items) == ["subject-1", "subject-2"]
 
 
-def test_view_labels_only_migrate_for_gmail_accounts_and_are_idempotent():
-    """t092: 0004 迁移依赖已被 0007 移除的 folders.sync_status 列；在隔离的 0004 临时库验证幂等性。"""
-    import importlib
-    import os
-    from pathlib import Path
-    from alembic import command
-    from alembic.config import Config
-    from sqlalchemy import create_engine, text
-    from sqlalchemy.engine import make_url
-    from sqlalchemy.pool import NullPool
-
-    migration = importlib.import_module(
-        "mail_core.db.alembic.versions.20261123_0004_gmail_label_views"
-    )
-    root = Path(__file__).resolve().parents[2]
-    parsed = make_url(os.environ["MAIL_CORE_DATABASE_URL"])
-    db_name = f"kkmail_mig0004_{uuid.uuid4().hex[:16]}"
-    admin_url = parsed.set(database="postgres").render_as_string(hide_password=False)
-    temp_url = parsed.set(database=db_name).render_as_string(hide_password=False)
-    admin = create_engine(admin_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
-    target = create_engine(temp_url, poolclass=NullPool)
-    cfg = Config(str(root / "src/mail_core/db/alembic.ini"))
-    cfg.set_main_option("script_location", str(root / "src/mail_core/db/alembic"))
-    cfg.set_main_option("sqlalchemy.url", temp_url.replace("%", "%%"))
-
-    try:
-        with admin.connect() as conn:
-            conn.execute(text(f'CREATE DATABASE "{db_name}"'))
-        command.upgrade(cfg, "20261123_0004")
-
-        gmail_id = uuid.uuid4()
-        other_id = uuid.uuid4()
-        gmail_folder_id = uuid.uuid4()
-        other_folder_id = uuid.uuid4()
-        with target.begin() as conn:
-            conn.execute(
-                text("INSERT INTO accounts (id, email, provider) VALUES (:id, :email, 'imap')"),
-                [
-                    {"id": gmail_id, "email": f"mig-gmail-{uuid.uuid4().hex[:8]}@gmail.com"},
-                    {"id": other_id, "email": f"mig-other-{uuid.uuid4().hex[:8]}@example.com"},
-                ],
-            )
-            conn.execute(
-                text(
-                    "INSERT INTO folders (id, account_id, remote_id, name, role, kind, sync_status) "
-                    "VALUES (:id, :aid, :rid, :name, :role, :kind, :status)"
-                ),
-                [
-                    {
-                        "id": gmail_folder_id,
-                        "aid": gmail_id,
-                        "rid": "[Gmail]/All Mail",
-                        "name": "All Mail",
-                        "role": "all",
-                        "kind": CONTAINER,
-                        "status": "paused",
-                    },
-                    {
-                        "id": other_folder_id,
-                        "aid": other_id,
-                        "rid": "custom-all",
-                        "name": "All",
-                        "role": "all",
-                        "kind": CONTAINER,
-                        "status": "paused",
-                    },
-                ],
-            )
-            conn.execute(migration.view_update_statement("view", "idle"))
-            conn.execute(migration.view_update_statement("view", "idle"))
-
-            gmail_row = (
-                conn.execute(
-                    text("SELECT kind, sync_status FROM folders WHERE id = :id"),
-                    {"id": gmail_folder_id},
-                )
-                .mappings()
-                .one()
-            )
-            other_row = (
-                conn.execute(
-                    text("SELECT kind, sync_status FROM folders WHERE id = :id"),
-                    {"id": other_folder_id},
-                )
-                .mappings()
-                .one()
-            )
-            assert gmail_row["kind"] == VIEW
-            assert gmail_row["sync_status"] == "idle"
-            assert other_row["kind"] == CONTAINER
-            assert other_row["sync_status"] == "paused"
-            assert conn.execute(text("SELECT count(*) FROM messages")).scalar_one() == 0
-    finally:
-        target.dispose()
-        with admin.connect() as conn:
-            conn.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :db AND pid <> pg_backend_pid()"
-                ),
-                {"db": db_name},
-            )
-            conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}"'))
-        admin.dispose()
 
 
 def test_label_mapping_is_derived_from_db_when_not_supplied():
@@ -294,7 +190,7 @@ def _seed_important_projection(session, *, email: str):
 
 
 def test_label_snapshot_tri_state_replaces_and_clears_view_membership():
-    from mail_core.mail.storage.models import OutboxEvent
+    pass
 
     Session = get_session_factory()
     with Session() as session:
@@ -335,7 +231,9 @@ def test_label_snapshot_tri_state_replaces_and_clears_view_membership():
             select(MessageLocation.id).where(MessageLocation.folder_id == important.id)
         ) is not None
 
-        before_clear = int(session.scalar(select(func.max(OutboxEvent.id))) or 0)
+        from mail_core.realtime.dispatcher import get_dispatcher as _gd_before
+
+        before_clear = _gd_before().bus_head()[1]
         apply(())
         assert session.scalar(
             select(MessageLocation.id).where(MessageLocation.folder_id == important.id)
@@ -344,13 +242,15 @@ def test_label_snapshot_tri_state_replaces_and_clears_view_membership():
         assert {
             item["role"]: item for item in list_folder_stats_for_account(session, account.id)
         }["important"]["total_count"] == 0
-        assert session.scalar(
-            select(OutboxEvent.id).where(
-                OutboxEvent.id > before_clear,
-                OutboxEvent.event_type == "folder.stats_updated",
-                OutboxEvent.payload["folder_id"].astext == str(important.id),
-            )
-        ) is not None
+        _published = [
+            {"event_type": item.event_type, "payload": item.payload}
+            for _seq, item in (_gd_before().fetch_since(after_seq=before_clear, limit=1000) or [])
+        ]
+        _staged = list(session.info.get("_pending_bus_events", []))
+        assert any(
+            e["event_type"] == "folder.stats_updated" and e["payload"].get("folder_id") == str(important.id)
+            for e in _published + _staged
+        )
 
         apply(("\\Important",))
         assert session.scalar(
@@ -359,7 +259,7 @@ def test_label_snapshot_tri_state_replaces_and_clears_view_membership():
 
 
 def test_delta_old_uid_label_snapshot_updates_view_and_notifications():
-    from mail_core.mail.storage.models import OutboxEvent
+    pass
     from mail_core.providers.base import DeltaChange, DeltaPage
     from mail_core.sync import apply_delta_page
 
@@ -387,7 +287,9 @@ def test_delta_old_uid_label_snapshot_updates_view_and_notifications():
         message_id = session.scalar(
             select(Message.id).where(Message.remote_id == "delta-tri-1")
         )
-        before_clear = int(session.scalar(select(func.max(OutboxEvent.id))) or 0)
+        from mail_core.realtime.dispatcher import get_dispatcher as _gd_before
+
+        before_clear = _gd_before().bus_head()[1]
         apply_delta_page(
             session,
             account_id=account.id,
@@ -412,17 +314,18 @@ def test_delta_old_uid_label_snapshot_updates_view_and_notifications():
         assert {
             item["role"]: item for item in list_folder_stats_for_account(session, account.id)
         }["important"]["total_count"] == 0
-        removal_events = list(
-            session.scalars(select(OutboxEvent).where(OutboxEvent.id > before_clear))
-        )
+        removal_events = [
+            {"event_type": item.event_type, "payload": item.payload}
+            for _seq, item in (_gd_before().fetch_since(after_seq=before_clear, limit=1000) or [])
+        ] + list(session.info.get("_pending_bus_events", []))
         assert any(
-            event.event_type == "message.upserted"
-            and str(message_id) in event.payload.get("message_ids", [])
+            event["event_type"] == "message.upserted"
+            and str(message_id) in event["payload"].get("message_ids", [])
             for event in removal_events
         )
         assert any(
-            event.event_type == "folder.stats_updated"
-            and event.payload.get("folder_id") == str(important.id)
+            event["event_type"] == "folder.stats_updated"
+            and event["payload"].get("folder_id") == str(important.id)
             for event in removal_events
         )
 
@@ -588,7 +491,7 @@ def test_metadata_protocol_stub_tri_state_preserves_clears_and_adds_membership()
 
 
 def test_label_removal_on_view_only_legacy_message_deletes_the_message():
-    from mail_core.mail.storage.models import Message, OutboxEvent
+    from mail_core.mail.storage.models import Message
     from mail_core.providers.base import DeltaChange, DeltaPage
     from mail_core.sync import apply_delta_page
 
@@ -626,10 +529,15 @@ def test_label_removal_on_view_only_legacy_message_deletes_the_message():
         )
         session.flush()
         assert session.get(Message, message.id) is None
-        assert session.scalar(
-            select(OutboxEvent.id).where(
-                OutboxEvent.event_type == "message.removed",
-                OutboxEvent.payload["message_id"].astext == str(message.id),
-            )
-        ) is not None
+        from mail_core.realtime.dispatcher import get_dispatcher as _gd_now
+
+        _staged = list(session.info.get("_pending_bus_events", []))
+        _published = [
+            {"event_type": item.event_type, "payload": item.payload}
+            for _seq, item in (_gd_now().fetch_since(after_seq=0, limit=1000) or [])
+        ]
+        assert any(
+            e["event_type"] == "message.removed" and e["payload"].get("message_id") == str(message.id)
+            for e in _published + _staged
+        )
         assert unified_inbox(session, folder_id=important.id).items == []

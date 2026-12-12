@@ -362,7 +362,7 @@ def test_multilocation_flag_update_refreshes_all_folder_stats():
 
 def test_multilocation_delete_single_location_refreshes_stats_and_emits_event():
     """P2-03: removing a message location updates folder stats and emits event even if message stays in other folders."""
-    from mail_core.mail.storage.models import FolderStats, MessageLocation, OutboxEvent
+    from mail_core.mail.storage.models import FolderStats, MessageLocation
 
     Session = get_session_factory()
     with Session() as session:
@@ -436,14 +436,19 @@ def test_multilocation_delete_single_location_refreshes_stats_and_emits_event():
         remaining_msg = session.get(Message, msg_id)
         assert remaining_msg is not None
 
-        # Verify invalidate event was emitted for folder A
-        events = list(
-            session.scalars(
-                select(OutboxEvent)
-                .where(OutboxEvent.account_id == account_id)
-                .order_by(OutboxEvent.id.desc())
-                .limit(5)
-            ).all()
-        )
-        types = [e.event_type for e in events]
+        # Verify invalidate event was emitted for folder A (bus: published + staged)
+        from mail_core.realtime.dispatcher import get_dispatcher as _gd_flag
+
+        _bus = [
+            {"event_type": item.event_type}
+            for _seq, item in (_gd_flag().fetch_since(after_seq=0, limit=10000) or [])
+            if item.account_id == str(account_id)
+        ]
+        _staged = [
+            {"event_type": e["event_type"]}
+            for e in session.info.get("_pending_bus_events", [])
+            if e.get("account_id") == str(account_id)
+        ]
+        events = _staged + _bus
+        types = [e["event_type"] for e in events]
         assert "message.upserted" in types or "folder.stats_updated" in types

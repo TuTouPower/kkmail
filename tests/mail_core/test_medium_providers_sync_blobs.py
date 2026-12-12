@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from mail_core.sync.coordinator import CoordinatorTask
 from mail_core.mail.domain.enums import JobStatus
 from mail_core.providers.graph import GraphProvider
 from mail_core.providers.http import CursorInvalidError
@@ -534,14 +535,14 @@ def test_enqueue_account_sync_raises_when_disabled():
 def test_handle_job_skips_when_sync_disabled():
     from unittest.mock import MagicMock, patch
     from mail_core.mail.domain.enums import JobType
-    from mail_core.mail.storage.models import Account, WorkerJob
+    from mail_core.mail.storage.models import Account
     from mail_core.worker.handlers import handle_job
 
     mock_session = MagicMock()
     acc = Account(email="dis@ex.com", provider="imap", sync_enabled=False)
     mock_session.get.return_value = acc
 
-    job = WorkerJob(
+    job = CoordinatorTask(
         id=uuid.uuid4(),
         job_type=JobType.SYNC_FOLDER_DELTA.value,
         account_id=uuid.uuid4(),

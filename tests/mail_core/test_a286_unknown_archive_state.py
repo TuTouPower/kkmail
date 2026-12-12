@@ -31,10 +31,9 @@ def _run_with_state(monkeypatch, raw_state: str):
         claimed_at=None,
         updated_at=None,
     )
-    message = SimpleNamespace(account_id=uuid.uuid4(), remote_id="verified-remote-id")
+    message = SimpleNamespace(account_id=uuid.uuid4(), remote_id="verified-remote-id", archive_state=raw_state, archive_error=None, updated_at=None)
     session = Mock()
-    session.get.side_effect = lambda model, _mid: {Message: message}.get(model)
-    session.scalar.side_effect = lambda _stmt: state
+    session.get.side_effect = lambda model, _mid, **_kw: {Message: message}.get(model)
 
     class SessionFactory:
         def __enter__(self):

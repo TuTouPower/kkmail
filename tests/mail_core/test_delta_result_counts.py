@@ -11,16 +11,7 @@ from sqlalchemy import select
 import mail_core.sync.delta as delta
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import OutboxEventType
-from mail_core.mail.storage.models import (
-    Account,
-    AccountSyncLease,
-    Folder,
-    FolderStats,
-    Message,
-    MessageSearch,
-    OutboxEvent,
-    SyncCheckpoint,
-)
+from mail_core.mail.storage.models import Account, Folder, FolderStats, Message, MessageSearch, SyncCheckpoint
 from mail_core.providers.base import DeltaChange, DeltaPage, RemoteMessageMeta
 from mail_core.sync.leases import FencingMismatch
 
@@ -34,7 +25,6 @@ def test_delta_apply_counts_only_changed_upserts(monkeypatch):
     monkeypatch.setattr(delta, "upsert_messages", lambda *_args, **_kwargs: outcomes)
     monkeypatch.setattr(delta, "upsert_message_search", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(delta, "_apply_flag_patches", lambda *_args, **_kwargs: (0, []))
-    monkeypatch.setattr(delta, "messages_upserted_event", lambda *_args, **_kwargs: object())
     monkeypatch.setattr(delta, "recompute_folder_stats", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(delta, "commit_checkpoint", lambda *_args, **_kwargs: None)
 
@@ -114,15 +104,9 @@ def test_pg_delta_result_counts_and_persistence_side_effects():
                 role="inbox",
             )
         )
-        session.add(
-            AccountSyncLease(
-                account_id=account_id,
-                owner_id="w-delta-test",
-                lease_expires_at=now + timedelta(minutes=5),
-                heartbeat_at=now,
-                fencing_token=1,
-            )
-        )
+        from mail_core.sync.leases import acquire_lease as _acq_lease
+
+        _acq_lease(session, account_id=account_id, owner_id="w-delta-test", ttl=timedelta(minutes=5))
         session.add(
             SyncCheckpoint(
                 account_id=account_id,
@@ -181,13 +165,10 @@ def test_pg_delta_result_counts_and_persistence_side_effects():
         session.commit()
         assert init_result.upserted == 2
 
-    # Get baseline outbox event IDs so we can cleanly isolate subsequent events
-    with Session() as session:
-        baseline_outbox_ids = set(
-            session.scalars(
-                select(OutboxEvent.id).where(OutboxEvent.account_id == account_id)
-            ).all()
-        )
+    # Baseline bus sequence so we can cleanly isolate subsequent events
+    from mail_core.realtime.dispatcher import get_dispatcher as _gd_base
+
+    _baseline_seq = _gd_base().bus_head()[1]
 
     # 3. Apply delta page with two messages:
     # - remote-1: subject changes ("Updated Subject 1") and marked read (True) -> changed
@@ -257,14 +238,14 @@ def test_pg_delta_result_counts_and_persistence_side_effects():
         assert stats.total_count == 2
         assert stats.unread_count == 0  # both are now read
 
-        # Outbox events: verify only changed message ID is included in new MESSAGE_UPSERTED events
-        new_events = list(
-            session.scalars(
-                select(OutboxEvent)
-                .where(OutboxEvent.account_id == account_id, OutboxEvent.id.not_in(baseline_outbox_ids))
-                .order_by(OutboxEvent.id.asc())
-            ).all()
-        )
+        # Bus events: verify only changed message ID is included in new MESSAGE_UPSERTED events
+        from mail_core.realtime.dispatcher import get_dispatcher as _gd_new
+
+        new_events = [
+            item
+            for _seq, item in (_gd_new().fetch_since(after_seq=_baseline_seq, limit=10000) or [])
+            if item.account_id == str(account_id)
+        ]
         assert len(new_events) >= 1
         upsert_events = [e for e in new_events if e.event_type == OutboxEventType.MESSAGE_UPSERTED.value]
         assert len(upsert_events) == 1
@@ -309,15 +290,12 @@ def test_pg_delta_invalid_fencing_token_rejects():
                 role="inbox",
             )
         )
-        session.add(
-            AccountSyncLease(
-                account_id=account_id,
-                owner_id="w-fence-test",
-                lease_expires_at=now + timedelta(minutes=5),
-                heartbeat_at=now,
-                fencing_token=5,
-            )
-        )
+        from mail_core.sync import leases as _lease_mod
+        from mail_core.sync.leases import acquire_lease as _acq_lease2
+
+        _h = _acq_lease2(session, account_id=account_id, owner_id="w-fence-test", ttl=timedelta(minutes=5))
+        _lease_mod._records[account_id].fencing_token = 5
+        _lease_mod._counters[account_id] = 5
         session.commit()
 
     meta = RemoteMessageMeta(

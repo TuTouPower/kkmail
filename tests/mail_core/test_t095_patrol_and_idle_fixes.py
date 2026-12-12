@@ -1,6 +1,7 @@
 """t095 Finding 4 & AC-003/AC-004 real PG and stub-socket regression tests."""
 
 from __future__ import annotations
+from mail_core.sync.coordinator import get_coordinator_pool
 
 import contextlib
 import os
@@ -25,25 +26,38 @@ from mail_core.mail.domain.enums import (
     JobType,
     SyncActivity,
 )
-from mail_core.mail.storage.models import (
-    Account,
-    Folder,
-    FolderPatrolStatus,
-    SyncCheckpoint,
-    WorkerJob,
-)
+from mail_core.mail.storage.models import Account, Folder, SyncCheckpoint
 from mail_core.providers.base import DeltaPage, FolderStatus
 from mail_core.providers.http import PermanentAuthError, RateLimitedError
 from mail_core.providers.imap import ImapProvider
 from mail_core.sync.idle_policy import IdleCandidate, IdleWatcherConfig
 from mail_core.sync.idle_watcher import IdleWatcherManager
 from mail_core.sync.patrol import (
+
+
+
     PATROL_COOLDOWN_S,
     PatrolConfig,
     _is_account_in_cooldown,
     reset_patrol_cooldowns,
     schedule_folder_status_patrol,
 )
+
+class _PatrolSnap:
+    def __init__(self, payload):
+        self.last_status = payload.get("status") if payload else None
+        raw_at = payload.get("last_probe_at") if payload else None
+        self.last_probe_at = datetime.fromisoformat(str(raw_at)) if raw_at else None
+        self.last_probe_failures = int(payload.get("last_probe_failures") or 0) if payload else 0
+
+
+def _fps(session, folder_id):
+    folder = session.get(Folder, folder_id)
+    if folder is None:
+        return None
+    payload = folder.last_patrol_status if isinstance(folder.last_patrol_status, dict) else None
+    return _PatrolSnap(payload) if payload is not None else None
+
 
 
 @pytest.fixture(autouse=True)
@@ -186,13 +200,7 @@ def test_patrol_releases_transaction_during_probe_and_preserves_concurrent_confi
         assert acc_row.config["outbound_proxy"] == "socks5://127.0.0.1:1090"
         assert acc_row.config["concurrent_fg_key"] == "keep-me"
         assert acc_row.config["sync_settings"] == {"days": 30}
-        fps_rows = list(
-            session.scalars(
-                select(FolderPatrolStatus).where(
-                    FolderPatrolStatus.folder_id.in_(folder_ids)
-                )
-            ).all()
-        )
+        fps_rows = [f for f in session.scalars(select(Folder).where(Folder.id.in_(folder_ids))).all() if f.last_patrol_status]
         assert len(fps_rows) == 1
 
     # Recovery after cooldown expires must ALSO run outside DB tx and preserve concurrent edits when clearing cooldown.
@@ -387,11 +395,7 @@ def test_patrol_auth_failure_invalidates_preserves_config_and_isolates_shared_en
         assert "patrol_cooldown_until" not in (row_b.config or {})
         assert _is_account_in_cooldown(acc_b_id, now) is False
 
-        fps_a = list(
-            session.scalars(
-                select(FolderPatrolStatus).where(FolderPatrolStatus.folder_id.in_(a_folder_ids))
-            ).all()
-        )
+        fps_a = [f for f in session.scalars(select(Folder).where(Folder.id.in_(a_folder_ids))).all() if f.last_patrol_status]
         assert len(fps_a) == 1
 
     # Also verify direct mark_credential_invalid preserves concurrent committed Account.config edits even from stale session.
@@ -451,8 +455,8 @@ def test_patrol_single_folder_unknown_error_does_not_short_circuit_account():
         assert row.connectivity_state == ConnectivityState.CONNECTED.value
         assert "patrol_cooldown_until" not in (row.config or {})
         assert _is_account_in_cooldown(acc_id, datetime.now(timezone.utc)) is False
-        assert session.get(FolderPatrolStatus, sent_id).last_probe_failures == 1
-        assert session.get(FolderPatrolStatus, trash_id).last_probe_failures == 0
+        assert _fps(session, sent_id).last_probe_failures == 1
+        assert _fps(session, trash_id).last_probe_failures == 0
 
 
 @_PG_SKIP
@@ -490,7 +494,7 @@ def test_patrol_rate_limited_control_error_does_not_mark_unreachable_and_slows_r
         assert row.credential_state == CredentialState.VALID.value
         assert "patrol_cooldown_until" not in (row.config or {})
         assert _is_account_in_cooldown(acc_id, datetime.now(timezone.utc)) is False
-        fps_sent = session.get(FolderPatrolStatus, sent_id)
+        fps_sent = _fps(session, sent_id)
         assert fps_sent.last_probe_at == now
         assert fps_sent.last_probe_failures == 1
 
@@ -600,7 +604,7 @@ def test_patrol_caller_open_tx_compatibility_without_premature_commit():
         assert session.in_transaction() is True
         assert "patrol_cooldown_until" not in (session.get(Account, acc_id).config or {})
         assert _is_account_in_cooldown(acc_id, datetime.now(timezone.utc)) is True
-        assert session.get(FolderPatrolStatus, sent_id) is not None
+        assert _fps(session, sent_id) is not None
         session.rollback()
 
     with Session() as session:
@@ -1295,12 +1299,7 @@ def test_idle_disconnect_catchup_cancel_and_polling_fallback_real_pg(monkeypatch
     def _jobs_for(aid: uuid.UUID, fid: uuid.UUID) -> list[WorkerJob]:
         with Session() as session:
             return list(
-                session.scalars(
-                    select(WorkerJob).where(
-                        WorkerJob.dedupe_key == f"delta:{aid}:{fid}",
-                        WorkerJob.job_type == JobType.SYNC_FOLDER_DELTA.value,
-                    )
-                ).all()
+                [t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'delta:{aid}:{fid}' and t.job_type == JobType.SYNC_FOLDER_DELTA.value]
             )
 
     manager = IdleWatcherManager(
@@ -1325,11 +1324,9 @@ def test_idle_disconnect_catchup_cancel_and_polling_fallback_real_pg(monkeypatch
 
         # 2. Remove first catchup job, force socket drop, verify reconnect + catchup delta job!
         with Session() as session:
-            job = session.scalar(
-                select(WorkerJob).where(WorkerJob.dedupe_key == f"delta:{drop_acc_id}:{drop_inbox_id}")
-            )
+            job = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'delta:{drop_acc_id}:{drop_inbox_id}'), None)
             assert job is not None
-            session.delete(job)
+            get_coordinator_pool().remove(job)
             session.commit()
         assert _jobs_for(drop_acc_id, drop_inbox_id) == []
 
@@ -1354,11 +1351,9 @@ def test_idle_disconnect_catchup_cancel_and_polling_fallback_real_pg(monkeypatch
 
         # Even with its catchup job cleared, held acc_drop is skipped by polling.
         with Session() as session:
-            drop_job = session.scalar(
-                select(WorkerJob).where(WorkerJob.dedupe_key == f"delta:{drop_acc_id}:{drop_inbox_id}")
-            )
+            drop_job = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'delta:{drop_acc_id}:{drop_inbox_id}'), None)
             assert drop_job is not None and drop_job.priority == 60
-            session.delete(drop_job)
+            get_coordinator_pool().remove(drop_job)
             session.commit()
         with Session() as session:
             skipped_while_held = schedule_periodic_inbox_sync(

@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import event, select, func
 
 from mail_core.db.session import get_session_factory
-from mail_core.mail.storage import Account, Folder, FolderStats, Message, MessageArchiveState, OutboxEvent
+from mail_core.mail.storage import Account, Folder, FolderStats, Message
 from mail_core.providers.base import MetadataPage, RemoteMessageMeta
 from mail_core.sync import acquire_lease, apply_metadata_page
 
@@ -66,14 +66,14 @@ def test_apply_metadata_page_writes_messages_stats_outbox_checkpoint():
         assert result.exhausted
         msgs = session.scalars(select(Message).where(Message.account_id == acc.id)).all()
         assert len(msgs) == 2
-        archives = session.scalars(select(MessageArchiveState)).all()
-        assert all(a.state == "metadata_synced" for a in archives if a.message_id in {m.id for m in msgs})
+        assert all(m.archive_state == "metadata_synced" for m in msgs)
         stats = session.get(FolderStats, folder.id)
         assert stats.total_count == 2
         assert stats.unread_count == 1
-        events = session.scalars(
-            select(OutboxEvent).where(OutboxEvent.account_id == acc.id).order_by(OutboxEvent.id)
-        ).all()
+        from mail_core.realtime.dispatcher import get_dispatcher
+
+        _rows = get_dispatcher().fetch_since(after_seq=0, limit=1000) or []
+        events = [item for _seq, item in _rows if item.account_id == str(acc.id)]
         # One batched upsert event per page (not per message) + one stats event.
         assert [e.event_type for e in events] == ["message.upserted", "folder.stats_updated"]
         assert sorted(events[0].payload["message_ids"]) == sorted(str(m.id) for m in msgs)
@@ -91,11 +91,13 @@ def test_apply_metadata_page_writes_messages_stats_outbox_checkpoint():
         assert again.upserted == 2
         for m in session.scalars(select(Message).where(Message.account_id == acc.id)):
             assert m.updated_at == before[m.id]
-        n_upsert = session.scalar(
-            select(func.count())
-            .select_from(OutboxEvent)
-            .where(OutboxEvent.account_id == acc.id, OutboxEvent.event_type == "message.upserted")
-        )
+        from mail_core.realtime.dispatcher import get_dispatcher as _gd_count
+
+        n_upsert = len([
+            1
+            for _seq, _item in (_gd_count().fetch_since(after_seq=0, limit=10000) or [])
+            if _item.account_id == str(acc.id) and _item.event_type == "message.upserted"
+        ])
         assert n_upsert == 1
 
 
@@ -181,101 +183,6 @@ def test_upsert_messages_and_search_index_batch_page_work():
         session.commit()
 
 
-@pytest.mark.parametrize("sync_path", ("metadata", "delta"))
-def test_sync_paths_rethread_unchanged_outcome_when_parent_arrives(sync_path):
-    from mail_core.mail.storage import Thread, ThreadMessage
-    from mail_core.providers.base import DeltaChange, DeltaPage
-    from mail_core.sync.delta import apply_delta_page
-
-    Session = get_session_factory()
-    now = datetime.now(timezone.utc)
-    with Session() as session:
-        account = Account(email=f"thread-{uuid.uuid4().hex[:8]}@example.com", provider="graph")
-        session.add(account)
-        session.flush()
-        folder = Folder(account_id=account.id, remote_id="INBOX", name="INBOX", role="inbox")
-        session.add(folder)
-        session.flush()
-        lease = acquire_lease(session, account_id=account.id, owner_id="thread-test", ttl=timedelta(minutes=5))
-
-        def apply_upserts(items, cursor, exhausted=False):
-            if sync_path == "metadata":
-                apply_metadata_page(
-                    session,
-                    account_id=account.id,
-                    folder_id=folder.id,
-                    fencing_token=lease.fencing_token,
-                    page=MetadataPage(
-                        items=items,
-                        next_cursor={"uid_next": 3, "uidvalidity": 7},
-                        exhausted=exhausted,
-                    ),
-                )
-            else:
-                apply_delta_page(
-                    session,
-                    account_id=account.id,
-                    folder_id=folder.id,
-                    fencing_token=lease.fencing_token,
-                    page=DeltaPage(
-                        changes=[DeltaChange(kind="upsert", remote_id=meta.remote_id, meta=meta) for meta in items],
-                        next_cursor={"historyId": cursor},
-                        exhausted=exhausted,
-                    ),
-                )
-
-        child_meta = RemoteMessageMeta(
-            remote_id="thread-child",
-            subject="Re: Root",
-            from_address="child@example.com",
-            from_name=None,
-            sort_time=now,
-            is_read=False,
-            has_attachments=False,
-            internet_message_id="<child@example.com>",
-            in_reply_to="<parent@example.com>",
-            references="<parent@example.com>",
-            uid=2,
-        )
-        apply_upserts([child_meta], "1")
-        child = session.scalar(select(Message).where(Message.remote_id == child_meta.remote_id))
-        assert child is not None and child.thread_id is not None
-        original_thread_id = child.thread_id
-
-        apply_upserts([child_meta], "2")
-        assert child.thread_id == original_thread_id
-        assert session.scalar(
-            select(func.count()).select_from(Thread).where(Thread.account_id == account.id)
-        ) == 1
-
-        parent_meta = RemoteMessageMeta(
-            remote_id="thread-parent",
-            subject="Root",
-            from_address="parent@example.com",
-            from_name=None,
-            sort_time=now,
-            is_read=False,
-            has_attachments=False,
-            internet_message_id="<parent@example.com>",
-            uid=1,
-        )
-        apply_upserts([parent_meta, child_meta], "3", exhausted=True)
-
-        parent = session.scalar(select(Message).where(Message.remote_id == parent_meta.remote_id))
-        assert parent is not None and parent.thread_id is not None
-        assert parent.thread_id != original_thread_id
-        assert child.thread_id == parent.thread_id
-        child_threads = session.scalars(
-            select(ThreadMessage.thread_id).where(ThreadMessage.message_id == child.id)
-        ).all()
-        assert child_threads == [parent.thread_id]
-        events = session.scalars(
-            select(OutboxEvent)
-            .where(OutboxEvent.account_id == account.id, OutboxEvent.event_type == "message.upserted")
-            .order_by(OutboxEvent.id)
-        ).all()
-        assert set(events[-1].payload["message_ids"]) == {str(parent.id), str(child.id)}
-        session.commit()
 
 
 def test_unknown_provider_time_does_not_erase_known_received_time():
@@ -412,8 +319,17 @@ def test_metadata_apply_preserves_fts_body_and_skips_outbox_on_replay():
         assert "full archived body" in (row.body_text or "")
         assert "short-snippet" not in (row.body_text or "") or "full archived" in row.body_text
 
-        # Identical replay: no new outbox rows
-        before = session.scalar(select(func.count()).select_from(OutboxEvent).where(OutboxEvent.account_id == account_id))
+        # Identical replay: no new bus events for this account
+        from mail_core.realtime.dispatcher import get_dispatcher as _gd
+
+        def _acc_event_count() -> int:
+            return len([
+                1
+                for _seq, _item in (_gd().fetch_since(after_seq=0, limit=10000) or [])
+                if _item.account_id == str(account_id)
+            ])
+
+        before = _acc_event_count()
         apply_metadata_page(
             session,
             account_id=account_id,
@@ -422,7 +338,7 @@ def test_metadata_apply_preserves_fts_body_and_skips_outbox_on_replay():
             page=page2,
         )
         session.commit()
-        after = session.scalar(select(func.count()).select_from(OutboxEvent).where(OutboxEvent.account_id == account_id))
+        after = _acc_event_count()
         assert after == before
 
 

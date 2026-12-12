@@ -27,6 +27,14 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def _alias_emails(session, account_id):
+    from sqlalchemy import select as _select
+
+    from mail_core.mail.storage.models import AccountAlias
+
+    return list(session.scalars(_select(AccountAlias.alias_email).where(AccountAlias.account_id == account_id)).all())
+
+
 def test_recipient_address_in_search_and_account():
     Session = get_session_factory()
     with Session() as session:
@@ -105,8 +113,8 @@ def test_recipient_address_in_search_and_account():
     with Session() as session:
         reloaded_acc = session.get(Account, acc_id)
         assert reloaded_acc is not None
-        assert "fe.ng@example.com" in reloaded_acc.recipient_addresses
-        assert "billing-alias@custom.io" in reloaded_acc.recipient_addresses
+        assert "fe.ng@example.com" in _alias_emails(session, reloaded_acc.id)
+        assert "billing-alias@custom.io" in _alias_emails(session, reloaded_acc.id)
 
         # list_accounts_app DTO output carries recipient_addresses
         page_dto = list_accounts_app()

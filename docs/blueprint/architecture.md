@@ -5,9 +5,9 @@ kkmail 是基于 `mail-core` 的自托管多账号邮件客户端，采用前后
 ## 系统拓扑与进程划分
 
 1. **后端核心 (`src/mail_core/`)**：
-    - **框架与职责**：FastAPI + SQLAlchemy 2.0 (`psycopg`) + Alembic，提供统一 REST API、事务性 Outbox 实时分发、多协议邮件增量同步引擎与后台工作进程 (Worker)。SQLAlchemy Session 在 `before_commit` 对写入 `OutboxEvent` 的事务向 `mail_core_outbox` 发送单次 `NOTIFY`，对新增立即可执行 `WorkerJob` 的事务向 `mail_core_jobs` 发送单次 `NOTIFY`。
+    - **框架与职责**：FastAPI + SQLAlchemy 2.0 (`psycopg`) + Alembic，提供统一 REST API、进程内事件总线实时分发、多协议邮件增量同步引擎与单进程协调器。业务事务提交后经 Session `after_commit` 钩子才广播事件并提交协调器任务，回滚不广播、不执行。
     - **进程与编排模型**：唯一单机单进程容器拓扑（`docker-compose.embedded.yml`，API 与内嵌 Worker 同进程，先执行迁移后对外服务，PostgreSQL 与 Blob 各一个共享数据卷）；`backup` 仅为维护 profile 下的一次性服务（与 `app` 同镜像、只读 Blob 卷），不构成第二种运行拓扑。分布式多容器栈与 Electron 桌面端已于 t0242 永久移除。
-    - **单一并发预算**：DB 连接池（默认 `4 + 4`）、IMAP IDLE 配额（默认 `8`）与 Worker 执行槽位（默认 `total_slots = 8`，前台保留起点 `background_start_slot = 2`）均由 `mail_core/runtime_budget.py` 单一来源派生，使单进程最坏连接峰值（`24`）稳妥落在 Compose PostgreSQL `max_connections = 40` 内。Worker 内置 `JobWakeListener` 即时唤醒、同账号租约任务认领互斥、全局心跳续期、停机优雅结算与主循环看门狗超时自退机制。
+    - **单一并发预算**：DB 连接池（默认 `4 + 4`）、IMAP IDLE 配额（默认 `8`）与协调执行槽位（默认 `total_slots = 8`，前台保留起点 `background_start_slot = 2`）均由 `mail_core/runtime_budget.py` 单一来源派生，使单进程最坏连接峰值稳妥落在 Compose PostgreSQL `max_connections = 40` 内（无 LISTEN 长连接）。每账号一个协调器线程串行执行、跨账号并行，任务提交即时唤醒，停机优雅结算在途任务。
 2. **前端界面 (`src/frontend/`)**：
     - **技术栈与壳层**：React 19 + TypeScript + Vite + TanStack React Query + Zustand，由 `mail-core` 同源托管。采用三栏响应式工作区（侧栏导航、游标深翻页邮件列表、安全沙箱阅读器），通过 `/api/events` SSE 流式同步状态。阅读器在无脚本 `srcDoc` `iframe` 内渲染净化后的 HTML 正文，支持深色模式智能滤镜反转与单信原色切换（`MR11`）、服务端图片安全代理与浏览器优先/服务端回退的正文翻译。详细交互契约见 [`docs/specs/inbox_ui_and_search.md`](../specs/inbox_ui_and_search.md)。前端仅运行于浏览器，不存在桌面外壳探测、原生标题栏或窗口拖拽区逻辑。
 
@@ -31,12 +31,13 @@ kkmail 是基于 `mail-core` 的自托管多账号邮件客户端，采用前后
 
 4. **同步控制面、调度与写回引擎 (`src/mail_core/sync/`, `src/mail_core/worker/`)**：
 
-    - **计划与目标控制面**：客户端通过唯一同步入口 `POST /api/mail/sync/intents` 创建 `SyncPlan` 与 `SyncTarget`（列表视图仅生成当前视图范围的 `foreground` 目标；设置页与新账号初始化生成收件箱 `foreground` + 其余可同步目录 `background` 维护目标）。`sync/planner.py` 按账号单飞、空闲连接槽波次准入派发 `WorkerJob`，目标仅在 `SyncCheckpoint` 数据水位或发现 `SyncRun` 满足判据时结算为 `satisfied`。
-    - **实时与周期收信通道**：已完成基线的 IMAP 收件箱优先由独立配额的 `IdleWatcherManager` 监听变化并入队增量任务，其余收件箱由每 60 秒触发的错峰轮询按 `last_delta_settled_at` 水位调度；非收件箱物理目录由 `patrol.py` 执行短连接 `STATUS`/计数探测（目录基线存于 `folder_patrol_status`，进程内维护账号 300 秒故障冷却）。
-    - **正交健康与远程写回**：账号健康拆分为互不污染的 `credential_state`、`connectivity_state`（5 分钟窗口连续 5 次传输失败置 `unreachable`，由半开只读探活复核）与 `sync_activity`，后台任务（`WorkerJob.execution_origin = "background"`）传输错误隔离不外溢；文件夹生命周期拆分为正交的 `kind` / `selectable` / `remote_state` 并支持同系统角色 1-to-1 原位换绑与 Gmail `X-GM-LABELS` 视图投影；远程状态写回按单连接每批最多 500 条分组合并推送并逐条按 `revision` CAS 结算。完整同步与写回状态机契约见 [`docs/specs/mail_sync_and_storage.md`](../specs/mail_sync_and_storage.md)。
+    - **单账号串行协调器**：`sync/coordinator.py` 的 AccountCoordinatorPool 为每个账号维护一个进程内串行线程（跨账号并行、慢账号不阻塞其他账号），按固定优先级调度：单封按需正文补拉 → `remote_operations` 批量合并写回 → 前台「立即同步」→ IMAP IDLE 推送/周期增量/非收件箱巡检。任务经 Session 暂存、事务提交后入队，回滚不执行；同键任务合并（target_ids 并集、foreground 不降级、claimed 合并记重排后继）。
+    - **计划跟踪器**：手动同步契约不变（`POST /api/mail/sync/intents` 建计划、`GET /api/mail/sync/plans/{id}` 查进度；列表端点已删）。`SyncPlanTracker`（进程内）维护计划/目标，planner 波次准入（前台优先、每账号每波一个、limit 上限）沿用旧语义，目标完成仍由 checkpoint 数据水位判据决定，结算在事务提交后应用。
+    - **实时与周期收信**：IDLE 长连接变化信号直接入协调器（去重键 `delta:{account_id}:{folder_id}`）；周期增量按 `last_delta_settled_at` 水位错峰调度；非收件箱目录由 patrol 以短连接 `STATUS` 探测，基线快照内联 `folders.last_patrol_status`，账号级 300 秒故障冷却在进程内。半开探活（unreachable 账号只读探测恢复）由协调器主机周期执行。
+    - **正交健康与远程写回**：账号健康拆分为互不污染的 `credential_state`、`connectivity_state`（5 分钟窗口连续 5 次传输失败置 `unreachable`，由半开只读探活复核）与 `sync_activity`，后台任务（`execution_origin = "background"`）传输错误隔离不外溢；文件夹生命周期拆分为正交的 `kind` / `selectable` / `remote_state` 并支持同系统角色 1-to-1 原位换绑与 Gmail `X-GM-LABELS` 视图投影；远程状态写回按单连接每批最多 500 条分组合并推送并逐条按 `revision` CAS 结算，重启后由持久化 `remote_operations` 恢复。完整同步与写回状态机契约见 [`docs/specs/mail_sync_and_storage.md`](../specs/mail_sync_and_storage.md)。
 
 5. **加密存储、备份与数据库基线层 (`src/mail_core/blobs/`, `src/mail_core/backup/`, `src/mail_core/db/`)**：
 
-    - **流式加密存储与 MIME 归档**：原始 RFC 822 MIME 与附件以流式分块 AES-256-GCM（`KKMS`）按内容哈希去重落盘（文件 `0600`、目录 `0700`），GC 执行双重引用二次核验；MIME 解析失败保留原始 Blob 并将脱敏原因写入 `MessageBody.parse_error`，与拉取网络错误 `MessageArchiveState.last_error` 严格解耦。
+    - **流式加密存储与一步 MIME 归档**：常规新信（≤1MiB）在增量发现时于同一驻留连接一步拉取、AES-256-GCM（`KKMS`）分块加密落盘、解析正文/附件并更新搜索与统计（单封仅 1 次远端拉取）；超大或受阻邮件标记待补拉并按需/后台补齐。Blob 按内容哈希去重（文件 `0600`、目录 `0700`），GC 对 `messages.raw_blob_id` 与 `attachments.blob_id` 双重引用二次核验；MIME 解析失败保留原始 Blob 并将脱敏原因写入 `MessageBody.parse_error`，与拉取错误 `messages.archive_error` 严格解耦。磁盘配额为进程内原子预留计数 + 软/硬上限。
     - **密封备份与恢复**：`backup/` 将 `pg_dump` 与 `blobs.tar` 封装为独立密钥（`MAIL_CORE_BACKUP_KEY`）加密的密封包，恢复时校验完整性并以目标应用 UID 重建目录与文件权限。
-    - **数据库基线执行器**：所有启动与离线迁移入口共用 `mail_core.db.baseline.execute_migration`：先通过独立只读连接（`SET TRANSACTION READ ONLY`）完成版本分类与 `compare_metadata` 全量 30 张 ORM 表结构核验，关闭只读连接后再对空库或合法基线（`20261204_0001`）执行写操作，漂移或未知版本数据库一律 Fail-Closed 拒绝启动。
+    - **数据库基线执行器**：所有启动与离线迁移入口共用 `mail_core.db.baseline.execute_migration`：先通过独立只读连接（`SET TRANSACTION READ ONLY`）完成版本分类与 `compare_metadata` 全量 17 张 ORM 表结构核验（无漂移白名单），关闭只读连接后再对空库或旧基线（`20261204_0001` → `20261212_0002` 一次性收敛迁移）执行写操作，漂移或未知版本数据库一律 Fail-Closed 拒绝启动。

@@ -21,7 +21,7 @@ import mail_core.sync.reconcile as reconcile_mod
 from mail_core.accounts import create_account
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import OutboxEventType
-from mail_core.mail.storage import Folder, Message, MessageLocation, OutboxEvent, SyncCheckpoint
+from mail_core.mail.storage import Folder, Message, MessageLocation, SyncCheckpoint
 from mail_core.providers.base import ReconcileAction
 from mail_core.security.credentials import DictCredentialStore, set_credential_store
 from mail_core.sync import reconcile_folder
@@ -101,14 +101,13 @@ def test_batched_reconcile_deletes_match_legacy_semantics(monkeypatch):
         assert remaining_locations == {(gone2_id, session.scalar(
             select(Folder.id).where(Folder.account_id == account_id, Folder.remote_id == "Archive")
         )), (keep1_id, folder_id)}
+        from mail_core.realtime.dispatcher import get_dispatcher as _gd_rec
+
         removed_events = [
-            e for e in session.scalars(
-                select(OutboxEvent).where(
-                    OutboxEvent.event_type == OutboxEventType.MESSAGE_REMOVED.value,
-                    OutboxEvent.account_id == account_id,
-                )
-            ).all()
-        ]
+            {"event_type": item.event_type, "payload": item.payload}
+            for _seq, item in (_gd_rec().fetch_since(after_seq=0, limit=10000) or [])
+            if item.event_type == OutboxEventType.MESSAGE_REMOVED.value and item.account_id == str(account_id)
+        ] + [e for e in session.info.get("_pending_bus_events", []) if e.get("event_type") == OutboxEventType.MESSAGE_REMOVED.value and e.get("account_id") == str(account_id)]
         assert len(removed_events) == 1
-        assert removed_events[0].payload["message_id"] == str(gone1_id)
-        assert removed_events[0].payload["remote_id"] == "gone-1"
+        assert removed_events[0]["payload"]["message_id"] == str(gone1_id)
+        assert removed_events[0]["payload"]["remote_id"] == "gone-1"

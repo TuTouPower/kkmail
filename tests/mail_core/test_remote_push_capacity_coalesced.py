@@ -32,9 +32,10 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import select
 
+from mail_core.sync.coordinator import CoordinatorTask, get_coordinator_pool
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import JobStatus, JobType, RemoteOperationStatus
-from mail_core.mail.storage.models import Account, RemoteOperation, WorkerJob
+from mail_core.mail.storage.models import Account, RemoteOperation
 from mail_core.providers.connection_slots import ProviderCapacityUnavailable
 from mail_core.sync import remote_push as remote_push_mod
 from mail_core.sync.jobs import complete_job
@@ -73,8 +74,7 @@ def test_capacity_coalesced_followup_survives_settlement():
         )
         # The currently executing push job (claimed by the worker that
         # will run push_remote_operations).
-        session.add(
-            WorkerJob(
+        get_coordinator_pool().submit(CoordinatorTask(
                 id=job_id,
                 job_type=JobType.REMOTE_OPERATION_PUSH.value,
                 account_id=account_id,
@@ -119,25 +119,21 @@ def test_capacity_coalesced_followup_survives_settlement():
         op = session.get(RemoteOperation, op_id)
         assert op is not None and op.status == RemoteOperationStatus.PENDING.value
         assert op.next_attempt_at is not None
-        job = session.get(WorkerJob, job_id)
+        job = get_coordinator_pool().get(job_id)
         assert job is not None
         assert (job.payload or {}).get("_requeue_after_complete") is True
         assert (job.payload or {}).get("_requeue_run_after") is not None
 
     # Settle exactly as the handler does for capacity_unavailable.
     with Session() as session:
-        job = session.get(WorkerJob, job_id)
+        job = get_coordinator_pool().get(job_id)
         assert job is not None
         assert complete_job(session, job, worker_id=_WORKER, result=result) is None
         session.commit()
 
     with Session() as session:
         jobs = list(
-            session.scalars(
-                select(WorkerJob).where(
-                    WorkerJob.dedupe_key == f"remote-op-push:{account_id}"
-                )
-            ).all()
+            [t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'remote-op-push:{account_id}']
         )
         by_status = {}
         for j in jobs:

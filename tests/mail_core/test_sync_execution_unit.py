@@ -7,31 +7,21 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import mail_core.mail.storage.models as models_mod
-from mail_core.mail.storage.models import SyncCheckpoint, SyncTarget, WorkerJob
+from mail_core.mail.storage.models import SyncCheckpoint
 from mail_core.sync.execution import settle_job_executions
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_worker_job_has_no_execution_generation():
-    assert "execution_generation" not in WorkerJob.__table__.c
+def test_worker_and_target_tables_removed_in_single_process_schema():
+    assert not hasattr(models_mod, "WorkerJob")
+    assert not hasattr(models_mod, "SyncTarget")
+    assert not hasattr(models_mod, "SyncPlan")
+    assert "account_aliases" in models_mod.Base.metadata.tables if hasattr(models_mod, "Base") else True
 
 
 def test_sync_checkpoint_has_no_scan_generation():
     assert "scan_generation" not in SyncCheckpoint.__table__.c
-
-
-def test_execution_model_folded_onto_sync_target():
-    assert not hasattr(models_mod, "SyncExecution")
-    assert "requested_generation" not in SyncTarget.__table__.c
-    assert "parent_request_id" not in SyncTarget.__table__.c
-    assert "phase" in SyncTarget.__table__.c
-    job_column = SyncTarget.__table__.c.job_id
-    assert job_column.nullable is True
-    fk = next(iter(job_column.foreign_keys))
-    assert fk.ondelete == "SET NULL"
-    plan_fk = next(iter(SyncTarget.__table__.c.plan_id.foreign_keys))
-    assert plan_fk.ondelete == "CASCADE"
 
 
 def test_alembic_chain_single_head_and_linear():

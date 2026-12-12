@@ -1,45 +1,38 @@
-"""t095 unit contracts: runtime budget, readiness cache, liveness stamp, patrol cooldown.
+"""t095 unit contracts updated for t0243: runtime budget (no LISTEN
+connections), readiness cache over the in-process coordinator, idle quota.
 
 No database dependency; runs in the fast unit gate.
 """
 
 from __future__ import annotations
 
-import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 from mail_core import runtime_budget
 from mail_core.config.models import MailCoreConfig
-from mail_core.liveness import read_liveness_stamp, write_liveness_stamp
 from mail_core.readiness import ReadinessProbe
 
 
-
 def test_single_runtime_budget_is_the_source_of_defaults():
-    """AC-002: config defaults and the DB pool derive from one budget module."""
     assert MailCoreConfig().db_pool_size == runtime_budget.DEFAULT_DB_POOL_SIZE
     assert MailCoreConfig().db_max_overflow == runtime_budget.DEFAULT_DB_MAX_OVERFLOW
     assert MailCoreConfig().total_slots == runtime_budget.DEFAULT_TOTAL_SLOTS
     assert MailCoreConfig().idle_quota == runtime_budget.DEFAULT_IDLE_QUOTA
-    # Single-host defaults were tightened from the historical 10/10 and 32.
     assert runtime_budget.DEFAULT_DB_POOL_SIZE <= 4
     assert runtime_budget.DEFAULT_IDLE_QUOTA <= 8
     assert runtime_budget.MAX_CLIENT_CONNECTIONS >= (
-        runtime_budget.DEFAULT_DB_POOL_SIZE
-        + runtime_budget.DEFAULT_DB_MAX_OVERFLOW
-        + 2  # outbox + job LISTEN direct connections
+        runtime_budget.DEFAULT_DB_POOL_SIZE + runtime_budget.DEFAULT_DB_MAX_OVERFLOW
     )
+    assert runtime_budget.MAX_CLIENT_CONNECTIONS + runtime_budget.DEFAULT_TOTAL_SLOTS <= 40
 
 
-def test_readiness_cache_ttl_and_worker_signal():
-    """AC-005: readiness caches only the worker signal within a short TTL."""
+def test_readiness_cache_ttl_and_coordinator_signal():
     probe = ReadinessProbe(ttl_s=0.1)
     assert probe.cached_worker_active() is None
-    snap = probe.snapshot(
-        schema_revision="20261128_0008", listener_ready=True, worker_active=True
-    )
+    snap = probe.snapshot(schema_revision="20261212_0002", coordinator_active=True)
+    assert snap.coordinator_active is True
     assert snap.worker_active is True
     assert probe.cached_worker_active() is True
     time.sleep(0.12)
@@ -48,31 +41,7 @@ def test_readiness_cache_ttl_and_worker_signal():
     assert probe.cached_worker_active() is None
 
 
-def test_liveness_stamp_atomic_write_and_read(tmp_path):
-    """AC-005: liveness stamp is atomically written and readable."""
-    path = tmp_path / "liveness.json"
-    write_liveness_stamp(path, progress=42, worker_id="w-1")
-    stamp = read_liveness_stamp(path)
-    assert stamp is not None
-    assert stamp["progress"] == 42
-    assert stamp["worker_id"] == "w-1"
-    assert read_liveness_stamp(tmp_path / "missing.json") is None
-
-
-def test_healthcheck_uses_stamp_not_db(monkeypatch, tmp_path):
-    """AC-005: worker healthcheck verifies the stamp without DB imports."""
-    from mail_core.worker.healthcheck import main as hc_main
-
-    path = tmp_path / "liveness.json"
-    monkeypatch.setenv("MAIL_CORE_LIVENESS_STAMP", str(path))
-    # No stamp -> unhealthy.
-    assert hc_main() == 1
-    write_liveness_stamp(path, progress=1, worker_id="w")
-    assert hc_main() == 0
-
-
 def test_ac003_idle_threads_bounded_by_quota_not_account_count():
-    """AC-003: IDLE seat count (=> thread count) is capped by the quota."""
     import uuid as _uuid
 
     from mail_core.sync.idle_policy import IdleCandidate, select_idle_holders
@@ -98,12 +67,10 @@ def test_ac003_idle_threads_bounded_by_quota_not_account_count():
         now=now,
     )
     assert len(holders) <= runtime_budget.DEFAULT_IDLE_QUOTA
-    # Watcher + per-session reader => 2 threads per seat, fixed ceiling.
     assert len(holders) * 2 <= 2 * runtime_budget.DEFAULT_IDLE_QUOTA
 
 
 def test_ac006_business_transactions_stay_synchronous():
-    """AC-006: no business path opts into asynchronous commit."""
     repo_root = Path(__file__).resolve().parents[2]
     src = repo_root / "src/mail_core"
     offenders: list[str] = []
@@ -117,11 +84,7 @@ def test_ac006_business_transactions_stay_synchronous():
 
 
 def test_ac006_checkpoint_tuning_contract():
-    """AC-006: checkpoint tuning target and durability policy are declared."""
-    from pathlib import Path
-
     repo_root = Path(__file__).resolve().parents[2]
     compose = (repo_root / "docker-compose.embedded.yml").read_text()
     assert "checkpoint_timeout=15min" in compose
-    # Durability is never traded away for the checkpoint tuning.
     assert "synchronous_commit=off" not in compose

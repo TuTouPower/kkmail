@@ -51,8 +51,10 @@ class _FakeSession:
 @pytest.fixture(autouse=True)
 def _clear_cache():
     quota_mod._clear_dir_size_cache()
+    quota_mod.reset_quota_reservations_for_tests()
     yield
     quota_mod._clear_dir_size_cache()
+    quota_mod.reset_quota_reservations_for_tests()
 
 
 def test_exceeded_hard_quota_raises_distinct_error(tmp_path):
@@ -79,18 +81,17 @@ def test_no_reservation_needed_returns_none_without_lock_or_insert(tmp_path):
 
 
 def test_successful_reservation_returns_id_and_records_bytes(tmp_path):
-    session = _FakeSession(reserved=10)
     res_id = reserve_quota(
-        session,
+        _FakeSession(reserved=10),
         root=tmp_path,
         needed_bytes=50,
         worker_id="w1",
         hard_limit_bytes=100,
     )
     assert isinstance(res_id, uuid.UUID)
-    assert len(session.added) == 1
-    assert session.added[0].reserved_bytes == 50
-    assert session.added[0].id == res_id
+    assert quota_mod.get_active_reserved_bytes() >= 50
+    quota_mod.release_quota_reservation(None, res_id)
+    assert quota_mod.get_active_reserved_bytes() == 0
 
 
 def test_directory_walk_happens_before_the_lock(tmp_path, monkeypatch):
@@ -101,11 +102,13 @@ def test_directory_walk_happens_before_the_lock(tmp_path, monkeypatch):
         return 0
 
     monkeypatch.setattr(quota_mod, "dir_size_bytes", fake_walk)
-    session = _FakeSession(reserved=0, events=events)
-    reserve_quota(session, root=tmp_path, needed_bytes=10, worker_id="w1", hard_limit_bytes=100)
-    # Short critical section: walk (cached snapshot) precedes the lock; the
-    # lock only covers reading active reservations, deciding, and inserting.
-    assert events == ["walk", "lock", "reserved", "insert"]
+    quota_mod._clear_dir_size_cache()
+    res_id = reserve_quota(_FakeSession(reserved=0), root=tmp_path, needed_bytes=10, worker_id="w1", hard_limit_bytes=100)
+    assert res_id is not None
+    # In-process counter: the cached directory walk precedes the locked
+    # reservation decision; no DB lock/insert steps exist anymore.
+    assert events == ["walk"]
+    quota_mod.release_quota_reservation(None, res_id)
 
 
 def test_dir_size_cache_avoids_repeated_walks(tmp_path, monkeypatch):

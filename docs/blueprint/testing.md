@@ -78,14 +78,14 @@ npm --prefix src/frontend run test:e2e
 |**结构化故障与诊断白名单投影**|`StructuredFailure` 全链路阶段/errno 留存与严格自由文本 `redact()` 隔离|`scripts/run-mail-core-tests.sh run -k "test_t091 or test_logging_trace_and_redact or test_safe_error_converge_a325 or test_redact_and_poll"`|
 |**正交目录状态与系统目录重绑定**|`folders` 三正交状态、`\Important`/前缀角色识别与 1-to-1 重绑定|`scripts/run-mail-core-tests.sh run -k "test_t092 or test_gmail_label_views or test_a320_folder_pause_revival"` 与 `(cd src/frontend && npm test)`|
 |**增量水位权威与瞬态队列索引**|`sync_checkpoints.last_delta_settled_at` 调度收口、终态回收资格、24h 保留窗口与部分索引|`scripts/run-mail-core-tests.sh run -k "test_t094 or test_worker_scheduler"`；纯契约 `KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/python -m pytest tests/mail_core/test_t094_contract_unit.py`|
-|**单机运行时、巡检门禁与探针**|单一并发预算、进程内账号级 patrol 冷却、Core-Connection `/ready`、看门狗/半开探活、存活戳隔离、唯一单机拓扑与部署门禁（预检→密封备份→构建→切换→`/ready`/`/health`/SPA 一致性）|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/python -m pytest tests/mail_core/test_t095_contract_unit.py tests/mail_core/test_t096_fixes_unit.py tests/mail_core/test_a294_healthcheck_env.py tests/mail_core/test_a104_pool_kwargs.py tests/scripts/test_deploy_embedded.py`；`scripts/run-mail-core-tests.sh run -k "test_t095 or test_t096 or test_t097 or test_t061_idle_watcher"`；`docker compose -f docker-compose.embedded.yml config --quiet`|
-|**Worker 启动模式与就绪配置矩阵**|CLI `--no-worker` 与 `MAIL_CORE_EMBEDDED_WORKER=0` 等价、显式戳缺失/损坏/陈旧门禁、存活戳路径优先级与测试隔离、就绪失败与 LISTEN 断开后恢复重读|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/python -m pytest tests/mail_core/test_t098_worker_launch_readiness.py tests/mail_core/test_t096_fixes_unit.py tests/mail_core/test_a294_healthcheck_env.py tests/mail_core/test_api_health.py`|
+|**单机运行时、巡检门禁与探针**|单一并发预算、进程内账号级 patrol 冷却、Core-Connection `/ready`、看门狗/半开探活、存活戳隔离、唯一单机拓扑与部署门禁（预检→密封备份→构建→切换→`/ready`/`/health`/SPA 一致性）|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/python -m pytest tests/mail_core/test_t095_contract_unit.py tests/mail_core/test_t096_fixes_unit.py tests/mail_core/test_a104_pool_kwargs.py tests/scripts/test_deploy_embedded.py`；`scripts/run-mail-core-tests.sh run -k "test_t095 or test_t096 or test_t097 or test_t061_idle_watcher"`；`docker compose -f docker-compose.embedded.yml config --quiet`|
+|**Worker 启动模式与就绪配置矩阵**|CLI `--no-worker` 与 `MAIL_CORE_EMBEDDED_WORKER=0` 等价、显式戳缺失/损坏/陈旧门禁、存活戳路径优先级与测试隔离、就绪失败与 LISTEN 断开后恢复重读|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/python -m pytest tests/mail_core/test_t098_worker_launch_readiness.py tests/mail_core/test_t096_fixes_unit.py tests/mail_core/test_api_health.py`|
 |**统一基线与迁移执行器**|`20261204_0001` 单一基线不变量、`execute_migration` 写前释放只读连接与完整 `compare_metadata` 校验|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/pytest --no-cov tests/mail_core/test_clean_slate_invariants.py`；`scripts/run-mail-core-tests.sh run -k "test_migration_validation or test_t099_migration_executor"`|
 |**IDLE 席位策略与会话生命周期**|纯策略排序/滞回、真实线程慢关闭与挂起 reader 的席位交接、旧会话迟到状态防护、占用与订阅有效分离、断线重连补偿与后台去重键入队|`KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/python -m pytest tests/mail_core/test_t100_idle_watch_lifecycle.py tests/mail_core/test_t061_idle_watcher.py tests/mail_core/test_t095_patrol_and_idle_fixes.py -k "idle or t100"`；真实 PG `scripts/run-mail-core-tests.sh run -k "test_t061_idle_watcher or test_t090"`|
 |**UI 稳定编号与引用**|快捷键、气泡浮标、复制格式与唯一性|`(cd src/frontend && npm test -t uiReference)`|
 |**原生下拉控件门禁**|禁止 `<select>` / `<datalist>`，原语 token 化|`npm --prefix src/frontend run css:check`；组件测试 `Select.test.tsx`；双主题 E2E `dropdown_theming.spec.ts`|
 |**Gmail 标签回填**|历史 Important 成员一次性回填、三态标签快照、旧 UID 标签重读、版本化完成状态与失败续跑、幂等与 checkpoint 不变|`scripts/run-mail-core-tests.sh run -k "test_gmail or test_t109"`；运维入口 `python -m mail_core --backfill-gmail-labels`|
-|**同步控制面意图/计划/目标与写路径原子性**|视图作用域矩阵、维护拓扑、planner 波次准入、数据水位驱动完成、分片逐项写回结算、`WorkerJob → SyncTarget → SyncPlan` 锁序、租约异常释放与 `sync:{account_id}` 发现键|`scripts/run-mail-core-tests.sh run -k "test_t113 or test_t108 or test_sync_scope_matrix or test_sync_execution_tracking or test_sync_background_lineage or test_delta_cursor"`；`(cd src/frontend && npm test)`；`npm --prefix src/frontend run test:e2e`|
+|**同步控制面意图/计划/目标与写路径原子性**|视图作用域矩阵、维护拓扑、planner 波次准入、数据水位驱动完成、分片逐项写回结算、计划结算提交后应用、进程内 fencing 异常释放与 `sync:{account_id}` 发现键|`scripts/run-mail-core-tests.sh run -k "test_t113 or test_t108 or test_sync_scope_matrix or test_sync_execution_tracking or test_sync_background_lineage or test_delta_cursor"`；`(cd src/frontend && npm test)`；`npm --prefix src/frontend run test:e2e`|
 |**写回收敛与统计一致性**|批次自动续跑、意图保护与孤儿恢复|`scripts/run-mail-core-tests.sh run -k test_mark_read_convergence_suite`|
 |**连接健康状态机与故障分类**|滑动窗口连续失败、结构化故障分类、`unreachable` 复核与状态广播|`scripts/run-mail-core-tests.sh unit -k "test_account_health_state_machine or test_failure_classification" ` 及 `(cd src/frontend && npm test -t Sidebar)`|
 |**MIME 解析错误与前端可见性**|正文/报头/附件名解析失败、API 传递与跨邮件状态隔离|`scripts/run-mail-core-tests.sh run -k test_archive_decode_failure` 及 `(cd src/frontend && npm test -t MessageReader)`|
@@ -129,7 +129,7 @@ scripts/run-mail-core-tests.sh cleanup <run_uuid>
 
 ## 后端逐用例隔离与确定性验证
 
-共享 fixture 在独占测试库中清理全部业务表，保留 Alembic 版本。测试仍使用真实 commit、多连接与生产锁；不通过外层 rollback 吞掉跨连接语义。每例停止 Worker/LISTEN、关闭实际 checkout 连接并 dispose Engine，恢复 provider、credential store、dispatcher、鉴权、限流、schema cache 与 SSE 计数。setup/teardown 清理失败立即停止套件，禁止污染后续用例。
+共享 fixture 在独占测试库中清理全部业务表，保留 Alembic 版本。测试仍使用真实 commit、多连接与生产锁；不通过外层 rollback 吞掉跨连接语义。每例停止协调器池、关闭实际 checkout 连接并 dispose Engine，恢复 provider、credential store、dispatcher、鉴权、限流、schema cache 与 SSE 计数，并重置进程内跟踪器/租约/配额状态。setup/teardown 清理失败立即停止套件，禁止污染后续用例。
 
 迁移盖章用例在同一连接事务内清空 Alembic 版本并验证真实插入，连接退出时回滚。共享测试库保留与实际 schema 一致的 head，供后续降级和 `/ready` 用例使用。串接迁移与就绪回归可执行 `scripts/run-mail-core-tests.sh run -k "test_migration_validation or test_t095"`。
 
@@ -240,20 +240,21 @@ scripts/mail-core-backup-restore-drill.sh
 
 ## 租约、Fencing 与陈旧任务回收测试（单进程）
 
-单进程运行下以真实 PostgreSQL 验证租约互斥、`SKIP LOCKED` 认领、Fencing 阻断陈旧提交与陈旧任务自然回收（模拟已死亡 owner，不依赖真实多进程）：
+单进程运行下以进程内注册表验证账号 fencing 互斥、陈旧任务自然回收（模拟已死亡 owner，不依赖真实多进程）：
 
 ```bash
-scripts/run-mail-core-tests.sh run -k "test_skip_locked_claim_exclusive or test_fencing_rejects_stale_checkpoint_commit or test_lease_busy_while_held or test_worker_kill_allows_lease_steal_and_rejects_stale_fencing or test_stale_claimed_job_reclaimed_after_worker_death"
+scripts/run-mail-core-tests.sh run -k "test_t090_coalescing_and_fencing or test_t108_sync_lease_and_dedupe or test_t0243"
+KKMAIL_TEST_MODE=unit PYTHONPATH=src .venv/bin/python -m pytest tests/mail_core/test_t0243_single_process_unit.py --no-cov
 ```
 
 验证覆盖：
 
-- **非重叠 Claim**：多个会话竞争任务时 PostgreSQL `FOR UPDATE SKIP LOCKED` 互斥生效，各认领方独占不同任务并成功推进，无重叠或重复执行；
-- **陈旧任务自然 Reclaim**：模拟 owner 死亡后，存活执行方在自然时间超过 `MAIL_CORE_RECLAIM_STALE_SECONDS`（生产默认 300s）后自动将陈旧任务回收为 PENDING 并重新认领执行，不通过手动修改数据库时间字段；
-- **Fencing Token 阻止陈旧提交**：模拟已被替代的旧 owner 重新提交操作时，触发 `FencingMismatch` 异常，保证已推进的 Checkpoint、Message 与 Blob 不被覆盖；
-- **事件通知与回滚隔离**：事务提交后通过真实 PostgreSQL `LISTEN/NOTIFY` 唤醒 SSE 分发，未提交或已 rollback 的事务严格不广播。
+- **同账号串行与合并**：协调器每账号单线程串行、跨账号并行；同 dedupe 键合并入同一任务（claimed 合并记重排后继），不产生并行第二任务；
+- **陈旧任务自然 Reclaim**：模拟 owner 死亡后，执行方在自然时间超过 `MAIL_CORE_RECLAIM_STALE_SECONDS`（生产默认 300s）后自动将陈旧任务回收为 PENDING 并重新认领执行；
+- **Fencing Token 阻止陈旧提交**：模拟已被替代的旧 owner 重新提交操作时，触发 `FencingMismatch` 异常，保证已推进的 Checkpoint、Message 与 Blob 不被覆盖；重启后由持久化 `remote_operations` 恢复推送；
+- **事件通知与回滚隔离**：事务提交后通过进程内总线广播 SSE，未提交或已 rollback 的事务严格不广播（见 test_t0243_single_process_pg）。
 
-原多进程 Worker 进程级混沌测试（真实多容器竞争与 SIGKILL）随分布式栈于 t0242 整体删除；上述进程内语义用例继续守护单进程下的租约与回收不变量。
+原多进程 Worker 进程级混淆测试（真实多容器竞争与 SIGKILL）随分布式栈于 t0242 整体删除；DB 租约/队列认领语义随 t0243 单进程协调器一并退场，由进程内等价用例守护单进程下的 fencing 与回收不变量。
 
 ## 大邮箱查询同步与资源使用基准
 

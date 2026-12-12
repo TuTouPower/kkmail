@@ -22,7 +22,7 @@ from mail_core.backup.crypto import BackupCryptoError, load_backup_keyring
 from mail_core.backup.package import create_backup_package, restore_backup_package, verify_backup_package
 from mail_core.blobs import BlobStore, load_keyring_from_env
 from mail_core.db.session import get_engine, get_session_factory
-from mail_core.mail.storage.models import Account, Attachment, Folder, Message, MessageBlob, MessageBlobLink, MessageBody
+from mail_core.mail.storage.models import Account, Attachment, Folder, Message, MessageBlob, MessageBody
 from mail_core.security.credentials import DictCredentialStore, set_credential_store
 
 pytestmark = pytest.mark.skipif(
@@ -101,8 +101,7 @@ def test_real_encrypted_backup_and_restore_cycle(tmp_path, monkeypatch):
         session.add(mb)
         session.commit()
 
-        link = MessageBlobLink(message_id=msg.id, blob_id=mb.id)
-        session.add(link)
+        msg.raw_blob_id = mb.id
 
         att = Attachment(
             message_id=msg.id,

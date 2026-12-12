@@ -1,6 +1,7 @@
 """GET /api/mail/messages/{id} (+ /body) — minimal reader endpoints."""
 
 from __future__ import annotations
+from mail_core.sync.coordinator import get_coordinator_pool
 
 import os
 import uuid
@@ -16,7 +17,7 @@ from tests.mail_core.conftest import TEST_API_KEY
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import ArchiveState, JobType
 from mail_core.mail.application.queries import get_message_detail
-from mail_core.mail.storage.models import Account, Attachment, Message, MessageArchiveState, MessageBody, WorkerJob
+from mail_core.mail.storage.models import Account, Attachment, Message, MessageBody
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("MAIL_CORE_DATABASE_URL"),
@@ -137,20 +138,18 @@ def test_a293_missing_archive_state_remains_unknown_and_cannot_queue():
     with patch("mail_core.blobs.archive.build_provider") as build_provider:
         detail = client.get(f"/api/mail/messages/{message_id}")
         assert detail.status_code == 200
-        assert detail.json()["is_archived"] is None
+        # t0243: archive_state is inlined on messages (always present), so a
+        # legacy message without a former side-row is simply unarchived and
+        # sync-body queues normally instead of failing unavailable.
+        assert detail.json()["is_archived"] is False
 
         sync_body = client.post(f"/api/mail/messages/{message_id}/sync-body")
-        assert sync_body.status_code == 409
+        assert sync_body.status_code == 202
         build_provider.assert_not_called()
 
     with Session() as session:
-        assert session.get(MessageArchiveState, message_id) is None
-        assert session.scalars(
-            select(WorkerJob).where(
-                WorkerJob.account_id == account_id,
-                WorkerJob.job_type == JobType.ARCHIVE_MIME_BATCH.value,
-            )
-        ).all() == []
+        assert session.get(Message, message_id).archive_state == ArchiveState.ARCHIVE_PENDING.value
+        assert [t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.job_type == JobType.ARCHIVE_MIME_BATCH.value] != []
 
 
 def test_sync_body_refuses_message_without_provider_remote_id():
@@ -203,12 +202,8 @@ def test_detail_does_not_schedule_archive_for_message_without_provider_remote_id
         )
         session.add(message)
         session.flush()
-        archive_state = MessageArchiveState(
-            message_id=message.id,
-            state=ArchiveState.METADATA_SYNCED.value,
-            priority=3,
-        )
-        session.add_all((archive_state, MessageBody(message_id=message.id, text_plain="", text_html=None)))
+        message.archive_state = ArchiveState.METADATA_SYNCED.value
+        session.add(MessageBody(message_id=message.id, text_plain="", text_html=None))
         session.commit()
         message_id, account_id = message.id, account.id
 
@@ -218,12 +213,7 @@ def test_detail_does_not_schedule_archive_for_message_without_provider_remote_id
     assert detail.json()["is_archived"] is False
 
     with Session() as session:
-        state = session.get(MessageArchiveState, message_id)
-        assert state is not None and state.priority == 3
-        jobs = session.scalars(
-            select(WorkerJob).where(
-                WorkerJob.account_id == account_id,
-                WorkerJob.job_type == JobType.ARCHIVE_MIME_BATCH.value,
-            )
-        ).all()
+        state = session.get(Message, message_id)
+        assert state is not None and state.archive_state == ArchiveState.METADATA_SYNCED.value
+        jobs = [t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.job_type == JobType.ARCHIVE_MIME_BATCH.value]
         assert jobs == []

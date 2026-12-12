@@ -1,2 +1,39 @@
-from mail_core.mail.storage.models import Account, AccountGroup, AccountSyncLease, AppSetting, Attachment, AuthCredential, BlobQuotaReservation, CredentialSecret, Folder, FolderPatrolStatus, FolderStats, Message, MessageArchiveState, MessageBlob, MessageBlobLink, MessageBody, MessageLocation, MessageRemoteImageAllow, MessageSearch, OutboxEvent, OutboxPublicationState, RemoteOperation, SenderRemoteImageAllow, SyncCheckpoint, SyncPlan, SyncRun, SyncTarget, Thread, ThreadMessage, WorkerJob
-__all__ = ['Account', 'AccountGroup', 'AccountSyncLease', 'AppSetting', 'Attachment', 'AuthCredential', 'BlobQuotaReservation', 'CredentialSecret', 'Folder', 'FolderPatrolStatus', 'FolderStats', 'Message', 'MessageArchiveState', 'MessageBlob', 'MessageBlobLink', 'MessageBody', 'MessageLocation', 'MessageRemoteImageAllow', 'MessageSearch', 'OutboxEvent', 'OutboxPublicationState', 'RemoteOperation', 'SenderRemoteImageAllow', 'SyncCheckpoint', 'SyncPlan', 'SyncRun', 'SyncTarget', 'Thread', 'ThreadMessage', 'WorkerJob']
+from mail_core.mail.storage.models import (
+    Account,
+    AccountAlias,
+    AccountGroup,
+    AppSetting,
+    Attachment,
+    AuthCredential,
+    CredentialSecret,
+    Folder,
+    FolderStats,
+    Message,
+    MessageBlob,
+    MessageBody,
+    MessageLocation,
+    MessageSearch,
+    RemoteOperation,
+    SenderRemoteImageAllow,
+    SyncCheckpoint,
+)
+
+__all__ = [
+    "Account",
+    "AccountAlias",
+    "AccountGroup",
+    "AppSetting",
+    "Attachment",
+    "AuthCredential",
+    "CredentialSecret",
+    "Folder",
+    "FolderStats",
+    "Message",
+    "MessageBlob",
+    "MessageBody",
+    "MessageLocation",
+    "MessageSearch",
+    "RemoteOperation",
+    "SenderRemoteImageAllow",
+    "SyncCheckpoint",
+]

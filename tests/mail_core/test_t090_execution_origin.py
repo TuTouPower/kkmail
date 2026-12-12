@@ -14,6 +14,7 @@ from sqlalchemy import delete, select
 import mail_core.sync.delta as delta_mod
 import mail_core.sync.engine as engine_mod
 import mail_core.sync.remote_push as remote_push_mod
+from mail_core.sync.coordinator import get_coordinator_pool
 from mail_core.accounts.service import enqueue_account_sync
 from mail_core.db.session import get_session_factory
 from mail_core.mail.application.message_details import sync_message_body
@@ -27,16 +28,7 @@ from mail_core.mail.domain.enums import (
     JobType,
     FolderRemoteState,
 )
-from mail_core.mail.storage.models import (
-    Account,
-    Folder,
-    FolderPatrolStatus,
-    Message,
-    MessageArchiveState,
-    MessageLocation,
-    SyncCheckpoint,
-    WorkerJob,
-)
+from mail_core.mail.storage.models import Account, Folder, Message, MessageLocation, SyncCheckpoint
 from mail_core.net.bulkhead import EndpointCircuitOpenError
 from mail_core.providers.base import (
     DeltaPage,
@@ -53,6 +45,23 @@ from mail_core.sync.leases import acquire_lease
 from mail_core.sync.patrol import PatrolConfig, schedule_folder_status_patrol
 from mail_core.worker.handlers import handle_job
 from mail_core.worker.main import schedule_periodic_inbox_sync
+
+
+class _PatrolSnap:
+    def __init__(self, payload):
+        self.last_status = payload.get("status") if payload else None
+        raw_at = payload.get("last_probe_at") if payload else None
+        self.last_probe_at = datetime.fromisoformat(str(raw_at)) if raw_at else None
+        self.last_probe_failures = int(payload.get("last_probe_failures") or 0) if payload else 0
+
+
+def _fps(session, folder_id):
+    folder = session.get(Folder, folder_id)
+    if folder is None:
+        return None
+    payload = folder.last_patrol_status if isinstance(folder.last_patrol_status, dict) else None
+    return _PatrolSnap(payload) if payload is not None else None
+
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("MAIL_CORE_DATABASE_URL"),
@@ -108,7 +117,7 @@ def _seed_account_and_folders(session, *, baseline: bool = True):
 
 def _run_job(Session, job_id: uuid.UUID, *, worker_id: str = "w-t090") -> bool:
     with Session() as session:
-        job = session.get(WorkerJob, job_id)
+        job = get_coordinator_pool().get(job_id)
         assert job is not None
         if job.status == JobStatus.PENDING.value:
             job.status = JobStatus.CLAIMED.value
@@ -116,7 +125,7 @@ def _run_job(Session, job_id: uuid.UUID, *, worker_id: str = "w-t090") -> bool:
             job.attempts = (job.attempts or 0) + 1
             session.commit()
     with Session() as session:
-        job = session.get(WorkerJob, job_id)
+        job = get_coordinator_pool().get(job_id)
         assert job is not None
         with patch("mail_core.worker.handlers.get_credential_store", return_value=object()):
             ok = handle_job(session, job, worker_id=worker_id)
@@ -139,7 +148,7 @@ def test_t090_enqueue_requires_explicit_origin_and_entrypoints_declare_accuratel
         )
         session.add(msg)
         session.flush()
-        session.add(MessageArchiveState(message_id=msg.id, state="metadata_synced"))
+        msg.archive_state = "metadata_synced"
         session.add(MessageLocation(message_id=msg.id, folder_id=inbox_id, uid=1))
 
         empty_kwargs: dict[str, Any] = {}
@@ -158,16 +167,13 @@ def test_t090_enqueue_requires_explicit_origin_and_entrypoints_declare_accuratel
                 )
 
         manual_sync_id = enqueue_account_sync(session, aid, execution_origin=ExecutionOrigin.FOREGROUND)
-        assert session.get(WorkerJob, manual_sync_id).execution_origin == ExecutionOrigin.FOREGROUND.value
+        session.commit()
+        assert get_coordinator_pool().get(manual_sync_id).execution_origin == ExecutionOrigin.FOREGROUND.value
 
         mut = set_message_read(session, msg.id, is_read=True)
+        session.commit()
         assert mut.operation_id is not None
-        push_job = session.scalar(
-            select(WorkerJob).where(
-                WorkerJob.account_id == aid,
-                WorkerJob.job_type == JobType.REMOTE_OPERATION_PUSH.value,
-            )
-        )
+        push_job = next((t for t in get_coordinator_pool().snapshot() if t.account_id == aid and t.job_type == JobType.REMOTE_OPERATION_PUSH.value), None)
         assert push_job is not None and push_job.execution_origin == ExecutionOrigin.FOREGROUND.value
 
         plan_id = uuid.uuid4()
@@ -189,7 +195,7 @@ def test_t090_enqueue_requires_explicit_origin_and_entrypoints_declare_accuratel
     res = sync_message_body(msg_id)
     assert res is not None and res.job_id is not None
     with Session() as session:
-        assert session.get(WorkerJob, res.job_id).execution_origin == ExecutionOrigin.FOREGROUND.value
+        assert get_coordinator_pool().get(res.job_id).execution_origin == ExecutionOrigin.FOREGROUND.value
 
 
 def test_t090_periodic_patrol_and_idle_background_isolation(monkeypatch):
@@ -199,14 +205,11 @@ def test_t090_periodic_patrol_and_idle_background_isolation(monkeypatch):
         aid1, inbox1, sent1 = _seed_account_and_folders(session)
         aid2, _inbox2, sent2 = _seed_account_and_folders(session)
         aid3, inbox3, _sent3 = _seed_account_and_folders(session)
-        session.add(
-            FolderPatrolStatus(
-                folder_id=sent2,
-                last_status=FolderStatus(messages=1, uidnext=2, unseen=1, highestmodseq=1).to_dict(),
-                last_probe_at=_NOW - timedelta(hours=2),
-                last_probe_failures=0,
-            )
-        )
+        session.get(Folder, sent2).last_patrol_status = {
+            "status": FolderStatus(messages=1, uidnext=2, unseen=1, highestmodseq=1).to_dict(),
+            "last_probe_at": (_NOW - timedelta(hours=2)).isoformat(),
+            "last_probe_failures": 0,
+        }
         session.commit()
 
         # 1. worker/main periodic poll
@@ -214,7 +217,7 @@ def test_t090_periodic_patrol_and_idle_background_isolation(monkeypatch):
         count = schedule_periodic_inbox_sync(session, poll_interval_s=60.0, now=now_future)
         assert count >= 1
         session.commit()
-        poll_job = session.scalar(select(WorkerJob).where(WorkerJob.dedupe_key == f"delta:{aid1}:{inbox1}"))
+        poll_job = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'delta:{aid1}:{inbox1}'), None)
         assert poll_job is not None
         assert poll_job.execution_origin == ExecutionOrigin.BACKGROUND.value
         assert "background" not in (poll_job.payload or {})
@@ -232,7 +235,7 @@ def test_t090_periodic_patrol_and_idle_background_isolation(monkeypatch):
         )
         assert patrol_res.changed >= 1
         session.commit()
-        patrol_job = session.scalar(select(WorkerJob).where(WorkerJob.dedupe_key == f"delta:{aid2}:{sent2}"))
+        patrol_job = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'delta:{aid2}:{sent2}'), None)
         assert patrol_job is not None
         assert patrol_job.execution_origin == ExecutionOrigin.BACKGROUND.value
         assert "background" not in (patrol_job.payload or {})
@@ -257,7 +260,7 @@ def test_t090_periodic_patrol_and_idle_background_isolation(monkeypatch):
     )
     watch._enqueue_delta()  # noqa: SLF001 - test seam
     with Session() as session:
-        idle_job = session.scalar(select(WorkerJob).where(WorkerJob.dedupe_key == f"delta:{aid3}:{inbox3}"))
+        idle_job = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'delta:{aid3}:{inbox3}'), None)
         assert idle_job is not None
         assert idle_job.execution_origin == ExecutionOrigin.BACKGROUND.value
         assert "background" not in (idle_job.payload or {})
@@ -274,22 +277,22 @@ def test_t090_periodic_patrol_and_idle_background_isolation(monkeypatch):
             acc = session.get(Account, aid)
             assert acc.connectivity_state == ConnectivityState.CONNECTED.value
             assert acc.credential_state == CredentialState.VALID.value
-            job = session.get(WorkerJob, jid)
+            job = get_coordinator_pool().get(jid)
             assert job.status == JobStatus.PENDING.value
             assert job.execution_origin == ExecutionOrigin.BACKGROUND.value
 
 
 def _assert_single_job_origin_and_delete(Session, dedupe_key: str, expected_origin: str) -> None:
     with Session() as session:
-        job = session.scalar(select(WorkerJob).where(WorkerJob.dedupe_key == dedupe_key))
+        job = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == dedupe_key), None)
         assert job is not None and job.execution_origin == expected_origin
-        session.delete(job)
+        get_coordinator_pool().remove(job)
         session.commit()
 
 
 def _assert_job_origin(Session, dedupe_key: str, expected_origin: str) -> None:
     with Session() as session:
-        job = session.scalar(select(WorkerJob).where(WorkerJob.dedupe_key == dedupe_key))
+        job = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == dedupe_key), None)
         assert job is not None and job.execution_origin == expected_origin
 
 
@@ -450,7 +453,8 @@ def test_t090_metadata_and_discovery_background_reschedules_inherit(monkeypatch)
 
     # 4. exhausted sync_folder_metadata (non plan-driven) -> siblings inherit BACKGROUND
     with Session() as session:
-        session.execute(delete(WorkerJob).where(WorkerJob.account_id == aid))
+        for _t in [t for t in get_coordinator_pool().snapshot() if t.account_id == aid]:
+            get_coordinator_pool().remove(_t)
         session.commit()
 
     monkeypatch.setattr(
@@ -574,7 +578,8 @@ def test_t090_coalescing_precedence_and_fg_vs_auth(monkeypatch):
             dedupe_key=key_p,
         )
         assert j1_no_demote.execution_origin == ExecutionOrigin.FOREGROUND.value
-        session.delete(j1)
+        get_coordinator_pool().remove(j1)
+        session.info.pop("_pending_coordinator_tasks", None)
         session.commit()
 
     # Claimed job + incoming foreground execution: one real job row, no

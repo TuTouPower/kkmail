@@ -19,12 +19,7 @@ from mail_core.mail.application.remote_images import (
     normalize_sender_email,
     remove_allowed_sender,
 )
-from mail_core.mail.storage.models import (
-    Account,
-    Message,
-    MessageRemoteImageAllow,
-    SenderRemoteImageAllow,
-)
+from mail_core.mail.storage.models import Account, Message, SenderRemoteImageAllow
 
 
 def test_normalize_sender_email_valid():
@@ -187,8 +182,7 @@ def test_cascade_delete_message_cleans_single_allow():
         session.commit()
 
     with Session() as session:
-        allow_row = session.get(MessageRemoteImageAllow, msg_id)
-        assert allow_row is not None
+        assert session.get(Message, msg_id).remote_images_allowed is True
 
         # Seed sender allow for this address
         sender_row = allow_sender_remote_images(session, "news@corp.com")
@@ -202,7 +196,7 @@ def test_cascade_delete_message_cleans_single_allow():
 
     with Session() as session:
         # Message allow cascaded, but sender allow strictly retained (AC-008)
-        assert session.get(MessageRemoteImageAllow, msg_id) is None
+        assert session.get(Message, msg_id) is None  # inline allow dies with the message
         assert session.get(SenderRemoteImageAllow, sender_id) is not None
 
 

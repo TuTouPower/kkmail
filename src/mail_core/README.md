@@ -66,7 +66,7 @@ python -m mail_core --data-dir ./.kkmail-data
 |`worker/`|后台任务轮询循环与执行处理器。|
 |`blobs/`|KKMS 流式 AEAD 加密存储、归档调度器、GC 垃圾回收与密钥轮换。|
 |`backup/`|KKBK 备份包打包与恢复引擎。|
-|`realtime/`|Outbox 分发器与 PostgreSQL LISTEN/NOTIFY 监听。|
+|`realtime/`|进程内事件总线/SSE 分发（提交后广播、环形回放）。|
 |`security/`|鉴权认证、脱敏与登录失败速率限制。|
 |`runtime/`|`--data-dir` 密钥与运行环境自举。|
 

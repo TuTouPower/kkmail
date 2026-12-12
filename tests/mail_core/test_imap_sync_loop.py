@@ -1,6 +1,7 @@
 """IMAP sync via Worker engines — live pymap when available, else MemoryProvider."""
 
 from __future__ import annotations
+from mail_core.sync.coordinator import get_coordinator_pool
 
 import os
 import socket
@@ -13,7 +14,7 @@ from sqlalchemy import select, func
 from mail_core.accounts import create_account
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import JobType, ProviderType
-from mail_core.mail.storage import Folder, Message, WorkerJob
+from mail_core.mail.storage import Folder, Message
 from mail_core.providers.base import RemoteFolder, RemoteMessageMeta
 from mail_core.providers.stub_memory import MemoryProvider
 from mail_core.security.credentials import DictCredentialStore, set_credential_store
@@ -103,12 +104,7 @@ def test_memory_provider_sync_folders_and_metadata():
             n = session.scalar(select(func.count()).select_from(Message).where(Message.account_id == account_id))
             assert n == 4
             # reconcile job enqueued
-            jobs = session.scalars(
-                select(WorkerJob).where(
-                    WorkerJob.account_id == account_id,
-                    WorkerJob.job_type == JobType.RECONCILE_FOLDER.value,
-                )
-            ).all()
+            jobs = [t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.job_type == JobType.RECONCILE_FOLDER.value]
             assert len(jobs) >= 1
     finally:
         engine_mod.build_provider = original

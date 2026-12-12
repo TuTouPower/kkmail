@@ -37,9 +37,12 @@ def _check(table_name: str) -> CheckConstraint:
 
 
 def test_archive_state_check_covers_every_enum_value():
-    sql = str(_check("message_archive_state").sqltext)
-    for state in ArchiveState:
-        assert state.value in sql
+    # t0243: message_archive_state table removed; archive_state is inlined on
+    # messages with a bounded string column covering every enum value.
+    assert "message_archive_state" not in Base.metadata.tables
+    col = Base.metadata.tables["messages"].c.archive_state
+    assert col.nullable is False
+    assert all(len(state.value) <= 32 for state in ArchiveState)
 
 
 def test_ref_count_check_is_nonnegative():
@@ -48,8 +51,12 @@ def test_ref_count_check_is_nonnegative():
 
 
 def test_reserved_bytes_check_is_positive():
-    sql = str(_check("blob_quota_reservations").sqltext)
-    assert "reserved_bytes" in sql and "> 0" in sql
+    # t0243: blob_quota_reservations table removed; the in-process counter
+    # only accepts positive reservations (needed_bytes <= 0 is a no-op).
+    assert "blob_quota_reservations" not in Base.metadata.tables
+    from mail_core.blobs.quota import reserve_quota
+
+    assert reserve_quota(None, root=Path("/nonexistent-kkmail-quota-probe"), needed_bytes=0, worker_id="w", hard_limit_bytes=100) is None
 
 
 def test_migration_adds_same_named_constraints_in_baseline():

@@ -11,19 +11,17 @@ from mail_core.worker import main as worker_main
 
 
 def _stub_run_infrastructure(monkeypatch):
-    class _FakeHeartbeatLoop:
-        def __init__(self, *_args, **_kwargs):
-            pass
-
+    class _FakeManager:
         def start(self):
             pass
 
-        def stop(self, timeout=None):
+        def stop(self):
             pass
 
     monkeypatch.setattr("mail_core.db.session.get_session_factory", lambda: (lambda: MagicMock()))
-    monkeypatch.setattr("mail_core.worker.heartbeat.WorkerHeartbeatLoop", _FakeHeartbeatLoop)
+    monkeypatch.setattr("mail_core.sync.idle_watcher.get_idle_manager", lambda *_a, **_k: _FakeManager())
     monkeypatch.setattr("mail_core.blobs.crypto.load_keyring_from_env", lambda: {})
+    monkeypatch.setattr(worker_main, "_schedule_periodic_sync_once", lambda: 0)
 
 
 def test_stop_signals_set_the_stop_event():
@@ -46,11 +44,6 @@ def test_stop_signals_set_the_stop_event():
 def test_run_exits_promptly_when_stopped_during_long_idle_wait(monkeypatch):
     _stub_run_infrastructure(monkeypatch)
     monkeypatch.setattr(worker_main, "_reclaim_once", lambda: 0)
-    monkeypatch.setattr(
-        worker_main,
-        "_tick",
-        lambda _worker_id: worker_main.TickResult(claimed=0, handled=0),
-    )
 
     thread = threading.Thread(
         target=lambda: worker_main.run(poll_interval_s=5.0), daemon=True

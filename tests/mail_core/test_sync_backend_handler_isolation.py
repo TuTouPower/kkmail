@@ -19,7 +19,9 @@ import uuid
 from datetime import datetime, timezone
 
 import pytest
+from types import SimpleNamespace
 
+from mail_core.sync.coordinator import CoordinatorTask
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import ExecutionOrigin
 from mail_core.sync.context import (
@@ -30,7 +32,7 @@ from mail_core.sync.context import (
     resolve_sync_context,
     sync_job_payload,
 )
-from mail_core.mail.storage.models import SyncPlan, WorkerJob
+pass
 from mail_core.providers.http import PermanentAuthError
 
 pytestmark = pytest.mark.skipif(
@@ -51,51 +53,27 @@ def test_execution_origin_column_and_scope_consistency():
     Session = get_session_factory()
     fg_id, bg_id = uuid.uuid4(), uuid.uuid4()
     with Session() as session:
-        session.add(
-            SyncPlan(
-                id=fg_id,
-                client_request_id="fg",
-                mode="delta",
-                trigger="manual",
-                priority_class="foreground",
-                state="queued",
-                intent={"scope": {"kind": "account", "account_id": "x"}},
-                created_at=_NOW,
-            )
-        )
-        session.add(
-            SyncPlan(
-                id=bg_id,
-                client_request_id="bg",
-                mode="delta",
-                trigger="manual",
-                priority_class="maintenance",
-                state="queued",
-                intent={"scope": {"kind": "maintenance_all"}},
-                created_at=_NOW,
-            )
-        )
         session.commit()
         assert resolve_sync_context(
-            session, WorkerJob(execution_origin=ExecutionOrigin.BACKGROUND, payload={})
+            session, CoordinatorTask(execution_origin=ExecutionOrigin.BACKGROUND, payload={})
         ) == (True, None)
         assert resolve_sync_context(
-            session, WorkerJob(execution_origin=ExecutionOrigin.BACKGROUND, payload={"plan_id": str(bg_id)})
+            session, CoordinatorTask(execution_origin=ExecutionOrigin.BACKGROUND, payload={"plan_id": str(bg_id)})
         ) == (True, bg_id)
         assert resolve_sync_context(
-            session, WorkerJob(execution_origin=ExecutionOrigin.FOREGROUND, payload={"plan_id": str(fg_id)})
+            session, CoordinatorTask(execution_origin=ExecutionOrigin.FOREGROUND, payload={"plan_id": str(fg_id)})
         ) == (False, fg_id)
         # The typed origin is authoritative even inside a maintenance plan:
         # a foreground inbox target must stay foreground.
         assert resolve_sync_context(
-            session, WorkerJob(execution_origin=ExecutionOrigin.FOREGROUND, payload={"plan_id": str(bg_id)})
+            session, CoordinatorTask(execution_origin=ExecutionOrigin.FOREGROUND, payload={"plan_id": str(bg_id)})
         ) == (False, bg_id)
         # Payload markers alone no longer override typed column lineage.
         assert resolve_sync_context(
-            session, WorkerJob(execution_origin=ExecutionOrigin.FOREGROUND, payload={"background": True})
+            session, CoordinatorTask(execution_origin=ExecutionOrigin.FOREGROUND, payload={"background": True})
         ) == (False, None)
         with pytest.raises(ValueError, match="execution_origin"):
-            resolve_sync_context(session, WorkerJob(payload={}))
+            resolve_sync_context(session, SimpleNamespace(payload={}))
 
 
 def test_sync_job_payload_emits_plan_and_target_correlation():

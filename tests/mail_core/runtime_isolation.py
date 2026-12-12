@@ -37,7 +37,11 @@ def isolated_runtime(monkeypatch, tmp_path, session):
     from mail_core.api.app import _code_schema_head
     from mail_core.api import sse
     from mail_core.db import session as db
-    from mail_core.realtime import dispatcher, listener
+    from mail_core.realtime import dispatcher
+    from mail_core.mail.application.sync_plans import reset_sync_plan_tracker_for_tests
+    from mail_core.sync import leases as sync_leases
+    from mail_core.blobs.quota import reset_quota_reservations_for_tests
+    from mail_core.sync.coordinator import reset_coordinator_pool_for_tests
     from mail_core.security.auth import reset_auth_caches
     from mail_core.security.credentials import set_credential_store
     from mail_core.security.ratelimit import login_limiter
@@ -48,22 +52,9 @@ def isolated_runtime(monkeypatch, tmp_path, session):
     import mail_core.sync.remote_push as remote_push
 
     providers = {module: module.build_provider for module in (delta, sync_engine, reconcile, remote_push)}
-    listeners = []
     workers = []
     connections = []
-    original_init = listener.OutboxListenThread.__init__
-    original_start = listener.OutboxListenThread.start
     original_run = worker.run
-
-    def listener_init(self, *args, **kwargs):
-        kwargs.setdefault("idle_timeout_s", 0.1)
-        kwargs.setdefault("reconnect_s", 0.1)
-        original_init(self, *args, **kwargs)
-
-    def listener_start(self):
-        if self not in listeners:
-            listeners.append(self)
-        return original_start(self)
 
     def worker_run(*args, **kwargs):
         thread = threading.current_thread()
@@ -84,7 +75,10 @@ def isolated_runtime(monkeypatch, tmp_path, session):
         db._SessionLocal = None
         set_credential_store(None)
         reset_oauth_flow_state()
-        listener._listener = None
+        reset_coordinator_pool_for_tests()
+        reset_sync_plan_tracker_for_tests()
+        sync_leases.reset_leases_for_tests()
+        reset_quota_reservations_for_tests()
         dispatcher._dispatcher = None
         worker._stop = False
         sse._sse_active = 0
@@ -103,9 +97,6 @@ def isolated_runtime(monkeypatch, tmp_path, session):
         pytest.fail(message, pytrace=False)
     for key, directory in (("MAIL_CORE_BLOB_ROOT", "blobs"), ("MAIL_CORE_BACKUP_DIR", "backups"), ("MAIL_CORE_DATA_DIR", "data")):
         monkeypatch.setenv(key, str(tmp_path / directory))
-    monkeypatch.setenv("MAIL_CORE_LIVENESS_STAMP", str(tmp_path / "liveness.json"))
-    monkeypatch.setattr(listener.OutboxListenThread, "__init__", listener_init)
-    monkeypatch.setattr(listener.OutboxListenThread, "start", listener_start)
     monkeypatch.setattr(worker, "run", worker_run)
     def track_connection(connection):
         connections.append(connection)
@@ -124,10 +115,6 @@ def isolated_runtime(monkeypatch, tmp_path, session):
                     thread.join(timeout=2)
                     if thread.is_alive():
                         raise RuntimeError("test Worker did not stop")
-            for item in listeners:
-                item.stop(timeout=2)
-                if item.is_alive:
-                    raise RuntimeError("test LISTEN thread did not stop")
             event.remove(Engine, "engine_connect", track_connection)
             reset_state()
             clear_database()

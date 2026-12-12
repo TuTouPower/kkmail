@@ -4,19 +4,15 @@ from unittest.mock import Mock
 
 from mail_core.mail.application import message_details
 from mail_core.mail.domain.enums import ArchiveState
-from mail_core.mail.storage.models import Message, MessageArchiveState
+from mail_core.mail.storage.models import Message
 
 
 def test_detail_with_archive_status_does_not_mutate_or_enqueue(monkeypatch):
     message_id = uuid.uuid4()
     detail = SimpleNamespace(account_id=uuid.uuid4(), parse_error=None)
-    state = SimpleNamespace(state=ArchiveState.METADATA_SYNCED.value, priority=2)
-    message = SimpleNamespace(remote_id="remote-message")
+    message = SimpleNamespace(remote_id="remote-message", archive_state=ArchiveState.METADATA_SYNCED.value, archive_error=None)
     session = Mock()
-    session.get.side_effect = lambda model, _message_id: {
-        MessageArchiveState: state,
-        Message: message,
-    }.get(model)
+    session.get.side_effect = lambda model, _message_id, **_kw: {Message: message}.get(model)
     enqueue = Mock()
     monkeypatch.setattr(message_details, "get_message_detail", lambda *_args: detail)
     monkeypatch.setattr(message_details, "enqueue_job", enqueue)
@@ -24,7 +20,7 @@ def test_detail_with_archive_status_does_not_mutate_or_enqueue(monkeypatch):
     result = message_details.get_message_detail_with_archive_status(session, message_id)
 
     assert result == (detail, False)
-    assert state.priority == 2
+    assert message.archive_state == ArchiveState.METADATA_SYNCED.value
     enqueue.assert_not_called()
     session.commit.assert_not_called()
 
@@ -43,15 +39,9 @@ def test_sync_message_body_only_enqueues_high_priority_archive(monkeypatch):
         claimed_at=None,
         updated_at=None,
     )
-    message = SimpleNamespace(account_id=account_id, remote_id="verified-remote-id")
+    message = SimpleNamespace(account_id=account_id, remote_id="verified-remote-id", archive_state=ArchiveState.METADATA_SYNCED.value, archive_error="old error", updated_at=None)
     session = Mock()
-    # Current production reads the Message via session.get but loads the
-    # archive state via session.scalar(select(...).with_for_update()) so
-    # the claim row is locked; the fake must serve both access paths.
-    session.get.side_effect = lambda model, _message_id: {
-        Message: message,
-    }.get(model)
-    session.scalar.side_effect = lambda _statement: state
+    session.get.side_effect = lambda model, _message_id, **_kw: {Message: message}.get(model)
 
     class SessionFactory:
         def __enter__(self):
@@ -74,9 +64,10 @@ def test_sync_message_body_only_enqueues_high_priority_archive(monkeypatch):
     assert result.message_id == message_id
     assert result.job_id == job_id
     assert result.status == "queued"
-    assert state.state == ArchiveState.ARCHIVE_PENDING.value
-    assert state.priority == 0
+    assert message.archive_state == ArchiveState.ARCHIVE_PENDING.value
+    assert message.archive_error is None
     enqueue.assert_called_once()
+    assert enqueue.call_args.kwargs["priority"] == 10
     run_archive_batch.assert_not_called()
     session.commit.assert_called_once()
 

@@ -36,12 +36,6 @@ def test_newer_none_values_never_erase_earlier_known_facts(monkeypatch):
     monkeypatch.setattr(delta, "upsert_message_search", lambda *_a, **_k: None)
     monkeypatch.setattr(delta, "_apply_flag_patches", lambda *_a, **_k: (0, []))
     monkeypatch.setattr(delta, "commit_checkpoint", lambda *_a, **_k: None)
-    monkeypatch.setattr(
-        delta,
-        "assign_thread_for_message",
-        lambda *_a, **_k: SimpleNamespace(thread_id=None),
-    )
-
     class Session:
         def add(self, _value):
             pass

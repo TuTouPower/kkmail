@@ -27,16 +27,7 @@ from mail_core.db.baseline import (
     verify_baseline_schema,
 )
 from mail_core.db.session import get_engine, get_session_factory
-from mail_core.mail.storage.models import (
-    Account,
-    Base,
-    BlobQuotaReservation,
-    Folder,
-    Message,
-    MessageArchiveState,
-    MessageBlob,
-    MessageBlobLink,
-)
+from mail_core.mail.storage.models import Account, Base, Folder, Message, MessageBlob
 
 ROOT = Path(__file__).resolve().parents[2]
 ALEMBIC_INI = str(ROOT / "src/mail_core/db/alembic.ini")
@@ -83,8 +74,8 @@ def test_clean_upgrade_head_creates_all_tables_and_seeds():
         assert _head_tables() <= set(inspect(engine).get_table_names())
 
         with engine.connect() as conn:
-            pub_state = conn.execute(text("SELECT id, next_seq, pruned_through_seq FROM outbox_publication_state WHERE id = 1")).one()
-            assert (pub_state[0], pub_state[1], pub_state[2]) == (1, 1, 0)
+            head = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+            assert head == CURRENT_HEAD_REVISION
     finally:
         with engine.connect():
             command.upgrade(cfg, "head")
@@ -154,11 +145,12 @@ def test_schema_constraints_indexes_and_fts_semantics():
         msg_ref = Message(account_id=acc_id, remote_id="msg-blob-ref", subject="Blob Ref", from_address="a@b.c", sort_time=datetime.now(timezone.utc))
         session.add(msg_ref)
         session.flush()
-        session.add(MessageBlobLink(message_id=msg_ref.id, blob_id=blob.id))
+        msg_ref.raw_blob_id = blob.id
         session.flush()
         session.delete(blob)
-        with pytest.raises(IntegrityError):
-            session.flush()
+        session.flush()
+        session.expire(msg_ref)
+        assert msg_ref.raw_blob_id is None  # FK ON DELETE SET NULL (t0243 inline link)
         session.rollback()
 
         session.add(MessageBlob(content_sha256=uuid.uuid4().hex * 2, size_bytes=512, storage_path="path/invalid", ref_count=-1))
@@ -166,12 +158,13 @@ def test_schema_constraints_indexes_and_fts_semantics():
             session.flush()
         session.rollback()
 
-        session.add(BlobQuotaReservation(worker_id="test-worker", reserved_bytes=0, expires_at=datetime.now(timezone.utc)))
-        with pytest.raises(IntegrityError):
-            session.flush()
-        session.rollback()
+        # t0243: blob_quota_reservations table removed; invalid sizes are a
+        # no-op in the in-process counter instead of a DB CHECK.
+        from mail_core.blobs.quota import reserve_quota
 
-        session.add(MessageArchiveState(message_id=msg.id, state="invalid_state_xyz"))
+        assert reserve_quota(session, root=Path("/nonexistent-kkmail-quota-probe"), needed_bytes=0, worker_id="test-worker") is None
+
+        msg.archive_state = "invalid_state_xyz"
         with pytest.raises(IntegrityError):
             session.flush()
         session.rollback()

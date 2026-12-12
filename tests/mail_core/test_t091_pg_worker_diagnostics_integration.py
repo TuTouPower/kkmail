@@ -23,6 +23,7 @@ import mail_core.net.dialer as dial_mod
 import mail_core.sync.delta as delta_mod
 import mail_core.sync.engine as engine_mod
 import mail_core.sync.remote_push as remote_push_mod
+from mail_core.sync.coordinator import get_coordinator_pool
 from mail_core.db.session import get_session_factory
 from mail_core.logging_config import RedactingTraceFormatter
 from mail_core.mail.application.accounts import list_accounts_app
@@ -42,13 +43,7 @@ from mail_core.mail.domain.failures import (
     attach_failure_phase,
     coerce_structured_failure,
 )
-from mail_core.mail.storage.models import (
-    Account,
-    Folder,
-    RemoteOperation,
-    SyncCheckpoint,
-    WorkerJob,
-)
+from mail_core.mail.storage.models import Account, Folder, RemoteOperation, SyncCheckpoint
 from mail_core.net.dialer import dial_stream
 from mail_core.net.policy import OutboundSecurityPolicy
 from mail_core.providers.base import RemoteOperationItem, RemoteOperationResult
@@ -235,7 +230,7 @@ def _run_pg_job(
         jid = job.id
         session.commit()
     with Session() as session:
-        job = session.get(WorkerJob, jid)
+        job = get_coordinator_pool().get(jid)
         with patch("mail_core.worker.handlers.get_credential_store", return_value=object()):
             assert handle_job(session, job, worker_id="w-t091-pg") is False
         session.commit()
@@ -258,7 +253,7 @@ def test_t091_pg_sync_account_folders_http_and_retry_after_boundary(monkeypatch:
         monkeypatch.setattr(engine_mod, "build_provider", lambda *a, **k: SimpleNamespace(list_folder_catalog=lambda: (_ for _ in ()).throw(err_503)))
         jid_503 = _run_pg_job(Session, job_type=JobType.SYNC_ACCOUNT_FOLDERS, account_id=aid, payload={})
         with Session() as session:
-            assert session.get(WorkerJob, jid_503).last_error == "ProviderHttpError phase=http status=503"
+            assert get_coordinator_pool().get(jid_503).last_error == "ProviderHttpError phase=http status=503"
             assert session.get(Account, aid).config["last_connectivity_error"] == "ProviderHttpError phase=http status=503"
 
         # 2. OAuthError 429 thrown by sync_account_folders into handle_job except boundary preserves retry_after=17.0
@@ -267,7 +262,7 @@ def test_t091_pg_sync_account_folders_http_and_retry_after_boundary(monkeypatch:
         monkeypatch.setattr(engine_mod, "build_provider", lambda *a, **k: SimpleNamespace(list_folder_catalog=lambda: (_ for _ in ()).throw(oauth_acc_429)))
         jid_429 = _run_pg_job(Session, job_type=JobType.SYNC_ACCOUNT_FOLDERS, account_id=aid, payload={})
         with Session() as session:
-            j429 = session.get(WorkerJob, jid_429)
+            j429 = get_coordinator_pool().get(jid_429)
             assert j429.last_error == "OAuthError phase=http status=429 retry_after=17.0"
             assert j429.run_after >= before_429 + timedelta(seconds=16)
 
@@ -284,12 +279,12 @@ def test_t091_pg_sync_account_folders_http_and_retry_after_boundary(monkeypatch:
             rl_id = rl_job.id
             session.commit()
         with Session() as session:
-            rl_row = session.get(WorkerJob, rl_id)
+            rl_row = get_coordinator_pool().get(rl_id)
             with patch("mail_core.worker.handlers.get_credential_store", return_value=object()):
                 assert handle_job(session, rl_row, worker_id="w-t091-pg") is True
             session.commit()
         with Session() as session:
-            succ = session.query(WorkerJob).filter(WorkerJob.account_id == aid, WorkerJob.dedupe_key == f"sync:{aid}", WorkerJob.status == JobStatus.PENDING.value).one()
+            succ = next(t for t in get_coordinator_pool().snapshot() if t.account_id == aid and t.dedupe_key == f"sync:{aid}" and t.status == JobStatus.PENDING.value)
             assert succ.run_after >= before_rl + timedelta(seconds=16)
 
         # 4. Delta OAuthError 429 preserves retry_after_s through provider_error dict -> handlers.py:228
@@ -298,7 +293,7 @@ def test_t091_pg_sync_account_folders_http_and_retry_after_boundary(monkeypatch:
         monkeypatch.setattr(delta_mod, "build_provider", lambda *a, **k: SimpleNamespace(delta_changes=lambda *_a: (_ for _ in ()).throw(oauth_429)))
         jid_d429 = _run_pg_job(Session, job_type=JobType.SYNC_FOLDER_DELTA, account_id=aid, payload={"folder_id": str(inbox_id)})
         with Session() as session:
-            jd = session.get(WorkerJob, jid_d429)
+            jd = get_coordinator_pool().get(jid_d429)
             assert jd.last_error == "OAuthError phase=http status=429 retry_after=12.0"
             assert jd.run_after >= before_delta + timedelta(seconds=11)
     finally:
@@ -329,7 +324,7 @@ def test_t091_pg_sync_account_dialer_dns_tcp_tls_boundary(monkeypatch: pytest.Mo
             mp_dns.setattr(dial_mod.socket, "getaddrinfo", _fail_dns)
             jid_dns = _run_pg_job(Session, job_type=JobType.SYNC_ACCOUNT_FOLDERS, account_id=aid, payload={})
         with Session() as session:
-            assert session.get(WorkerJob, jid_dns).last_error == "gaierror phase=dns errno=8"
+            assert get_coordinator_pool().get(jid_dns).last_error == "gaierror phase=dns errno=8"
             assert session.get(Account, aid).config["last_connectivity_error"] == "gaierror phase=dns errno=8"
 
         def _timeout_connect(_addr: tuple[str, int], _t: float) -> socket.socket:
@@ -344,7 +339,7 @@ def test_t091_pg_sync_account_dialer_dns_tcp_tls_boundary(monkeypatch: pytest.Mo
             jid_to = _run_pg_job(Session, job_type=JobType.SYNC_ACCOUNT_FOLDERS, account_id=aid, payload={})
         exp_to = f"TimeoutError phase=tcp_connect errno={errno.ETIMEDOUT}"
         with Session() as session:
-            assert session.get(WorkerJob, jid_to).last_error == exp_to
+            assert get_coordinator_pool().get(jid_to).last_error == exp_to
             assert session.get(Account, aid).config["last_connectivity_error"] == exp_to
 
         class _DummySock:
@@ -360,7 +355,7 @@ def test_t091_pg_sync_account_dialer_dns_tcp_tls_boundary(monkeypatch: pytest.Mo
             mp_tls.setattr(dial_mod.ssl, "create_default_context", lambda: _FailTlsCtx())
             jid_tls = _run_pg_job(Session, job_type=JobType.SYNC_ACCOUNT_FOLDERS, account_id=aid, payload={})
         with Session() as session:
-            assert session.get(WorkerJob, jid_tls).last_error == "SSLCertVerificationError phase=tls"
+            assert get_coordinator_pool().get(jid_tls).last_error == "SSLCertVerificationError phase=tls"
             assert session.get(Account, aid).config["last_connectivity_error"] == "SSLCertVerificationError phase=tls"
         dto = next(item for item in list_accounts_app().accounts if item.id == str(aid))
         assert dto.last_connectivity_error == "SSLCertVerificationError phase=tls"
@@ -386,14 +381,14 @@ def test_t091_pg_sync_folder_metadata_conn_and_auth_boundary(monkeypatch: pytest
         monkeypatch.setattr(engine_mod, "build_provider", lambda *a, **k: SimpleNamespace(fetch_metadata_page=lambda *_a: (_ for _ in ()).throw(conn_exc)))
         jid_conn = _run_pg_job(Session, job_type=JobType.SYNC_FOLDER_METADATA, account_id=aid, payload={"folder_id": str(inbox_id)})
         with Session() as session:
-            assert session.get(WorkerJob, jid_conn).last_error == "ConnectionError"
+            assert get_coordinator_pool().get(jid_conn).last_error == "ConnectionError"
             assert session.get(Account, aid).config["last_connectivity_error"] == "ConnectionError"
 
         auth_exc = attach_failure_phase(PermanentAuthError("bad auth token=SECRET_401"), FailurePhase.AUTH)
         monkeypatch.setattr(engine_mod, "build_provider", lambda *a, **k: SimpleNamespace(fetch_metadata_page=lambda *_a: (_ for _ in ()).throw(auth_exc)))
         jid_auth = _run_pg_job(Session, job_type=JobType.SYNC_FOLDER_METADATA, account_id=aid, payload={"folder_id": str(inbox_id)})
         with Session() as session:
-            assert session.get(WorkerJob, jid_auth).last_error == "PermanentAuthError phase=auth"
+            assert get_coordinator_pool().get(jid_auth).last_error == "PermanentAuthError phase=auth"
             assert session.get(Account, aid).credential_state == CredentialState.INVALID.value
 
         aid_401, inbox_401 = _seed_pg_account_and_inbox(Session)
@@ -401,7 +396,7 @@ def test_t091_pg_sync_folder_metadata_conn_and_auth_boundary(monkeypatch: pytest
         monkeypatch.setattr(engine_mod, "build_provider", lambda *a, **k: SimpleNamespace(fetch_metadata_page=lambda *_a: (_ for _ in ()).throw(http_401)))
         jid_401 = _run_pg_job(Session, job_type=JobType.SYNC_FOLDER_METADATA, account_id=aid_401, payload={"folder_id": str(inbox_401)})
         with Session() as session:
-            assert session.get(WorkerJob, jid_401).last_error == "ProviderHttpError phase=http status=401"
+            assert get_coordinator_pool().get(jid_401).last_error == "ProviderHttpError phase=http status=401"
             assert session.get(Account, aid_401).credential_state == CredentialState.INVALID.value
     finally:
         pkg_logger.removeHandler(handler)

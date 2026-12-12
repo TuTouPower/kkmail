@@ -100,39 +100,47 @@ def test_ac004_transport_failure_short_circuits_remaining_folders():
         assert _is_account_in_cooldown(acc_id, now) is True
 
 
-def test_ac006_committed_business_state_survives_restart_and_heartbeat_rebuild():
+def test_ac006_committed_business_state_survives_restart_and_recovers_push():
+    """t0243: committed DB state survives a coordinator restart; pending
+    remote_operations are re-enqueued by the recovery scan on start."""
     from mail_core.db.session import get_session_factory
-    from mail_core.mail.storage.models import AppSetting, OutboxEvent
-    from mail_core.worker.heartbeat import HEARTBEAT_PREFIX, record_heartbeat
+    from mail_core.mail.application.remote_ops import enqueue_remote_operation
+    from mail_core.mail.storage.models import Message
+    from mail_core.sync.coordinator import get_coordinator_pool, reset_coordinator_pool_for_tests
 
     Session = get_session_factory()
     acc_id = uuid.uuid4()
-    hb_key = f"{HEARTBEAT_PREFIX}{acc_id}"
     with Session() as session:
         acc = Account(
             id=acc_id,
             email=f"durable-{uuid.uuid4().hex[:6]}@example.com",
-            provider="stub",
+            provider="imap",
             credential_ref="ref",
             sync_enabled=True,
         )
         session.add(acc)
         session.flush()
-        session.add(OutboxEvent(event_type="sync.completed", payload={"account_id": str(acc_id)}))
-        record_heartbeat(session, str(acc_id), active_jobs=0)
+        session.add(Message(account_id=acc_id, remote_id="durable-1", subject="kept"))
+        enqueue_remote_operation(
+            session,
+            account_id=acc_id,
+            entity_key="msg:durable-1:read",
+            op_type="mark_read",
+            desired_state={"remote_id": "durable-1", "folder_remote_id": "INBOX", "is_read": True},
+        )
         session.commit()
 
+    # Simulate restart: fresh pool registry, then start (recovery scan).
+    reset_coordinator_pool_for_tests()
+    pool = get_coordinator_pool()
+    try:
+        pool.start()
+        assert any(
+            t.account_id == acc_id and t.job_type == "remote_operation_push"
+            for t in pool.snapshot()
+        )
+    finally:
+        pool.stop()
     with Session() as session:
         assert session.get(Account, acc_id) is not None
-        assert session.scalar(select(OutboxEvent).where(OutboxEvent.event_type == "sync.completed")) is not None
-        assert session.get(AppSetting, hb_key) is not None
-
-    with Session() as session:
-        session.execute(AppSetting.__table__.delete().where(AppSetting.key == hb_key))
-        session.commit()
-    with Session() as session:
-        assert session.get(AppSetting, hb_key) is None
-        record_heartbeat(session, str(acc_id), active_jobs=0)
-        session.commit()
-    with Session() as session:
-        assert session.get(AppSetting, hb_key) is not None
+        assert session.scalar(select(Message.id).where(Message.account_id == acc_id)) is not None

@@ -9,28 +9,28 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import inspect, select, text
 
+from mail_core.sync.coordinator import CoordinatorTask
 from mail_core.db.session import get_engine, get_session_factory
-from mail_core.mail.storage import Account, AccountSyncLease, MessageArchiveState, OutboxEvent, WorkerJob
+from mail_core.mail.storage import Account
 
 REQUIRED = [
+    "account_groups",
+    "credential_secrets",
+    "app_settings",
+    "auth_credentials",
     "accounts",
+    "account_aliases",
     "folders",
     "messages",
     "message_locations",
     "message_bodies",
     "message_blobs",
-    "message_blob_links",
     "attachments",
-    "threads",
-    "thread_messages",
     "sync_checkpoints",
-    "sync_runs",
     "remote_operations",
     "folder_stats",
-    "account_sync_leases",
-    "outbox",
-    "message_archive_state",
-    "worker_jobs",
+    "message_search",
+    "sender_remote_image_allows",
 ]
 
 
@@ -53,57 +53,38 @@ def test_message_received_time_column_is_nullable():
     assert columns["sort_time"]["nullable"] is True
 
 
-def test_insert_account_lease_outbox_archive():
+def test_insert_account_alias_and_inlined_message_archive_state():
+    from mail_core.mail.application.sync_plans import SyncPlanTracker
+    from mail_core.mail.storage import AccountAlias, Message
+
     Session = get_session_factory()
     with Session() as session:
         acc = Account(email=f"t-{uuid.uuid4().hex[:8]}@example.com", provider="imap")
         session.add(acc)
         session.flush()
-        session.add(
-            AccountSyncLease(
-                account_id=acc.id,
-                owner_id="worker-test",
-                lease_expires_at=datetime.now(timezone.utc),
-                heartbeat_at=datetime.now(timezone.utc),
-                fencing_token=1,
-            )
-        )
-        session.add(OutboxEvent(event_type="sync.progress", account_id=acc.id, payload={"phase": "metadata"}))
-        # message + archive state
-        from mail_core.mail.storage import Message
-
+        session.add(AccountAlias(account_id=acc.id, alias_email="alias@example.com", source="legacy"))
         msg = Message(
             account_id=acc.id,
             remote_id="r1",
             subject="hi",
             from_address="a@b.c",
             sort_time=datetime.now(timezone.utc),
+            archive_state="metadata_synced",
+            remote_images_allowed=True,
         )
         session.add(msg)
-        session.flush()
-        session.add(MessageArchiveState(message_id=msg.id, state="metadata_synced"))
-        session.add(
-            WorkerJob(
-                job_type="sync_account_folders",
-                account_id=acc.id,
-                execution_origin="foreground",
-                payload={},
-            )
-        )
         session.commit()
+        aliases = session.scalars(select(AccountAlias).where(AccountAlias.account_id == acc.id)).all()
+        assert len(aliases) == 1
+        assert aliases[0].alias_email == "alias@example.com"
+        reloaded = session.get(Message, msg.id)
+        assert reloaded.archive_state == "metadata_synced"
+        assert reloaded.remote_images_allowed is True
+        assert reloaded.raw_blob_id is None
 
-        leases = session.scalars(select(AccountSyncLease).where(AccountSyncLease.account_id == acc.id)).all()
-        assert len(leases) == 1
-        assert leases[0].fencing_token == 1
-        assert session.scalar(text("select count(*) from outbox")) >= 1
+    # Invalid execution origin is rejected at enqueue time (coordinator contract).
+    from mail_core.sync.jobs import enqueue_job
 
-        from sqlalchemy.exc import IntegrityError
-
-        with pytest.raises((ValueError, IntegrityError)):
-            WorkerJob(job_type="sync_account_folders", account_id=acc.id, execution_origin="invalid", payload={})
-
-        session.rollback()
-        with pytest.raises(IntegrityError):
-            with session.begin_nested():
-                session.add(WorkerJob(job_type="sync_account_folders", account_id=acc.id, payload={}))
-                session.flush()
+    with Session() as session:
+        with pytest.raises(ValueError):
+            enqueue_job(session, job_type="sync_account_folders", execution_origin="invalid", payload={})

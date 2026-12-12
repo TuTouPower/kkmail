@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mail_core.sync.coordinator import get_coordinator_pool
 
 import imaplib
 import logging
@@ -11,7 +12,7 @@ from sqlalchemy import select
 
 from mail_core.mail.application.accounts import create_account_app
 from mail_core.mail.domain.enums import ExecutionOrigin, JobType
-from mail_core.mail.storage.models import WorkerJob
+pass
 from mail_core.providers.imap import ImapProvider
 
 
@@ -146,12 +147,7 @@ def test_create_account_app_enqueues_initial_sync():
 
     Session = get_session_factory()
     with Session() as session:
-        job = session.scalar(
-            select(WorkerJob).where(
-                WorkerJob.account_id == uuid.UUID(dto.id),
-                WorkerJob.job_type == JobType.SYNC_ACCOUNT_FOLDERS.value,
-            )
-        )
+        job = next((t for t in get_coordinator_pool().snapshot() if t.account_id == uuid.UUID(dto.id) and t.job_type == JobType.SYNC_ACCOUNT_FOLDERS.value), None)
         assert job is not None
         assert job.status in ("pending", "claimed", "done")
         assert job.execution_origin == ExecutionOrigin.FOREGROUND.value

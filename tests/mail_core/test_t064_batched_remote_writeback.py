@@ -1,6 +1,7 @@
 """Unit and integration tests for t064: Batched remote writeback."""
 
 from __future__ import annotations
+from mail_core.sync.coordinator import get_coordinator_pool
 
 import os
 import uuid
@@ -12,7 +13,7 @@ from sqlalchemy import func, select
 
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import JobStatus, JobType, RemoteOperationStatus
-from mail_core.mail.storage.models import Account, RemoteOperation, WorkerJob
+from mail_core.mail.storage.models import Account, RemoteOperation
 from mail_core.providers.base import RemoteOperationItem, RemoteOperationResult
 from mail_core.providers.connection_slots import TrafficClass
 from mail_core.security.credentials import DictCredentialStore
@@ -361,12 +362,12 @@ def test_ac009_fencing_loss_keeps_in_progress():
         op_id = op.id
 
     def fake_apply(operations):
-        # Break fencing token in DB during network call!
-        with Session() as s:
-            from mail_core.mail.storage.models import AccountSyncLease
-            lease = s.scalar(select(AccountSyncLease).where(AccountSyncLease.account_id == aid))
-            lease.fencing_token = 999
-            s.commit()
+        # Break fencing token during network call (in-process lease registry).
+        from mail_core.sync import leases as _lease_mod
+
+        _rec = _lease_mod._records[aid]
+        _rec.fencing_token = 999
+        _lease_mod._counters[aid] = max(_lease_mod._counters.get(aid, 0), 999)
         return [(op.op_id, RemoteOperationResult(success=True)) for op in operations]
 
     fake_provider = MagicMock()
@@ -426,12 +427,7 @@ def test_ac012_large_batch_over_500_processes_first_and_enqueues_followup():
         assert pending_count == 50
 
         # Followup job was enqueued
-        followup_job = session.scalar(
-            select(WorkerJob)
-            .where(WorkerJob.account_id == aid)
-            .where(WorkerJob.job_type == JobType.REMOTE_OPERATION_PUSH.value)
-            .where(WorkerJob.status == JobStatus.PENDING.value)
-        )
+        followup_job = next((t for t in get_coordinator_pool().snapshot() if t.status == JobStatus.PENDING.value and t.job_type == JobType.REMOTE_OPERATION_PUSH.value and t.account_id == aid), None)
         assert followup_job is not None
 
 
@@ -563,12 +559,7 @@ def test_rate_limit_and_transient_failure_schedules_delayed_followup_job():
         assert op.next_attempt_at is not None
 
         # Verify followup job was scheduled with run_after >= next_attempt_at
-        job = s.scalar(
-            select(WorkerJob)
-            .where(WorkerJob.account_id == acc_id)
-            .where(WorkerJob.job_type == JobType.REMOTE_OPERATION_PUSH.value)
-            .where(WorkerJob.status == JobStatus.PENDING.value)
-        )
+        job = next((t for t in get_coordinator_pool().snapshot() if t.status == JobStatus.PENDING.value and t.job_type == JobType.REMOTE_OPERATION_PUSH.value and t.account_id == acc_id), None)
         assert job is not None
         assert job.run_after is not None
         now_utc = datetime.now(timezone.utc)
@@ -586,12 +577,7 @@ def test_rate_limit_and_transient_failure_schedules_delayed_followup_job():
         assert res["failed"] == 0
 
     with Session() as s:
-        re_job = s.scalar(
-            select(WorkerJob)
-            .where(WorkerJob.account_id == acc_id)
-            .where(WorkerJob.job_type == JobType.REMOTE_OPERATION_PUSH.value)
-            .where(WorkerJob.status == JobStatus.PENDING.value)
-        )
+        re_job = next((t for t in get_coordinator_pool().snapshot() if t.status == JobStatus.PENDING.value and t.job_type == JobType.REMOTE_OPERATION_PUSH.value and t.account_id == acc_id), None)
         assert re_job is not None
         assert re_job.run_after is not None
         assert re_job.run_after >= now_utc + timedelta(seconds=40)

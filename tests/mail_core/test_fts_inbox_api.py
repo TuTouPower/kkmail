@@ -11,9 +11,8 @@ from mail_core.accounts import create_account
 from mail_core.api.app import app
 from tests.mail_core.conftest import TEST_API_KEY
 from mail_core.db.session import get_session_factory
-from mail_core.mail.storage import Folder, FolderStats, Message, MessageLocation, MessageSearch, Thread
+from mail_core.mail.storage import Folder, FolderStats, Message, MessageLocation, MessageSearch
 from mail_core.search.index import upsert_message_search
-from mail_core.threading.rules import assign_thread_for_message, normalize_subject
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("MAIL_CORE_DATABASE_URL"),
@@ -51,7 +50,6 @@ def test_unified_inbox_folder_stats_search_and_thread():
         session.add(MessageLocation(message_id=m1.id, folder_id=folder.id, uid=1))
         session.add(FolderStats(folder_id=folder.id, total_count=1, unread_count=1))
         upsert_message_search(session, message_id=m1.id, body_text="discuss phoenix roadmap")
-        assign_thread_for_message(session, message=m1)
         session.commit()
         account_id = acc.id
         folder_id = folder.id
@@ -67,8 +65,7 @@ def test_unified_inbox_folder_stats_search_and_thread():
     assert stats.json()["folders"][0]["unread_count"] == 1
 
     one = client.get(f"/api/mail/folders/{folder_id}/stats")
-    assert one.status_code == 200
-    assert one.json()["total_count"] == 1
+    assert one.status_code == 404  # t0243: single-folder stats endpoint deleted
 
     global_stats = client.get("/api/mail/stats")
     assert global_stats.status_code == 200
@@ -91,12 +88,7 @@ def test_unified_inbox_folder_stats_search_and_thread():
     bad = client.get("/api/mail/inbox", params={"cursor": "%%%not-a-cursor"})
     assert bad.status_code == 400
 
-    assert normalize_subject("Re: Hello") == "hello"
     with Session() as session:
-        msg = session.get(Message, message_id)
-        thread = session.get(Thread, msg.thread_id)
-        assert thread.account_id == msg.account_id
-        assert thread.subject_norm == normalize_subject("Hello Project Phoenix")
         row = session.get(MessageSearch, message_id)
         assert "Phoenix" in row.subject
 

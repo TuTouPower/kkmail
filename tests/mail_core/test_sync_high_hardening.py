@@ -16,7 +16,7 @@ from mail_core.db.session import get_session_factory
 from mail_core.mail.application.remote_ops import enqueue_remote_operation
 from mail_core.mail.domain.enums import RemoteOperationStatus
 from mail_core.mail.storage import Folder, RemoteOperation
-from mail_core.mail.storage.models import AccountSyncLease
+pass
 from mail_core.providers.base import RemoteFolder, RemoteMessageMeta, RemoteOperationResult
 from mail_core.providers.graph import graph_folder_role
 from mail_core.providers.http import CursorInvalidError, ProviderHttpError
@@ -28,6 +28,16 @@ import mail_core.sync.delta as delta_mod
 import mail_core.sync.engine as engine_mod
 import mail_core.sync.reconcile as reconcile_mod
 import mail_core.sync.remote_push as push_mod
+
+
+def _lease_record(account_id):
+    from types import SimpleNamespace
+
+    from mail_core.sync import leases as _lm
+
+    rec = _lm._records.get(account_id)
+    return SimpleNamespace(lease_expires_at=rec.expires_at) if rec is not None else None
+
 
 _requires_db = pytest.mark.skipif(
     not os.environ.get("MAIL_CORE_DATABASE_URL"),
@@ -159,7 +169,7 @@ def test_metadata_provider_error_releases_lease():
             sync_folder_metadata(account_id, folder_id, worker_id="w", store=store, execution_origin="foreground")
 
         with Session() as session:
-            lease = session.get(AccountSyncLease, account_id)
+            lease = _lease_record(account_id)
             assert lease is not None
             # Lease must be expired / releasable (not held for long TTL).
             assert lease.lease_expires_at <= datetime.now(timezone.utc) + timedelta(seconds=1)
@@ -201,7 +211,7 @@ def test_delta_provider_error_releases_and_returns_status():
         assert "ConnectionError" in out["error"]
 
         with Session() as session:
-            lease = session.get(AccountSyncLease, account_id)
+            lease = _lease_record(account_id)
             assert lease.lease_expires_at <= datetime.now(timezone.utc) + timedelta(seconds=1)
     finally:
         _restore(originals)
@@ -324,7 +334,7 @@ def test_reconcile_provider_error_releases_lease():
         out = reconcile_folder(account_id, folder_id, worker_id="w", store=store)
         assert out["status"] == "provider_error"
         with Session() as session:
-            lease = session.get(AccountSyncLease, account_id)
+            lease = _lease_record(account_id)
             assert lease.lease_expires_at <= datetime.now(timezone.utc) + timedelta(seconds=1)
     finally:
         _restore(originals)
