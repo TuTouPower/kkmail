@@ -103,6 +103,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    entrypoint: ["python3"]
     command:
       - -c
       - |

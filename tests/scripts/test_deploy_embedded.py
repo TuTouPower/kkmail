@@ -62,6 +62,16 @@ def test_embedded_compose_is_the_sole_stack_topology():
     assert not (REPO_ROOT / "scripts" / "mail-core-chaos-lease.sh").exists()
 
 
+def test_backup_service_entrypoint_is_python3():
+    # The backup service command is `python3 -c <code>`; the app image has
+    # no ENTRYPOINT, so the service must declare entrypoint python3 or the
+    # container tries to exec a binary literally named "-c" (t0248).
+    rendered = _compose_config(EMBEDDED_COMPOSE, extra_args=["--profile", "maintenance"])
+    backup = rendered["services"]["backup"]
+    assert backup.get("entrypoint") == ["python3"]
+    assert backup["command"][0] == "-c"
+
+
 def _make_fake_repo(tmp_path: Path) -> Path:
     fake_repo = tmp_path / "repo"
     (fake_repo / "scripts" / "lib").mkdir(parents=True)
