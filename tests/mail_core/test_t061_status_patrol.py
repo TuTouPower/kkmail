@@ -6,6 +6,7 @@ without a database.
 """
 
 from __future__ import annotations
+from mail_core.sync.coordinator import get_coordinator_pool
 
 import os
 import uuid
@@ -15,13 +16,7 @@ import pytest
 from sqlalchemy import select
 
 from mail_core.mail.domain.enums import FolderRemoteState, JobStatus, JobType
-from mail_core.mail.storage.models import (
-    Account,
-    Folder,
-    FolderPatrolStatus,
-    SyncCheckpoint,
-    WorkerJob,
-)
+from mail_core.mail.storage.models import Account, Folder, SyncCheckpoint
 from mail_core.providers.base import FolderStatus
 from mail_core.sync.patrol import (
     PatrolConfig,
@@ -65,6 +60,24 @@ def test_changed_dimensions_missing_uidnext_falls_back_to_counts():
 # ---------------------------------------------------------------------------
 
 
+class _PatrolSnap:
+    def __init__(self, payload):
+        self.last_status = payload.get("status") if payload else None
+        raw_at = payload.get("last_probe_at") if payload else None
+        self.last_probe_at = datetime.fromisoformat(str(raw_at)) if raw_at else None
+        self.last_probe_failures = int(payload.get("last_probe_failures") or 0) if payload else 0
+
+
+def _fps(session, folder_id):
+    folder = session.get(Folder, folder_id)
+    if folder is None:
+        return None
+    payload = folder.last_patrol_status if isinstance(folder.last_patrol_status, dict) else None
+    if payload is None:
+        return None
+    return _PatrolSnap(payload)
+
+
 def _seed_folder(
     session,
     *,
@@ -97,17 +110,15 @@ def _seed_folder(
     session.add(folder)
     session.flush()
     if last_status is not None or last_probe_epoch is not None:
-        fps = FolderPatrolStatus(
-            folder_id=folder.id,
-            last_status=last_status,
-            last_probe_at=(
-                datetime.fromtimestamp(last_probe_epoch, tz=timezone.utc)
+        folder.last_patrol_status = {
+            "status": last_status,
+            "last_probe_at": (
+                datetime.fromtimestamp(last_probe_epoch, tz=timezone.utc).isoformat()
                 if last_probe_epoch is not None
                 else None
             ),
-            last_probe_failures=0,
-        )
-        session.add(fps)
+            "last_probe_failures": 0,
+        }
         session.flush()
     cp = SyncCheckpoint(
         account_id=acc.id,
@@ -134,12 +145,7 @@ def _cfg(**overrides) -> PatrolConfig:
 
 def _delta_jobs(session, account_id, folder_id):
     return list(
-        session.scalars(
-            select(WorkerJob).where(
-                WorkerJob.account_id == account_id,
-                WorkerJob.dedupe_key == f"delta:{account_id}:{folder_id}",
-            )
-        ).all()
+        [t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.dedupe_key == f'delta:{account_id}:{folder_id}']
     )
 
 
@@ -188,7 +194,7 @@ def test_ac008_ac009_first_probe_records_baseline_without_enqueue():
         assert set(provider.probed) == {remote for _a, _f, remote in seeded}
         for acc_id, folder_id, _remote in seeded:
             assert _delta_jobs(session, acc_id, folder_id) == []
-            fps = session.get(FolderPatrolStatus, folder_id)
+            fps = _fps(session, folder_id)
             assert fps is not None
             assert fps.last_status["messages"] == 5
             assert fps.last_probe_at is not None
@@ -229,7 +235,7 @@ def test_ac009_unchanged_probe_enqueues_nothing():
         assert result.probed == 1
         assert result.changed == 0
         assert _delta_jobs(session, acc_id, folder_id) == []
-        fps = session.get(FolderPatrolStatus, folder_id)
+        fps = _fps(session, folder_id)
         assert fps is not None
         assert fps.last_status["messages"] == 5
         cp = session.get(SyncCheckpoint, {"account_id": acc_id, "folder_id": folder_id})
@@ -269,7 +275,7 @@ def test_ac010_changed_probe_enqueues_delta_and_updates_baseline():
         assert jobs[0].job_type == JobType.SYNC_FOLDER_DELTA.value
         assert jobs[0].status == JobStatus.PENDING.value
         assert jobs[0].payload == {"folder_id": str(folder_id)}
-        fps = session.get(FolderPatrolStatus, folder_id)
+        fps = _fps(session, folder_id)
         assert fps is not None
         assert fps.last_status["messages"] == 6
         cp = session.get(SyncCheckpoint, {"account_id": acc_id, "folder_id": folder_id})
@@ -311,7 +317,7 @@ def test_ac011_ac012_skips_paused_disabled_and_records_no_baseline():
         assert len(provider.probed) == 1
         for acc_id, folder_id in ids.values():
             assert _delta_jobs(session, acc_id, folder_id) == []
-        fps = session.get(FolderPatrolStatus, ids["nobase"][1])
+        fps = _fps(session, ids["nobase"][1])
         assert fps is not None
         assert fps.last_status["messages"] == 1
         cp = session.get(
@@ -420,7 +426,7 @@ def test_ac014_probe_failure_isolated_per_folder():
         assert len(_delta_jobs(session, good_id, good_folder_id)) == 1
         # The failed folder's attempt clock advanced (review f001):
         # it must not be retried on every scheduler sweep.
-        fps_bad = session.get(FolderPatrolStatus, bad_folder_id)
+        fps_bad = _fps(session, bad_folder_id)
         assert fps_bad is not None
         assert fps_bad.last_probe_at == now
         assert fps_bad.last_probe_failures == 1
@@ -540,7 +546,7 @@ def test_folder_patrol_status_cascade_delete():
         session.commit()
 
     with Session() as session:
-        fps = session.get(FolderPatrolStatus, folder_id)
+        fps = _fps(session, folder_id)
         assert fps is not None
 
         # Delete folder
@@ -550,7 +556,7 @@ def test_folder_patrol_status_cascade_delete():
 
     with Session() as session:
         assert session.get(Folder, folder_id) is None
-        assert session.get(FolderPatrolStatus, folder_id) is None
+        assert _fps(session, folder_id) is None
 
 
 @pytest.mark.skipif(
@@ -592,7 +598,7 @@ def test_checkpoint_cursor_isolation_and_rebuild():
 
     with Session() as session:
         # Patrol status remains intact
-        fps = session.get(FolderPatrolStatus, folder_id)
+        fps = _fps(session, folder_id)
         assert fps is not None
         assert fps.last_status == status.to_dict()
 
@@ -616,120 +622,3 @@ def test_checkpoint_cursor_isolation_and_rebuild():
         assert cp_after.cursor == {}
         assert "last_status" not in cp_after.cursor
         assert "last_probe_at" not in cp_after.cursor
-
-
-@pytest.mark.skipif(
-    not os.environ.get("MAIL_CORE_DATABASE_URL"),
-    reason="MAIL_CORE_DATABASE_URL not set",
-)
-def test_alembic_cursor_migration_sql():
-    """Adoption A14: Verify migration logic that extracts patrol keys into folder_patrol_status."""
-    from sqlalchemy import text
-    from mail_core.db.session import get_session_factory
-
-    Session = get_session_factory()
-    test_folder_id = uuid.uuid4()
-    test_account_id = uuid.uuid4()
-
-    with Session() as session:
-        # Seed an account and folder
-        acc = Account(
-            id=test_account_id,
-            email=f"migrate-{uuid.uuid4().hex[:8]}@example.com",
-            provider="stub",
-            credential_ref="ref",
-            sync_enabled=True,
-        )
-        session.add(acc)
-        folder = Folder(
-            id=test_folder_id,
-            account_id=acc.id,
-            remote_id="remote-migrate",
-            name="Migrate",
-            role="sent",
-        )
-        session.add(folder)
-        session.flush()
-
-        # Inject legacy patrol keys directly into checkpoint cursor
-        cp = SyncCheckpoint(
-            account_id=acc.id,
-            folder_id=folder.id,
-            cursor={
-                "remote_cursor": "token-123",
-                "last_status": {"messages": 42, "uidnext": 100},
-                "last_probe_at": 1700000000.5,
-                "last_probe_failures": 3,
-            },
-            full_scan_complete=True,
-        )
-        session.add(cp)
-        session.commit()
-
-    with Session() as session:
-        # Run migration insert SQL
-        session.execute(
-            text(
-                """
-                INSERT INTO folder_patrol_status (
-                    folder_id,
-                    last_status,
-                    last_probe_at,
-                    last_probe_failures,
-                    created_at,
-                    updated_at
-                )
-                SELECT
-                    folder_id,
-                    CASE WHEN cursor ? 'last_status' THEN cursor->'last_status' ELSE NULL END,
-                    CASE
-                        WHEN cursor ? 'last_probe_at' AND (cursor->>'last_probe_at') ~ '^-?[0-9]+(\\.[0-9]+)?$'
-                        THEN to_timestamp((cursor->>'last_probe_at')::double precision)
-                        ELSE NULL
-                    END,
-                    CASE
-                        WHEN cursor ? 'last_probe_failures' AND (cursor->>'last_probe_failures') ~ '^[0-9]+$'
-                        THEN (cursor->>'last_probe_failures')::integer
-                        ELSE 0
-                    END,
-                    now(),
-                    now()
-                FROM sync_checkpoints
-                WHERE folder_id = :fid
-                  AND (cursor ? 'last_status' OR cursor ? 'last_probe_at' OR cursor ? 'last_probe_failures')
-                ON CONFLICT (folder_id) DO UPDATE SET
-                    last_status = EXCLUDED.last_status,
-                    last_probe_at = EXCLUDED.last_probe_at,
-                    last_probe_failures = EXCLUDED.last_probe_failures,
-                    updated_at = EXCLUDED.updated_at;
-                """
-            ),
-            {"fid": test_folder_id},
-        )
-        # Run migration cleanup SQL
-        session.execute(
-            text(
-                """
-                UPDATE sync_checkpoints
-                SET cursor = cursor - ARRAY['last_status', 'last_probe_at', 'last_probe_failures']
-                WHERE folder_id = :fid
-                  AND (cursor ? 'last_status' OR cursor ? 'last_probe_at' OR cursor ? 'last_probe_failures');
-                """
-            ),
-            {"fid": test_folder_id},
-        )
-        session.commit()
-
-    with Session() as session:
-        fps = session.get(FolderPatrolStatus, test_folder_id)
-        assert fps is not None
-        assert fps.last_status == {"messages": 42, "uidnext": 100}
-        assert fps.last_probe_at is not None
-        assert abs(fps.last_probe_at.timestamp() - 1700000000.5) < 0.01
-        assert fps.last_probe_failures == 3
-
-        cp = session.get(SyncCheckpoint, {"account_id": test_account_id, "folder_id": test_folder_id})
-        assert cp.cursor == {"remote_cursor": "token-123"}
-        assert "last_status" not in cp.cursor
-        assert "last_probe_at" not in cp.cursor
-        assert "last_probe_failures" not in cp.cursor

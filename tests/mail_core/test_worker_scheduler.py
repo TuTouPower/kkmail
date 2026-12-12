@@ -9,10 +9,18 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
+from mail_core.sync.coordinator import CoordinatorTask, get_coordinator_pool
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import ExecutionOrigin, FolderRemoteState, JobStatus, JobType
-from mail_core.mail.storage.models import Account, Folder, SyncCheckpoint, WorkerJob
+from mail_core.mail.storage.models import Account, Folder, SyncCheckpoint
 from mail_core.worker.main import schedule_periodic_inbox_sync
+
+def _dedupe_jobs(key: str, *, active_only: bool = False):
+    tasks = [t for t in get_coordinator_pool().snapshot() if t.dedupe_key == key]
+    if active_only:
+        tasks = [t for t in tasks if t.status in (JobStatus.PENDING.value, JobStatus.CLAIMED.value)]
+    return tasks
+
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("MAIL_CORE_DATABASE_URL"),
@@ -89,19 +97,15 @@ def test_ac001_schedules_overdue_inbox():
     with Session() as session:
         enqueued = schedule_periodic_inbox_sync(session, poll_interval_s=1200.0)
         assert enqueued >= 1
+        session.commit()
 
-        job = session.scalar(
-            select(WorkerJob).where(
-                WorkerJob.account_id == acc_id,
-                WorkerJob.job_type == JobType.SYNC_FOLDER_DELTA.value,
-                WorkerJob.dedupe_key == f"delta:{acc_id}:{folder_id}",
-            )
-        )
+        matches = _dedupe_jobs(f"delta:{acc_id}:{folder_id}")
+        job = matches[0] if matches else None
         assert job is not None
         assert job.status == JobStatus.PENDING.value
         assert job.priority == 75
         # t090: periodic background origin is now persisted on the typed
-        # WorkerJob.execution_origin column rather than JSON payload['background'].
+        # execution_origin is typed on the coordinator task rather than payload['background'].
         assert job.execution_origin == ExecutionOrigin.BACKGROUND.value
         assert job.payload == {"folder_id": str(folder_id)}
 
@@ -123,12 +127,8 @@ def test_ac002_watermark_not_overdue_stays_quiet():
         session.commit()
     with Session() as session:
         assert schedule_periodic_inbox_sync(session, poll_interval_s=1200.0) == 0
-        assert (
-            session.scalar(
-                select(WorkerJob).where(WorkerJob.dedupe_key == f"delta:{acc_id}:{folder_id}")
-            )
-            is None
-        )
+        session.commit()
+        assert _dedupe_jobs(f"delta:{acc_id}:{folder_id}") == []
 
 
 def test_ac001_ignores_disabled_accounts_and_paused_or_non_inbox_folders():
@@ -149,15 +149,10 @@ def test_ac001_ignores_disabled_accounts_and_paused_or_non_inbox_folders():
 
     with Session() as session:
         schedule_periodic_inbox_sync(session, poll_interval_s=1200.0)
+        session.commit()
 
         for target_acc_id, target_f_id in targets:
-            job = session.scalar(
-                select(WorkerJob).where(
-                    WorkerJob.account_id == target_acc_id,
-                    WorkerJob.dedupe_key == f"delta:{target_acc_id}:{target_f_id}",
-                )
-            )
-            assert job is None, f"Should not schedule job for account {target_acc_id}"
+            assert _dedupe_jobs(f"delta:{target_acc_id}:{target_f_id}") == [], f"Should not schedule job for account {target_acc_id}"
 
 
 def test_ac002_staggers_multiple_accounts():
@@ -182,15 +177,10 @@ def test_ac002_staggers_multiple_accounts():
         enqueued = schedule_periodic_inbox_sync(session, poll_interval_s=1200.0, now=now)
         assert enqueued == 5
 
-        jobs = list(
-            session.scalars(
-                select(WorkerJob)
-                .where(
-                    WorkerJob.account_id.in_(account_ids),
-                    WorkerJob.job_type == JobType.SYNC_FOLDER_DELTA.value,
-                )
-                .order_by(WorkerJob.run_after.asc())
-            ).all()
+        session.commit()
+        jobs = sorted(
+            [t for t in get_coordinator_pool().snapshot() if t.account_id in account_ids and t.job_type == JobType.SYNC_FOLDER_DELTA.value],
+            key=lambda t: t.run_after,
         )
         assert len(jobs) == 5
         assert all(j.execution_origin == ExecutionOrigin.BACKGROUND.value for j in jobs)
@@ -211,7 +201,7 @@ def test_ac006_deduplicates_in_flight_and_heals_after_terminal_failure():
         acc, folder = _seed_account_with_inbox(session, baseline=True)
         acc_id, folder_id = acc.id, folder.id
         # 1. Simulate an in-flight PENDING job: scheduler must NOT duplicate it
-        job_pending = WorkerJob(
+        job_pending = CoordinatorTask(
             account_id=acc_id,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
             execution_origin=ExecutionOrigin.BACKGROUND.value,
@@ -219,24 +209,22 @@ def test_ac006_deduplicates_in_flight_and_heals_after_terminal_failure():
             status=JobStatus.PENDING.value,
             payload={"folder_id": str(folder_id)},
         )
-        session.add(job_pending)
+        get_coordinator_pool().submit(job_pending)
+        get_coordinator_pool().submit(job_pending)
         session.commit()
         job_pending_id = job_pending.id
 
     with Session() as session:
         enqueued = schedule_periodic_inbox_sync(session, poll_interval_s=1200.0)
         # Did not enqueue because already pending
-        jobs = list(
-            session.scalars(
-                select(WorkerJob).where(WorkerJob.dedupe_key == f"delta:{acc_id}:{folder_id}")
-            ).all()
-        )
+        session.commit()
+        jobs = _dedupe_jobs(f"delta:{acc_id}:{folder_id}")
         assert len(jobs) == 1
         assert jobs[0].id == job_pending_id
 
     # 2. Simulate the job failing terminally (FAILED status) more than 1200s ago
     with Session() as session:
-        j = session.get(WorkerJob, job_pending_id)
+        j = get_coordinator_pool().get(job_pending_id)
         j.status = JobStatus.FAILED.value
         j.updated_at = datetime.now(timezone.utc) - timedelta(seconds=1300)
         session.commit()
@@ -244,14 +232,8 @@ def test_ac006_deduplicates_in_flight_and_heals_after_terminal_failure():
     with Session() as session:
         # Scheduler must heal: overdue since last success/updated_at, so enqueue a new job
         enqueued_heal = schedule_periodic_inbox_sync(session, poll_interval_s=1200.0)
-        active_jobs = list(
-            session.scalars(
-                select(WorkerJob).where(
-                    WorkerJob.dedupe_key == f"delta:{acc_id}:{folder_id}",
-                    WorkerJob.status.in_([JobStatus.PENDING.value, JobStatus.CLAIMED.value]),
-                )
-            ).all()
-        )
+        session.commit()
+        active_jobs = _dedupe_jobs(f"delta:{acc_id}:{folder_id}", active_only=True)
         assert len(active_jobs) == 1
         assert active_jobs[0].id != job_pending_id
 

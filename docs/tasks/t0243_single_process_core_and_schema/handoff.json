@@ -1,0 +1,16 @@
+{
+  "tid": "t0243",
+  "attempt": 1,
+  "execution_id": "8632c887f87c42eebeda7df86626c667",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0243_single_process_core_and_schema",
+  "base_sha": "c64ec4256f090ac12bc03e4be8d11e6137bd3808",
+  "spec_source_sha": "847e7f9b812f3bf55eb9568dcfb7f1169033214e",
+  "tests": "unit 全量 1515 passed；PG 全量复跑 2191 passed/1 skipped（`scripts/run-mail-core-tests.sh run --no-cov`，EXIT:0，.scratch/full_pg_r1fix.log；/dev/shm 跳过 1 例同既往）；格式化后定向 PG 4 passed；前端 701 unit + tsc + build + lint + openapi:check 既往全绿（Round 1 未改前端应用代码）；doctor 契约 416 passed、check_dep_locks、doc-sensitive 既往通过",
+  "blackbox": "全栈 E2E 8 passed EXIT:0（.scratch/e2e_r1fix.log，含 AC-005 双页 SSE 收敛）；stubApi 快速 E2E 32 passed（既往，本轮未改被测面）",
+  "review": "Round-2 双轴 PASS（code/test，reviewed_scope=9afd26aee29dc4d8，round=2）；Round 1 共 10 条 finding（code 2 minor、test 5 important + 3 minor）全部已修并经 Round 2 复核消除，遗留 0 条",
+  "review_scope": "9afd26aee29dc4d8",
+  "follow_up_tasks": [],
+  "findings": []
+}

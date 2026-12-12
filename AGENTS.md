@@ -1,8 +1,8 @@
 # kkmail
 
-kkmail 是基于 mail-core 的现代化自托管多账号邮件客户端（FastAPI + PostgreSQL + React SPA + Electron 桌面端）。产品范围不含发信、联系人与系统通知，浏览器扩展永久 out of scope (wontfix)。
+kkmail 是基于 mail-core 的现代化自托管多账号邮件客户端（FastAPI + PostgreSQL + React SPA，唯一单机单进程容器部署并通过浏览器访问）。产品范围不含发信、联系人与系统通知，浏览器扩展与 Electron 桌面客户端永久 out of scope (wontfix)。
 
-本项目最初 fork 自上游开源项目 [`assast/outlookEmail`](https://github.com/assast/outlookEmail)，分叉基线为上游 3.0.20 版本（上游 Commit `498cd35358d687600b5dd7fd9cb79ff59cd18296`，本地历史对应 Commit `97184eba1d6eaf7087727a99eb01d54304ad14a0`：`release: prepare 3.0.20 — 邮件转发收件人与关键词筛选`）。自该基线之后，项目已彻底推倒重构为 mail-core + React SPA + Electron 架构，与原项目完全脱钩并独立演进。
+本项目最初 fork 自上游开源项目 [`assast/outlookEmail`](https://github.com/assast/outlookEmail)，分叉基线为上游 3.0.20 版本（上游 Commit `498cd35358d687600b5dd7fd9cb79ff59cd18296`，本地历史对应 Commit `97184eba1d6eaf7087727a99eb01d54304ad14a0`：`release: prepare 3.0.20 — 邮件转发收件人与关键词筛选`）。自该基线之后，项目已彻底推倒重构为 mail-core + React SPA 架构（t0242 起收敛为唯一单机单进程容器 + 浏览器访问，桌面端与分布式多容器栈已永久移除），与原项目完全脱钩并独立演进。
 
 本项目使用模板仓 repo_template。此声明必须保留，消费仓不得删除。
 
@@ -24,7 +24,6 @@ kkmail 是基于 mail-core 的现代化自托管多账号邮件客户端（FastA
 |`src/mail_core/`|后端唯一实现（FastAPI + PostgreSQL + Worker）；分层与配置见 [`src/mail_core/README.md`](src/mail_core/README.md)|
 |`src/mail_core/db/alembic/`|数据库迁移脚本（单一基线加后续增量迁移）；数据模型变更须同步迁移与 schema 校验|
 |`src/frontend/`|前端唯一实现（React SPA，由 `mail_core` 同源托管）；架构见 [`src/frontend/ARCHITECTURE.md`](src/frontend/ARCHITECTURE.md)|
-|`src/desktop/`|Electron 桌面端主进程、安全加固与本地 PostgreSQL 管理器；说明见 [`src/desktop/README.md`](src/desktop/README.md)|
 
 <!-- repo-template:begin -->
 

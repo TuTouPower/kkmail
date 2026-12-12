@@ -698,7 +698,7 @@ def test_enqueue_sync_best_effort_tags_foreground_origin():
     from mail_core.accounts.service import create_account
     from mail_core.db.session import get_session_factory
     from mail_core.mail.domain.enums import ExecutionOrigin, JobType
-    from mail_core.mail.storage.models import WorkerJob
+    pass
     from sqlalchemy import select
 
     Session = get_session_factory()
@@ -714,12 +714,9 @@ def test_enqueue_sync_best_effort_tags_foreground_origin():
         aid = acc.id
 
     routes._enqueue_sync_best_effort(aid)
+    from mail_core.sync.coordinator import get_coordinator_pool
+
     with Session() as session:
-        job = session.scalar(
-            select(WorkerJob).where(
-                WorkerJob.account_id == aid,
-                WorkerJob.job_type == JobType.SYNC_ACCOUNT_FOLDERS.value,
-            )
-        )
+        job = next((t for t in get_coordinator_pool().snapshot() if t.account_id == aid and t.job_type == JobType.SYNC_ACCOUNT_FOLDERS.value), None)
         assert job is not None
         assert job.execution_origin == ExecutionOrigin.FOREGROUND.value

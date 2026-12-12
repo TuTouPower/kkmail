@@ -10,14 +10,16 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from mail_core.sync.coordinator import get_coordinator_pool
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import JobType
-from mail_core.mail.storage.models import Account, Folder, WorkerJob
+from mail_core.mail.storage.models import Account, Folder
 from mail_core.providers.base import RemoteFolder
 from mail_core.providers.http import PermanentAuthError
 from mail_core.providers.imap import ImapProvider
 from mail_core.sync.engine import sync_account_folders, sync_folder_metadata
-from mail_core.sync.jobs import JobStatus, enqueue_job
+from mail_core.mail.domain.enums import JobStatus
+from mail_core.sync.jobs import enqueue_job
 from mail_core.worker.handlers import handle_job
 
 
@@ -95,7 +97,7 @@ def test_worker_transient_network_timeout_does_not_fail_account():
         job_id = job.id
 
     with Session() as session:
-        job = session.get(WorkerJob, job_id)
+        job = get_coordinator_pool().get(job_id)
         with patch("mail_core.sync.engine.sync_folder_metadata", side_effect=TimeoutError("The read operation timed out")):
             res = handle_job(session, job, worker_id="test-worker")
         session.commit()
@@ -104,7 +106,7 @@ def test_worker_transient_network_timeout_does_not_fail_account():
 
     with Session() as session:
         account = session.get(Account, account_id)
-        job = session.get(WorkerJob, job_id)
+        job = get_coordinator_pool().get(job_id)
 
         # Job is requeued with backoff
         assert job.status == JobStatus.PENDING.value
@@ -148,7 +150,7 @@ def test_worker_permanent_auth_error_still_fails_and_disables_account():
         job_id = job.id
 
     with Session() as session:
-        job = session.get(WorkerJob, job_id)
+        job = get_coordinator_pool().get(job_id)
         with patch("mail_core.sync.engine.sync_folder_metadata", side_effect=PermanentAuthError("Bad credentials")):
             res = handle_job(session, job, worker_id="test-worker")
         session.commit()

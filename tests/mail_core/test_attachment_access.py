@@ -118,8 +118,8 @@ def test_api_rejects_path_shaped_attachment_id():
 def test_api_rejects_by_path_route():
     client = TestClient(app, headers={"Authorization": f"Bearer {TEST_API_KEY}"})
     r = client.get("/api/mail/attachments/by-path/var/lib/blobs/x.blob")
-    assert r.status_code == 400
-    assert "path" in r.json()["detail"].lower()
+    # t0243: the by-path route is deleted entirely (404, not a 400 rejection shim).
+    assert r.status_code == 404
 
 
 DATABASE_URL = os.environ.get("MAIL_CORE_DATABASE_URL")

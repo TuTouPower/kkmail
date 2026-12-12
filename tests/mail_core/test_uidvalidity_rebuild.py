@@ -1,6 +1,7 @@
 """UIDVALIDITY mismatch → CursorInvalidError + controlled metadata rebuild."""
 
 from __future__ import annotations
+from mail_core.sync.coordinator import get_coordinator_pool
 
 import os
 import uuid
@@ -138,11 +139,12 @@ def test_sync_folder_metadata_rebuilds_on_cursor_invalid():
                 full_scan_complete=False,
             )
             # Expire seed lease so sync can acquire.
-            from mail_core.mail.storage.models import AccountSyncLease
+            pass
             from datetime import datetime as dt, timezone as tz, timedelta
 
-            row = session.get(AccountSyncLease, acc.id)
-            row.lease_expires_at = dt.now(tz.utc) - timedelta(seconds=1)
+            from mail_core.sync import leases as _lease_mod
+
+            _lease_mod._records[acc.id].expires_at = dt.now(tz.utc) - timedelta(seconds=1)
             session.commit()
             account_id, folder_id = acc.id, folder.id
 
@@ -155,15 +157,10 @@ def test_sync_folder_metadata_rebuilds_on_cursor_invalid():
             assert cp.full_scan_complete is False
             assert cp.uidvalidity is None
             assert cp.cursor == {}
-            from mail_core.mail.storage.models import WorkerJob
+            pass
 
             jobs = list(
-                session.scalars(
-                    select(WorkerJob).where(
-                        WorkerJob.account_id == account_id,
-                        WorkerJob.job_type == "sync_folder_metadata",
-                    )
-                ).all()
+                [t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.job_type == 'sync_folder_metadata']
             )
             assert any((j.payload or {}).get("reason") == "cursor_invalid" for j in jobs)
     finally:

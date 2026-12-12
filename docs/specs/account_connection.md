@@ -1,7 +1,7 @@
 ---
 slug: account_connection
 status: active
-tasks: [t0053, t0054, t0055, t0076, t0089, t0106, t0114]
+tasks: [t0053, t0054, t0055, t0076, t0089, t0106, t0114, t0242]
 ---
 # 账户连接与供应商技术规范 (Account Connection Specification)
 
@@ -46,7 +46,7 @@ ______________________________________________________________________
 
 ### 2. 浏览器 PKCE 与设备码接入（自备应用 / 编辑重新授权）
 
-- **浏览器 PKCE**：支持企业自备 Entra 机密/公共应用，通过标准 PKCE 握手并经受信任的回调地址完成交换。Electron 桌面端使用动态端口 localhost 回调。
+- **浏览器 PKCE**：支持企业自备 Entra 机密应用，通过标准 PKCE 握手并经受信任的 HTTPS 回调地址（`MAIL_CORE_PUBLIC_ORIGIN` + 固定回调路径）完成交换。运行时恒为 Web（t0242 已移除 Electron 桌面端动态端口 localhost 回调）；无可信 Origin 时浏览器登录不可用，仅剩粘贴重定向链接简化流与设备码两种模式。
 - **设备码登录 (Device Code)**：
     - 用户无法访问回调或处于无浏览器环境时使用；
     - 服务端向 Microsoft 端点申请设备码并下发官方验证 URI 及短 User Code；

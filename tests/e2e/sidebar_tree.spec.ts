@@ -329,7 +329,7 @@ test.describe('侧栏账号文件夹树布局与交互 (AC-001 ~ AC-004)', () =>
   test('t032 AC-001/AC-002: 网页宽屏标题按钮常驻，完整隐藏侧栏后可原位恢复', async ({ page }) => {
     await setupStubApi(page, { authedInitially: true, accounts, folderStatsByAccount })
     await page.setViewportSize({ width: 1280, height: 800 })
-    await page.goto('/?shell=desktop')
+    await page.goto('/')
 
     const sidebar = page.locator('aside.sidebar')
     const toggle = page.getByTestId('sidebar-toggle')
@@ -419,7 +419,11 @@ test.describe('侧栏账号文件夹树布局与交互 (AC-001 ~ AC-004)', () =>
     await expect(toggle).toBeFocused()
   })
 
-  test('t032 AC-004: macOS 登录与会话检查期间保留原生标题栏拖动区域', async ({ page }) => {
+  // t0242 replacement: the former macOS-desktop login drag-region test
+  // asserted the removed Electron titlebar. The web-only contract is the
+  // inverse: no drag region and no desktop bridge, even if a page tries
+  // to inject one.
+  test('t0242: 登录页不存在桌面拖动区或桌面外壳探测', async ({ page }) => {
     await page.addInitScript(() => {
       Object.defineProperty(window, 'kkmailDesktop', { value: { platform: 'darwin' }, configurable: true })
     })
@@ -427,7 +431,8 @@ test.describe('侧栏账号文件夹树布局与交互 (AC-001 ~ AC-004)', () =>
     await page.goto('/')
 
     await expect(page.getByText('登录密码')).toBeVisible()
-    await expect(page.getByTestId('mac-login-drag-region')).toBeVisible()
+    await expect(page.getByTestId('mac-login-drag-region')).toHaveCount(0)
+    await expect(page.getByTestId('mac-titlebar-controls')).toHaveCount(0)
     await expect(page.getByTestId('sidebar-toggle')).toHaveCount(0)
   })
 

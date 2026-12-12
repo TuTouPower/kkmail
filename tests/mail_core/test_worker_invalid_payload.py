@@ -5,8 +5,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from mail_core.sync.coordinator import CoordinatorTask
 from mail_core.mail.domain.enums import JobType
-from mail_core.mail.storage.models import WorkerJob
+pass
 from mail_core.worker.handlers import handle_job
 
 
@@ -20,7 +21,7 @@ from mail_core.worker.handlers import handle_job
     ],
 )
 def test_invalid_folder_sync_payload_fails_without_changing_account_status(job_type, payload):
-    job = WorkerJob(
+    job = CoordinatorTask(
         account_id=uuid.uuid4(),
         job_type=job_type,
         status="claimed",

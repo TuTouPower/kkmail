@@ -10,10 +10,13 @@ def _principal():
     return AuthPrincipal(via="session", csrf_token="csrf-a162")
 
 def _start(monkeypatch):
-    monkeypatch.setenv("KKMAIL_SIDECAR", "1")
-    monkeypatch.setenv("MAIL_CORE_PORT", "18765")
+    # t0242: web PKCE runtime — trusted HTTPS origin + confidential client.
+    monkeypatch.setenv("MAIL_CORE_PUBLIC_ORIGIN", "https://mail.example.test")
     monkeypatch.delenv("MAIL_CORE_DATABASE_URL", raising=False)
-    return oauth_flow.start_oauth_flow(_principal(), provider="microsoft", client_id="cid-a162")
+    return oauth_flow.start_oauth_flow(
+        _principal(), provider="microsoft", client_id="cid-a162",
+        client_secret="secret-a162",
+    )
 
 def _state_of(flow):
     return parse_qs(urlsplit(flow["auth_url"]).query)["state"][0]

@@ -32,6 +32,7 @@ IdleWatcherConfig）迁入无 I/O 的 ``idle_policy`` 模块；单账号会话
 """
 
 from __future__ import annotations
+from mail_core.sync.coordinator import get_coordinator_pool
 
 import os
 import threading
@@ -43,14 +44,7 @@ import pytest
 from sqlalchemy import select
 
 from mail_core.mail.domain.enums import FolderRemoteState, JobStatus, JobType
-from mail_core.mail.storage.models import (
-    Account,
-    Folder,
-    Message,
-    MessageLocation,
-    SyncCheckpoint,
-    WorkerJob,
-)
+from mail_core.mail.storage.models import Account, Folder, Message, MessageLocation, SyncCheckpoint
 from mail_core.providers.base import IdleNotSupportedError
 from mail_core.sync.idle_policy import (
     IdleCandidate,
@@ -391,12 +385,7 @@ def test_ac001_ac002_wake_enqueues_delta():
     try:
         def _job_enqueued() -> bool:
             with Session() as session:
-                job = session.scalar(
-                    select(WorkerJob).where(
-                        WorkerJob.dedupe_key == f"delta:{acc_id}:{folder_id}",
-                        WorkerJob.job_type == JobType.SYNC_FOLDER_DELTA.value,
-                    )
-                )
+                job = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'delta:{acc_id}:{folder_id}' and t.job_type == JobType.SYNC_FOLDER_DELTA.value), None)
                 return job is not None
 
         assert _wait_until(_job_enqueued), "IDLE wake did not enqueue a delta job"
@@ -836,12 +825,7 @@ class _BlockedDropSession:
 def _delta_jobs_snapshot(Session, account_id: uuid.UUID, folder_id: uuid.UUID) -> list[WorkerJob]:
     with Session() as session:
         return list(
-            session.scalars(
-                select(WorkerJob).where(
-                    WorkerJob.dedupe_key == f"delta:{account_id}:{folder_id}",
-                    WorkerJob.job_type == JobType.SYNC_FOLDER_DELTA.value,
-                )
-            )
+            [t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'delta:{account_id}:{folder_id}' and t.job_type == JobType.SYNC_FOLDER_DELTA.value]
         )
 
 
@@ -900,14 +884,9 @@ def test_ac002_reconnect_enqueues_catchup_delta():
             lambda: len(_delta_jobs_snapshot(Session, acc_id, folder_id)) == 1
         ), "first connect did not enqueue a catch-up delta"
         with Session() as session:
-            job = session.scalar(
-                select(WorkerJob).where(
-                    WorkerJob.dedupe_key == f"delta:{acc_id}:{folder_id}"
-                )
-            )
+            job = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'delta:{acc_id}:{folder_id}'), None)
             assert job is not None
-            session.delete(job)
-            session.commit()
+            get_coordinator_pool().remove(job)
         assert _delta_jobs_snapshot(Session, acc_id, folder_id) == []
 
         drop_event.set()
@@ -997,13 +976,13 @@ def test_ac002_catchup_merges_with_claimed_delta():
             return (
                 len(jobs) == 1
                 and jobs[0].status == JobStatus.CLAIMED.value
-                and bool(jobs[0].payload.get("_requeue_after_complete"))
+                and bool(getattr(jobs[0], "_requeue_after_complete", False))
             )
 
         assert _wait_until(_merged_claimed), "catch-up did not record a claimed follow-up"
         job = _delta_jobs_snapshot(Session, acc_id, folder_id)[0]
         assert job.payload["folder_id"] == str(folder_id)
-        assert job.payload["_requeue_run_after"]
+        assert getattr(job, "_requeue_run_after", None) is not None
     finally:
         manager.stop()
 
@@ -1461,11 +1440,7 @@ def test_ac005_held_accounts_skip_inbox_polling():
         )
         session.commit()
         assert enqueued == 1
-        job = session.scalar(
-            select(WorkerJob).where(
-                WorkerJob.dedupe_key == f"delta:{acc_id}:{folder_id}"
-            )
-        )
+        job = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'delta:{acc_id}:{folder_id}'), None)
         assert job is not None
 
 

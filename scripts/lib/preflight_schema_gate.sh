@@ -14,7 +14,7 @@
 # Endpoint correspondence: the database listens on postgres:5432 inside the
 # Compose network; from the deploy host the same database is reachable at
 # 127.0.0.1:5433 (see the postgres ports mapping in
-# docker-compose.mail-core.yml). The gate runs on the host, so callers pass
+# docker-compose.embedded.yml). The gate runs on the host, so callers pass
 # the host endpoint (127.0.0.1:5433) in MAIL_CORE_DATABASE_URL.
 
 # Run the read-only migration check.

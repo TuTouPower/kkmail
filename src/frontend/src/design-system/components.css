@@ -9,60 +9,6 @@
   overflow: hidden;
 }
 
-.app.mac-desktop-shell {
-  position: relative;
-  padding-top: 38px;
-}
-
-.mac-titlebar-controls {
-  position: absolute;
-  z-index: var(--z-titlebar);
-  inset: 0 0 auto;
-  height: 38px;
-  display: flex;
-  align-items: center;
-  background: var(--sidebar);
-  pointer-events: none;
-}
-
-.mac-titlebar-drag-region {
-  position: absolute;
-  inset: 0 0 0 110px;
-  -webkit-app-region: drag;
-  pointer-events: auto;
-}
-
-.mac-login-drag-region {
-  position: fixed;
-  z-index: var(--z-titlebar);
-  inset: 0 0 auto 110px;
-  height: 38px;
-  -webkit-app-region: drag;
-  pointer-events: auto;
-}
-
-.mac-titlebar-sidebar-toggle {
-  position: relative;
-  z-index: var(--z-raised);
-  width: 30px;
-  height: 30px;
-  margin-left: 70px;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  -webkit-app-region: no-drag;
-  pointer-events: auto;
-}
-
-.mac-titlebar-sidebar-toggle:hover {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-
 .workspace {
   flex: 1;
   min-height: 0;

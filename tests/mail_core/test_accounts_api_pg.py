@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from mail_core.api.app import app
 from mail_core.db.session import get_session_factory
-from mail_core.mail.storage.models import Account, Attachment, Message, SyncPlan, SyncTarget
+from mail_core.mail.storage.models import Account, Attachment, Message
 from tests.mail_core.conftest import TEST_API_KEY
 
 pytestmark = pytest.mark.skipif(
@@ -82,20 +82,16 @@ def test_account_creation_starts_one_initialization_maintenance_plan():
     with Session() as session:
         account = session.get(Account, uuid.UUID(account_id))
         assert account is not None
-        plans = list(
-            session.scalars(
-                select(SyncPlan).where(
-                    SyncPlan.client_request_id.like("init_%"),
-                    SyncPlan.trigger == "initialization",
-                )
-            ).all()
-        )
+        from mail_core.mail.application.sync_plans import get_sync_plan_tracker
+
+        plans = [
+            tp for tp in get_sync_plan_tracker().all_plans()
+            if tp.client_request_id.startswith("init_") and tp.trigger == "initialization"
+        ]
         assert len(plans) == 1
         plan = plans[0]
         assert plan.priority_class == "maintenance"
-        targets = list(
-            session.scalars(select(SyncTarget).where(SyncTarget.plan_id == plan.id)).all()
-        )
+        targets = list(plan.targets)
         assert len(targets) == 1
         assert targets[0].kind == "discovery"
         assert targets[0].priority_class == "foreground"

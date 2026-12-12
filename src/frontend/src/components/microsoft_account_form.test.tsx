@@ -35,20 +35,20 @@ it('Microsoft browser login reauthorizes an existing Graph account (edit)', asyn
     requests.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(String(init.body)) : {} })
     let value: unknown = {}
     if (url.includes('/api/auth/me')) value = { csrf_token: 'test-csrf' }
-    else if (url.includes('/oauth/metadata')) value = { provider: 'microsoft', runtime_mode: 'desktop',
-      default_client_type: 'public', redirect_uri: 'http://localhost:23456/api/accounts/oauth/callback/microsoft',
+    else if (url.includes('/oauth/metadata')) value = { provider: 'microsoft', runtime_mode: 'web',
+      default_client_type: 'confidential', redirect_uri: 'https://mail.example.test/api/accounts/oauth/callback/microsoft',
       callback_path: '/api/accounts/oauth/callback/microsoft', origin_configured: true }
     else if (url.includes('/oauth/active')) value = { flow: null }
     else if (url.endsWith('/oauth/start')) value = { flow_id: 'ms-flow', provider: 'microsoft', intent: 'reauthorize',
       method: 'authorization_code', status: 'pending', auth_url: 'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize',
-      client_type: 'public', redirect_uri: 'http://localhost:23456/api/accounts/oauth/callback/microsoft', expires_at: Date.now() / 1000 + 600 }
+      client_type: 'confidential', redirect_uri: 'https://mail.example.test/api/accounts/oauth/callback/microsoft', expires_at: Date.now() / 1000 + 600 }
     else if (url.includes('/oauth/flows/ms-flow')) value = { flow_id: 'ms-flow', provider: 'microsoft', intent: 'reauthorize',
-      method: 'authorization_code', status: 'authorized', verified_email: 'verified@outlook.com', client_type: 'public' }
+      method: 'authorization_code', status: 'authorized', verified_email: 'verified@outlook.com', client_type: 'confidential' }
     return new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } })
   }))
   const saved = vi.fn(async () => {})
   const { container } = await render(<AccountDialog account={account} groups={[]} groupsAvailable onClose={vi.fn()} onSaved={saved} />)
-  await waitFor(() => expect((container.querySelector('#account-redirect-uri') as HTMLInputElement).value).toContain('localhost:23456'))
+  await waitFor(() => expect((container.querySelector('#account-redirect-uri') as HTMLInputElement).value).toContain('mail.example.test'))
   await click(container.querySelector('button[aria-label="如何获取账户凭据"]'))
   // p056: Microsoft help is now the concise 3-step redirect-URL guidance.
   const helpDialog = container.querySelector('dialog[aria-labelledby="credential-help-title"]')!
@@ -79,13 +79,13 @@ it('A20: overlapping OAuth status polls are suppressed while a check is in fligh
     const url = String(input)
     let value: unknown = {}
     if (url.includes('/api/auth/me')) value = { csrf_token: 'test-csrf' }
-    else if (url.includes('/oauth/metadata')) value = { provider: 'microsoft', runtime_mode: 'desktop',
-      default_client_type: 'public', redirect_uri: 'http://localhost:23456/api/accounts/oauth/callback/microsoft',
+    else if (url.includes('/oauth/metadata')) value = { provider: 'microsoft', runtime_mode: 'web',
+      default_client_type: 'confidential', redirect_uri: 'https://mail.example.test/api/accounts/oauth/callback/microsoft',
       callback_path: '/api/accounts/oauth/callback/microsoft', origin_configured: true }
     else if (url.includes('/oauth/active')) value = { flow: null }
     else if (url.endsWith('/oauth/start')) value = { flow_id: 'ms-flow', provider: 'microsoft', intent: 'reauthorize',
       method: 'authorization_code', status: 'pending', auth_url: 'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize',
-      client_type: 'public', redirect_uri: 'http://localhost:23456/api/accounts/oauth/callback/microsoft', expires_at: Date.now() / 1000 + 600 }
+      client_type: 'confidential', redirect_uri: 'https://mail.example.test/api/accounts/oauth/callback/microsoft', expires_at: Date.now() / 1000 + 600 }
     else if (url.includes('/oauth/flows/ms-flow')) {
       statusCalls += 1
       // The status request hangs: no further poll may start until it settles.
@@ -94,7 +94,7 @@ it('A20: overlapping OAuth status polls are suppressed while a check is in fligh
     return new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } })
   }))
   const { container } = await render(<AccountDialog account={account} groups={[]} groupsAvailable onClose={vi.fn()} onSaved={vi.fn()} />)
-  await waitFor(() => expect((container.querySelector('#account-redirect-uri') as HTMLInputElement).value).toContain('localhost:23456'))
+  await waitFor(() => expect((container.querySelector('#account-redirect-uri') as HTMLInputElement).value).toContain('mail.example.test'))
   await click(Array.from(container.querySelectorAll('button')).find(b => b.textContent === '重新授权')!)
   await waitFor(() => expect(container.textContent).toContain('正在等待 Microsoft 授权完成'))
   window.dispatchEvent(new Event('focus'))

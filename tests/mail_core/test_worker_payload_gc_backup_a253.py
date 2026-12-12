@@ -15,13 +15,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from mail_core.sync.coordinator import CoordinatorTask
 from mail_core.mail.domain.enums import JobType
-from mail_core.mail.storage.models import WorkerJob
+pass
 from mail_core.worker.handlers import _validate_job_payload, handle_job
 
 
 def _job(job_type: str, payload):
-    job = WorkerJob(job_type=job_type, status="claimed", payload=payload, execution_origin="foreground")
+    job = CoordinatorTask(job_type=job_type, status="claimed", payload=payload, execution_origin="foreground")
     job.id = uuid.uuid4()
     return job
 

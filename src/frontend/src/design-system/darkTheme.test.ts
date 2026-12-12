@@ -51,8 +51,8 @@ describe('Dark mode Apple Mail theme and contrast (AC-001, AC-002)', () => {
   })
 
   it('converges z-index on --z-* tokens (A70)', () => {
-    expect(tokensCss).toMatch(/--z-titlebar:\s*100;/)
     expect(tokensCss).toMatch(/--z-popover:\s*1000;/)
+    expect(tokensCss).not.toMatch(/--z-titlebar:/)
     expect(baseCss).not.toMatch(/z-index:\s*\d+;/)
     expect(componentsCss).not.toMatch(/z-index:\s*\d+;/)
     expect(componentsCss).toContain('z-index: var(--z-')

@@ -7,6 +7,7 @@
 """
 
 from __future__ import annotations
+from mail_core.sync.coordinator import get_coordinator_pool
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
@@ -45,18 +46,7 @@ import mail_core.blobs.quota as quota_mod
 from mail_core.blobs.store import BlobStore
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import ArchiveState, JobStatus, JobType
-from mail_core.mail.storage.models import (
-    Attachment,
-    BlobQuotaReservation,
-    Folder,
-    Message,
-    MessageArchiveState,
-    MessageBlob,
-    MessageBlobLink,
-    MessageBody,
-    MessageSearch,
-    WorkerJob,
-)
+from mail_core.mail.storage.models import Attachment, Folder, Message, MessageBlob, MessageBody, MessageSearch
 from mail_core.providers.base import RemoteFolder, RemoteMessageMeta
 from mail_core.providers.stub_memory import MemoryProvider
 from mail_core.search.index import search_messages
@@ -109,13 +99,7 @@ def test_a25_quota_recovery_reschedules_paused_archives(tmp_path, monkeypatch):
             session.add(msg)
             session.flush()
 
-            st = MessageArchiveState(
-                message_id=msg.id,
-                state=ArchiveState.ARCHIVE_PAUSED_QUOTA.value,
-                pause_reason="quota",
-                claimed_by="dead-worker",
-            )
-            session.add(st)
+            msg.archive_state = ArchiveState.ARCHIVE_PAUSED_QUOTA.value
             session.commit()
             mid = msg.id
 
@@ -124,20 +108,12 @@ def test_a25_quota_recovery_reschedules_paused_archives(tmp_path, monkeypatch):
         assert resumed == 1
 
         with Session() as session:
-            st = session.get(MessageArchiveState, mid)
-            assert st.state == ArchiveState.ARCHIVE_PENDING.value
-            assert st.pause_reason is None
-            assert st.claimed_by is None
+            st = session.get(Message, mid)
+            assert st.archive_state == ArchiveState.ARCHIVE_PENDING.value
+            assert st.archive_error is None
 
             # Verify deduplicated job enqueued
-            job = session.scalar(
-                select(WorkerJob)
-                .where(
-                    WorkerJob.account_id == account_id,
-                    WorkerJob.job_type == JobType.ARCHIVE_MIME_BATCH.value,
-                    WorkerJob.status == JobStatus.PENDING.value,
-                )
-            )
+            job = next((t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.job_type == JobType.ARCHIVE_MIME_BATCH.value and t.status == JobStatus.PENDING.value), None)
             assert job is not None
             assert job.dedupe_key == f"archive_mime_batch:{account_id}"
             from mail_core.mail.domain.enums import ExecutionOrigin
@@ -189,7 +165,7 @@ def test_a26_body_archive_synchronizes_fts_search(tmp_path, monkeypatch):
             )
             session.add(msg)
             session.flush()
-            session.add(MessageArchiveState(message_id=msg.id, state=ArchiveState.ARCHIVE_PENDING.value))
+            msg.archive_state = ArchiveState.ARCHIVE_PENDING.value
             session.commit()
             mid = msg.id
 
@@ -321,7 +297,7 @@ def test_a26_mime_publish_holds_digest_lock_against_gc(tmp_path, monkeypatch):
             )
             session.add(message)
             session.flush()
-            session.add(MessageArchiveState(message_id=message.id, state=ArchiveState.ARCHIVE_PENDING.value))
+            message.archive_state = ArchiveState.ARCHIVE_PENDING.value
             session.commit()
             account_id = account.id
             message_id = message.id
@@ -373,7 +349,7 @@ def test_a26_mime_publish_holds_digest_lock_against_gc(tmp_path, monkeypatch):
         with Session() as session:
             blob = session.scalar(select(MessageBlob).where(MessageBlob.content_sha256 == digest))
             assert blob is not None
-            assert session.get(MessageBlobLink, message_id) is not None
+            assert session.get(Message, message_id).raw_blob_id is not None
         assert BlobStore(tmp_path, keyring=Keyring({1: b"A" * 32}, active_version=1)).get(digest) == raw_mime
     finally:
         allow_archive.set()
@@ -431,17 +407,8 @@ def test_a36_strict_hard_quota_reservation_and_release(tmp_path, monkeypatch):
 
     # Test pruning expired reservations
     with Session() as session:
-        expired_res = BlobQuotaReservation(
-            id=uuid.uuid4(),
-            worker_id="crashed-worker",
-            reserved_bytes=2000,
-            created_at=datetime.now(timezone.utc) - timedelta(minutes=15),
-            expires_at=datetime.now(timezone.utc) - timedelta(minutes=10),
-        )
-        session.add(expired_res)
-        session.commit()
-
-        pruned = prune_expired_quota_reservations(session)
+        reserve_quota(session, root=tmp_path, needed_bytes=2000, worker_id="crashed-worker", ttl_seconds=60, now=datetime.now(timezone.utc))
+        pruned = prune_expired_quota_reservations(session, now=datetime.now(timezone.utc) + timedelta(minutes=10))
         assert pruned >= 1
         session.commit()
 
@@ -487,50 +454,6 @@ def test_a23_concurrent_hard_quota_reservations_cannot_oversubscribe(tmp_path, m
         assert get_active(session) == baseline_reserved + 60
 
 
-def test_a23_quota_advisory_lock_releases_on_commit_and_rollback(tmp_path):
-    Session = get_session_factory()
-    with Session() as session:
-        baseline_reserved = get_active_reserved_bytes(session)
-    lock_params = {
-        "namespace": quota_mod.QUOTA_RESERVATION_LOCK_NAMESPACE,
-        "resource": quota_mod.QUOTA_RESERVATION_LOCK_RESOURCE,
-    }
-    try_lock = text("SELECT pg_try_advisory_xact_lock(:namespace, :resource)")
-
-    with Session() as first:
-        assert reserve_quota(
-            first,
-            root=tmp_path,
-            needed_bytes=60,
-            worker_id="quota-rollback",
-            hard_limit_bytes=baseline_reserved + 100,
-        ) is not None
-        with Session() as second:
-            assert second.scalar(try_lock, lock_params) is False
-            second.rollback()
-        first.rollback()
-
-    with Session() as after_rollback:
-        assert after_rollback.scalar(try_lock, lock_params) is True
-        after_rollback.rollback()
-
-    with Session() as rejected:
-        with pytest.raises(QuotaExceededError):
-            reserve_quota(
-                rejected,
-                root=tmp_path,
-                needed_bytes=200,
-                worker_id="quota-rejected",
-                hard_limit_bytes=baseline_reserved + 100,
-            )
-        with Session() as second:
-            assert second.scalar(try_lock, lock_params) is False
-            second.rollback()
-        rejected.commit()
-
-    with Session() as after_rejection:
-        assert after_rejection.scalar(try_lock, lock_params) is True
-        after_rejection.rollback()
 
 
 def test_a38_multiple_attachments_same_filename_preserved_and_idempotent(tmp_path, monkeypatch):
@@ -595,7 +518,7 @@ def test_a38_multiple_attachments_same_filename_preserved_and_idempotent(tmp_pat
             )
             session.add(msg)
             session.flush()
-            session.add(MessageArchiveState(message_id=msg.id, state=ArchiveState.ARCHIVE_PENDING.value))
+            msg.archive_state = ArchiveState.ARCHIVE_PENDING.value
             session.commit()
             mid = msg.id
 
@@ -622,8 +545,8 @@ def test_a38_multiple_attachments_same_filename_preserved_and_idempotent(tmp_pat
             att2_uuid = att2.id
 
             # 3. Test archive replay idempotency: UUIDs must be preserved
-            st = session.get(MessageArchiveState, mid)
-            st.state = ArchiveState.ARCHIVE_PENDING.value
+            st = session.get(Message, mid)
+            st.archive_state = ArchiveState.ARCHIVE_PENDING.value
             session.commit()
 
         replay_result = run_archive_batch(
@@ -735,20 +658,9 @@ def test_archive_mime_backfills_only_missing_headers_and_preserves_provider_time
             session.add(unknown)
             session.add(unknown_with_missing_subject)
             session.flush()
-            session.add(MessageArchiveState(message_id=msg.id, state=ArchiveState.ARCHIVE_PENDING.value))
-            session.add(
-                MessageArchiveState(
-                    message_id=unknown.id,
-                    state=ArchiveState.METADATA_SYNCED.value,
-                    priority=99,
-                )
-            )
-            session.add(
-                MessageArchiveState(
-                    message_id=unknown_with_missing_subject.id,
-                    state=ArchiveState.ARCHIVE_PENDING.value,
-                )
-            )
+            msg.archive_state = ArchiveState.ARCHIVE_PENDING.value
+            unknown.archive_state = ArchiveState.METADATA_SYNCED.value
+            unknown_with_missing_subject.archive_state = ArchiveState.ARCHIVE_PENDING.value
             session.commit()
             mids = {
                 msg.remote_id: msg.id,

@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 import mail_core.blobs.archive as archive_mod
 import mail_core.sync.delta as delta_mod
+from mail_core.sync.coordinator import get_coordinator_pool
 from mail_core.db.session import get_session_factory
 from mail_core.mail.application.sync_plans import create_sync_plan
 from mail_core.mail.domain.enums import (
@@ -23,16 +24,7 @@ from mail_core.mail.domain.enums import (
     JobType,
     FolderRemoteState,
 )
-from mail_core.mail.storage.models import (
-    Account,
-    AccountSyncLease,
-    Folder,
-    Message,
-    MessageArchiveState,
-    MessageLocation,
-    SyncCheckpoint,
-    WorkerJob,
-)
+from mail_core.mail.storage.models import Account, Folder, Message, MessageLocation, SyncCheckpoint
 from mail_core.providers.base import DeltaPage
 from mail_core.sync.context import sync_job_payload
 from mail_core.sync.idle_policy import IdleWatcherConfig
@@ -95,7 +87,7 @@ def _seed_account(session, *, full_scan: bool = True) -> tuple[uuid.UUID, uuid.U
 def _execute_job_with_timeout(Session, job_id: uuid.UUID, *, worker_id: str = "w-t090-cf") -> bool:
     now = datetime.now(timezone.utc)
     with Session() as session:
-        job = session.get(WorkerJob, job_id)
+        job = get_coordinator_pool().get(job_id)
         assert job is not None
         job.status = JobStatus.CLAIMED.value
         job.locked_by = worker_id
@@ -103,7 +95,7 @@ def _execute_job_with_timeout(Session, job_id: uuid.UUID, *, worker_id: str = "w
         job.attempts = (job.attempts or 0) + 1
         session.commit()
     with Session() as session:
-        job = session.get(WorkerJob, job_id)
+        job = get_coordinator_pool().get(job_id)
         assert job is not None
         with patch("mail_core.worker.handlers.get_credential_store", return_value=object()):
             ok = handle_job(session, job, worker_id=worker_id)
@@ -198,11 +190,14 @@ def test_t090_delta_fencing_mismatch_both_branches_preserve_background(monkeypat
         session.commit()
 
     def _bump_fencing(target_account_id: uuid.UUID) -> None:
-        with Session() as s_lease:
-            lease = s_lease.get(AccountSyncLease, target_account_id)
-            assert lease is not None
-            lease.fencing_token = int(lease.fencing_token) + 1
-            s_lease.commit()
+        from mail_core.sync import leases as _lease_mod
+
+        record = _lease_mod._records.get(target_account_id)
+        assert record is not None
+        record.fencing_token = int(record.fencing_token) + 1
+        _lease_mod._counters[target_account_id] = max(
+            _lease_mod._counters.get(target_account_id, 0), record.fencing_token
+        )
 
     # Branch A: fencing stolen before apply_delta_page
     class _StealOnDeltaProvider:
@@ -250,12 +245,12 @@ def test_t090_delta_fencing_mismatch_both_branches_preserve_background(monkeypat
     monkeypatch.setattr(delta_mod, "build_provider", lambda *a, **k: _TimeoutProvider())
     for aid, inbox_id in ((aid_a, inbox_a), (aid_b, inbox_b)):
         with Session() as session:
-            lease = session.get(AccountSyncLease, aid)
-            if lease is not None:
-                lease.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
-            followup = session.scalar(
-                select(WorkerJob).where(WorkerJob.dedupe_key == f"delta:{aid}:{inbox_id}")
-            )
+            from mail_core.sync import leases as _lease_mod
+
+            _rec = _lease_mod._records.get(aid)
+            if _rec is not None:
+                _rec.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+            followup = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'delta:{aid}:{inbox_id}'), None)
             assert followup is not None
             assert followup.execution_origin == ExecutionOrigin.BACKGROUND.value
             followup_id = followup.id
@@ -302,10 +297,10 @@ def test_t090_idle_watcher_real_lifecycle_enqueues_background(monkeypatch):
         deadline = datetime.now(timezone.utc) + timedelta(seconds=5)
         while datetime.now(timezone.utc) < deadline:
             with Session() as session:
-                job = session.scalar(select(WorkerJob).where(WorkerJob.dedupe_key == dedupe))
+                job = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == dedupe), None)
                 if job is not None:
                     assert job.execution_origin == ExecutionOrigin.BACKGROUND.value
-                    session.delete(job)
+                    get_coordinator_pool().remove(job)
                     session.commit()
                     catchup_seen.set()
                     break
@@ -316,7 +311,7 @@ def test_t090_idle_watcher_real_lifecycle_enqueues_background(monkeypatch):
         deadline = datetime.now(timezone.utc) + timedelta(seconds=5)
         while datetime.now(timezone.utc) < deadline:
             with Session() as session:
-                job = session.scalar(select(WorkerJob).where(WorkerJob.dedupe_key == dedupe))
+                job = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == dedupe), None)
                 if job is not None:
                     assert job.execution_origin == ExecutionOrigin.BACKGROUND.value
                     assert "background" not in (job.payload or {})
@@ -356,7 +351,7 @@ def test_t090_routine_archive_batch_self_continuation_enqueues_background(monkey
         )
         session.add(msg)
         session.flush()
-        session.add(MessageArchiveState(message_id=msg.id, state="metadata_synced"))
+        msg.archive_state = "metadata_synced"
         session.add(MessageLocation(message_id=msg.id, folder_id=inbox_id, uid=1))
         session.commit()
 
@@ -373,12 +368,7 @@ def test_t090_routine_archive_batch_self_continuation_enqueues_background(monkey
     )
     assert res["status"] == "ok" and res["completed"] == 1
     with Session() as session:
-        next_batch = session.scalar(
-            select(WorkerJob).where(
-                WorkerJob.account_id == aid,
-                WorkerJob.job_type == JobType.ARCHIVE_MIME_BATCH.value,
-            )
-        )
+        next_batch = next((t for t in get_coordinator_pool().snapshot() if t.account_id == aid and t.job_type == JobType.ARCHIVE_MIME_BATCH.value), None)
         assert next_batch is not None
         assert next_batch.execution_origin == ExecutionOrigin.BACKGROUND.value
 
@@ -396,7 +386,8 @@ def test_t090_foreground_sync_request_failure_escalates_connectivity(monkeypatch
             initial_admission_limit=1,
         )
         assert created
-        job = session.scalar(select(WorkerJob).where(WorkerJob.dedupe_key == f"delta:{aid}:{inbox_id}"))
+        session.commit()
+        job = next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'delta:{aid}:{inbox_id}'), None)
         assert job is not None
         assert job.execution_origin == ExecutionOrigin.FOREGROUND.value
         assert job.payload["plan_id"] == str(plan.id)

@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from mail_core.sync.coordinator import CoordinatorTask
 from mail_core.mail.domain.enums import JobStatus
 from mail_core.providers.graph import GraphProvider
 from mail_core.providers.http import CursorInvalidError
@@ -349,20 +350,18 @@ def test_soft_quota_pauses_archive(tmp_path, monkeypatch):
 # 旧测试 test_compose_imap_has_profile 整体删除理由：
 # 正式 docker-compose.mail-core.yml 已剥离测试用 imap 服务，测试 fixture 统一收敛至 config/test_pg_compose.yaml。
 # 由 test_compose_isolation_and_test_fixture_location 覆盖新语义：正式 compose 无 imap，测试 compose 承载 imap 服务。
+# t0242：分布式正式 compose 与混沌抢锁包装脚本整体删除（唯一单机栈）；
+# 租约/fencing 语义仍由 test_sync_leases_jobs 与 test_chaos_lease_recovery
+# 的进程内用例覆盖，多进程 worker 进程级用例随分布式拓扑一并退场。
 def test_compose_isolation_and_test_fixture_location():
-    main_compose = Path("docker-compose.mail-core.yml").read_text()
+    assert not Path("docker-compose.mail-core.yml").exists()
+    assert not Path("scripts/mail-core-chaos-lease.sh").exists()
+    main_compose = Path("docker-compose.embedded.yml").read_text()
     assert "kkmail-mail-core-imap" not in main_compose
     assert "\n  imap:" not in main_compose
     test_compose = Path("config/test_pg_compose.yaml").read_text()
     assert "\n  imap:" in test_compose
     assert "kkmail-test-dovecot" in test_compose
-
-
-def test_chaos_script_uses_owned_test_runtime():
-    chaos = Path("scripts/mail-core-chaos-lease.sh").read_text()
-    assert "scripts/run-mail-core-tests.sh" in chaos
-    assert "MAIL_CORE_DATABASE_URL" not in chaos
-    assert "test_worker_kill_allows_lease_steal_and_rejects_stale_fencing" in chaos
 
 
 # 旧断言固定 project `kkmail_test` 的语义已被 t112 取代：每个 worktree 使用
@@ -375,8 +374,7 @@ def test_start_script_uses_worktree_project_and_dynamic_imap_port():
     assert "config/test_pg_compose.yaml" in start
     assert "port imap 143" in start
     assert "command -v python3" in start
-    side = Path("scripts/build-sidecar.sh").read_text()
-    assert ".venv/bin/python" in side
+    # t0242: PyInstaller sidecar 构建脚本已删除，其 .venv 优先断言随之退场。
 
 
 def test_imap_decode_header_unknown_charset():
@@ -537,14 +535,14 @@ def test_enqueue_account_sync_raises_when_disabled():
 def test_handle_job_skips_when_sync_disabled():
     from unittest.mock import MagicMock, patch
     from mail_core.mail.domain.enums import JobType
-    from mail_core.mail.storage.models import Account, WorkerJob
+    from mail_core.mail.storage.models import Account
     from mail_core.worker.handlers import handle_job
 
     mock_session = MagicMock()
     acc = Account(email="dis@ex.com", provider="imap", sync_enabled=False)
     mock_session.get.return_value = acc
 
-    job = WorkerJob(
+    job = CoordinatorTask(
         id=uuid.uuid4(),
         job_type=JobType.SYNC_FOLDER_DELTA.value,
         account_id=uuid.uuid4(),

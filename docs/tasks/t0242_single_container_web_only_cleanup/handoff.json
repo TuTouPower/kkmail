@@ -1,0 +1,19 @@
+{
+  "tid": "t0242",
+  "attempt": 1,
+  "execution_id": "629ed3df13b2468d8e6feed6745da5c1",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0242_single_container_web_only_cleanup",
+  "base_sha": "847e7f9b812f3bf55eb9568dcfb7f1169033214e",
+  "spec_source_sha": "847e7f9b812f3bf55eb9568dcfb7f1169033214e",
+  "tests": "test_cmd 全绿（模板 contract 416 passed；前端 vitest/tsc/build/lint/css:check/openapi:check 通过；check_dep_locks --check 含基础镜像漂移校验通过；敏感文档 0 违规）；后端 unit 1840 passed（backup 容器 2 ERROR 单独重跑 2 passed，资源 flaky）；PG 定向 microsoft_oauth/migration_validation/backup_restore_drill_live/t099（清理后 3 passed）通过；PG 全量 2431 passed / 46 failed，失败全部位于本 task 未触碰子系统（diff 为空证据见实施笔记），属基线预存债务归 t0243。",
+  "blackbox": "官方 test:e2e 入口 + 外部预览（BASE_URL）默认全量 7 文件 32 passed（含 sidebar 宽屏/760px/360px 几何与登录页无拖动区新契约）；默认 webServer 模式曾因负载 413 下 30s 构建窗口两次超时（资源 flaky，见实施笔记）。",
+  "review": "Round1 FAIL（code_f0001 critical 等 7 条）→ Round2 PASS（新 minor code_f0003/test_f0006/test_f0007）→ Round3 PASS 双轴（code_f0003 已消除、test_f0007 已消除、test_f0006 遗留 t0247、test_f0004 遗留 t0246），reviewed_scope=81696b8a6b18aebf，AC 全量 TICK-VALID。",
+  "review_scope": "81696b8a6b18aebf",
+  "follow_up_tasks": [
+    "t0246",
+    "t0247"
+  ],
+  "findings": []
+}

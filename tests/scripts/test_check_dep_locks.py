@@ -34,28 +34,50 @@ def test_check_dep_locks_script_passes():
 
 
 def test_dockerfiles_use_require_hashes():
+    # t0242: the separate backup Dockerfile and PyInstaller sidecar build
+    # are removed wholesale (single app image carries pg_dump/pg_restore);
+    # their former assertions are deleted with them, not rewritten.
     df_core = (ROOT / "Dockerfile.mail-core").read_text(encoding="utf-8")
     assert "requirements-mail-core.lock" in df_core
     assert "--require-hashes" in df_core
-
-    df_backup = (ROOT / "Dockerfile.mail-core-backup").read_text(encoding="utf-8")
-    assert "requirements-mail-core.lock" in df_backup
-    assert "--require-hashes" in df_backup
-
-
-def test_build_sidecar_script_includes_gate():
-    sidecar_script = (ROOT / "scripts" / "build-sidecar.sh").read_text(encoding="utf-8")
-    assert "check_dep_locks.py --check" in sidecar_script
-    assert "backend-build-info.json" in sidecar_script
+    assert "postgresql-client-16" in df_core
+    assert not (ROOT / "Dockerfile.mail-core-backup").exists()
+    assert not (ROOT / "scripts" / "build-sidecar.sh").exists()
 
 
-def test_build_sidecar_smoke_checks_binary_before_copy():
-    """A305: the built sidecar must pass a runnable smoke check before the
-    copy into desktop resources; a broken binary must abort the build."""
-    sidecar_script = (ROOT / "scripts" / "build-sidecar.sh").read_text(encoding="utf-8")
-    smoke = sidecar_script.index('"dist/kkmail-backend${EXE}" --help')
-    copy = sidecar_script.index('cp "dist/kkmail-backend${EXE}"')
-    assert smoke < copy, "smoke check must run before copying into desktop resources"
+def test_base_image_lock_matches_dockerfile(monkeypatch, tmp_path):
+    """t0242 AC-0005: Dockerfile FROM tags and base_images.lock must agree
+    exactly; any drift (either direction) fails the offline check."""
+    import json as _json
+
+    module = _load_dep_module(monkeypatch)
+    assert module.verify_base_images_offline() == []
+
+    lock = _json.loads(module.BASE_LOCK_FILE.read_text(encoding="utf-8"))
+    drifted = {k: v for k, v in lock.items() if not k.startswith("_draft")}
+    # Drift 1: a pinned tag disappears from the lock.
+    missing = dict(drifted)
+    missing.pop("python:3.15.2-slim", None)
+    missing_lock = tmp_path / "drift-missing.lock"
+    missing_lock.write_text(_json.dumps(missing), encoding="utf-8")
+    errors = module.verify_base_images_offline(lock_path=missing_lock)
+    assert any("python:3.15.2-slim" in e and "not pinned" in e for e in errors), errors
+
+    # Drift 2: the lock pins a tag the Dockerfile never declares.
+    extra = dict(drifted)
+    extra["node:0.0.0-drift"] = "sha256:" + "b" * 64
+    extra_lock = tmp_path / "drift-extra.lock"
+    extra_lock.write_text(_json.dumps(extra), encoding="utf-8")
+    errors = module.verify_base_images_offline(lock_path=extra_lock)
+    assert any("node:0.0.0-drift" in e and "never declares" in e for e in errors), errors
+
+    # Drift 3: a non-digest pin (mutable tag) is rejected.
+    bad = dict(drifted)
+    bad["python:3.15.2-slim"] = "latest"
+    bad_lock = tmp_path / "drift-bad.lock"
+    bad_lock.write_text(_json.dumps(bad), encoding="utf-8")
+    errors = module.verify_base_images_offline(lock_path=bad_lock)
+    assert any("sha256 digest" in e for e in errors), errors
 
 
 def _load_dep_module(monkeypatch):
@@ -112,11 +134,19 @@ def test_check_rejects_lock_missing_hash(monkeypatch, tmp_path):
 
 
 def test_upstream_release_does_not_invalidate_older_lock(monkeypatch, tmp_path):
-    """lock 非「当下最新」但满足下界即通过：上游发版不触发漂移（t078 AC-003）。"""
+    """lock 非「当下最新」但满足下界即通过：上游发版不触发漂移（t078 AC-003）。
+
+    t0242 修复陈旧前提：txt 已收紧为精确钉选（fastapi==0.162.2），旧用例把
+    直接依赖改成 0.115.0 必然不满足钉选（在基线 main 上即已失效）。同一
+    不变量改由传递依赖验证：annotated-doc 非 txt 直接依赖，改为更旧的
+    已哈希钉选仍应通过，而直接精确钉选由
+    test_lock_below_declared_floor_rejected 继续强制。
+    """
 
     module = _load_dep_module(monkeypatch)
     original = (ROOT / "requirements-mail-core.lock").read_text(encoding="utf-8")
-    older = re.sub(r"fastapi==[^\s\\]+", "fastapi==0.115.0", original)
+    older = re.sub(r"annotated-doc==[^\s\\]+", "annotated-doc==0.0.4", original)
+    assert older != original
     older_lock = tmp_path / "older.lock"
     older_lock.write_text(older, encoding="utf-8")
     assert module.verify_lock_offline(older_lock, module.TXT_FILE) == []

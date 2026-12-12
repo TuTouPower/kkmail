@@ -9,7 +9,7 @@ from uuid import NAMESPACE_URL, uuid5
 from mail_core.blobs.store import BlobStore
 from mail_core.mail.storage.folder_stats import recompute_folder_stats
 from mail_core.mail.storage.models import (
-    Account, Attachment, Folder, Message, MessageBlob, MessageBlobLink,
+    Account, Attachment, Folder, Message, MessageBlob,
     MessageBody, MessageLocation,
 )
 from mail_core.search.index import upsert_message_search
@@ -75,11 +75,11 @@ def build_mailbox(session, blob_root, *, seed=17, accounts=2, messages_per_accou
                 session.add(blob)
                 session.flush()
                 blobs.append(blob)
-            session.add_all([
-                MessageBlobLink(message_id=message.id, blob_id=blobs[0].id),
+            message.raw_blob_id = blobs[0].id
+            session.add(
                 Attachment(message_id=message.id, blob_id=blobs[1].id, part_id="2", filename="测试附件.bin",
-                           content_type="application/octet-stream", size_bytes=len(attachment)),
-            ])
+                           content_type="application/octet-stream", size_bytes=len(attachment))
+            )
             upsert_message_search(session, message_id=message.id, body_text=f"正文 {seed}-{account_index}-{index}")
             result["messages"].append(message.id)
             result["attachments"].append((blobs[1].content_sha256, attachment))

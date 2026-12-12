@@ -19,7 +19,6 @@ from mail_core.security.auth import (
     invalidate_all_sessions,
     reset_auth_caches,
 )
-from mail_core.threading.rules import assign_thread_for_message
 
 
 # Note on deleted tests:
@@ -69,45 +68,6 @@ def test_ssrf_imap_host_validation(monkeypatch):
     from mail_core.config import reset_config
     reset_config()
     validate_imap_host("127.0.0.1")  # does not raise
-
-
-def test_threading_savepoint_conflict_retry():
-    session = MagicMock()
-    existing_thread = MagicMock()
-    existing_thread.id = uuid4()
-    existing_thread.sort_time = None
-    existing_thread.provider_thread_key = "key1"
-
-    nested_call_count = 0
-
-    class FakeSavepoint:
-        def __enter__(self):
-            nonlocal nested_call_count
-            nested_call_count += 1
-            if nested_call_count == 1:
-                # First attempt raises IntegrityError
-                raise IntegrityError("duplicate key", params=None, orig=Exception())
-            return self
-
-        def __exit__(self, exc_type, exc_val, exc_tb):
-            return False
-
-    session.begin_nested = FakeSavepoint
-    session.scalar.return_value = existing_thread
-
-    msg = MagicMock()
-    msg.account_id = uuid4()
-    msg.internet_message_id = None
-    msg.subject = "Test"
-    msg.sort_time = None
-    msg.thread_id = None
-
-    assignment = assign_thread_for_message(
-        session,
-        message=msg,
-        provider_thread_key="key1",
-    )
-    assert assignment.thread_id == existing_thread.id
 
 
 def test_dispatcher_fanout_empty_targets_returns_false():

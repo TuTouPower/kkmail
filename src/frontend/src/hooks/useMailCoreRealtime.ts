@@ -148,10 +148,8 @@ export function useMailCoreRealtime(enabled: boolean): void {
     let isReconnecting = false
     const throttler = createThrottledInvalidator(queryClient)
     const onOnline = () => { throttler.handleRecovery() }
-    const onWake = () => { throttler.handleRecovery() }
     const onVisibilityChange = () => { if (document.visibilityState === 'visible') { throttler.handleRecovery() } }
     window.addEventListener('online', onOnline)
-    window.addEventListener('kkmail:wake', onWake)
     document.addEventListener('visibilitychange', onVisibilityChange)
     const unsubscribe = subscribeMailCoreStream(
       (type, data) => {
@@ -181,7 +179,6 @@ export function useMailCoreRealtime(enabled: boolean): void {
     )
     return () => {
       window.removeEventListener('online', onOnline)
-      window.removeEventListener('kkmail:wake', onWake)
       document.removeEventListener('visibilitychange', onVisibilityChange)
       unsubscribe()
       throttler.cancel()

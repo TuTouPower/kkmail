@@ -8,15 +8,27 @@ RUN npm run build
 
 FROM python:3.15.2-slim
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
-    && rm -rf /var/lib/apt/lists/*
+# Sealed-backup tooling must match the server's PostgreSQL major version
+# (16; see the postgres service in docker-compose.embedded.yml). Install
+# the PGDG 16 client so this single image can both create (pg_dump) and
+# restore (pg_restore) sealed backups; the build fails below if either
+# binary is absent.
+RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg ca-certificates \
+    && install -d /usr/share/postgresql-common/pgdg \
+    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+    && . /etc/os-release \
+    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update && apt-get install -y --no-install-recommends postgresql-client-16 \
+    && rm -rf /var/lib/apt/lists/* \
+    && pg_dump --version && pg_restore --version
 COPY requirements-mail-core.txt requirements-mail-core.lock ./
 RUN pip install --no-cache-dir --retries 5 --require-hashes -r requirements-mail-core.lock
 COPY src/mail_core ./src/mail_core
 COPY --from=frontend /fe/dist ./frontend/dist
 RUN useradd --system --uid 10001 --home-dir /app kkmail \
-    && mkdir -p /var/lib/kkmail/blobs \
-    && chown -R kkmail:kkmail /app /var/lib/kkmail
+    && mkdir -p /var/lib/kkmail/blobs /backup \
+    && chown -R kkmail:kkmail /app /var/lib/kkmail /backup \
+    && chmod 0700 /backup
 USER kkmail
 ENV PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app/src \

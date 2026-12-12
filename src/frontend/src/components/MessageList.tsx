@@ -20,7 +20,6 @@ import { displayName } from '../lib/displayName'
 import { formatListDate } from '../lib/listDate'
 import { previewText } from '../lib/previewText'
 import { useMailStore } from '../store/mailStore'
-import { getDesktopPlatform } from '../lib/desktopShell'
 import { mapWithConcurrency } from '../lib/concurrency'
 export const SEARCH_MIN_CHARS = 2
 export const SEARCH_DEBOUNCE_MS = 250
@@ -60,7 +59,6 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const toggleSidebar = useMailStore((s) => s.toggleSidebar)
   const toggleMobileSidebar = useMailStore((s) => s.toggleMobileSidebar)
   const wide = useIsWide()
-  const isMacDesktop = getDesktopPlatform() === 'darwin'
   const selectedIds = useMailStore((s) => s.selectedIds)
   const toggleSelected = useMailStore((s) => s.toggleSelected)
   const selectAll = useMailStore((s) => s.selectAll)
@@ -503,21 +501,19 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       <div className="list-header">
         <div className="list-title-row">
           <div className="list-heading" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {!isMacDesktop && (
-              <button
-                ref={sidebarToggleRef}
-                data-ui="ML01"
-                data-testid="sidebar-toggle"
-                type="button"
-                className="list-primary-btn sidebar-expand-btn"
-                title={wide ? (sidebarCollapsed ? '展开侧栏' : '收起侧栏') : (mobileSidebarOpen ? '关闭导航' : '打开导航')}
-                aria-label={wide ? (sidebarCollapsed ? '展开侧栏' : '收起侧栏') : (mobileSidebarOpen ? '关闭导航' : '打开导航')}
-                aria-expanded={wide ? !sidebarCollapsed : mobileSidebarOpen}
-                onClick={wide ? toggleSidebar : toggleMobileSidebar}
-              >
-                <PanelLeft size={16} />
-              </button>
-            )}
+            <button
+              ref={sidebarToggleRef}
+              data-ui="ML01"
+              data-testid="sidebar-toggle"
+              type="button"
+              className="list-primary-btn sidebar-expand-btn"
+              title={wide ? (sidebarCollapsed ? '展开侧栏' : '收起侧栏') : (mobileSidebarOpen ? '关闭导航' : '打开导航')}
+              aria-label={wide ? (sidebarCollapsed ? '展开侧栏' : '收起侧栏') : (mobileSidebarOpen ? '关闭导航' : '打开导航')}
+              aria-expanded={wide ? !sidebarCollapsed : mobileSidebarOpen}
+              onClick={wide ? toggleSidebar : toggleMobileSidebar}
+            >
+              <PanelLeft size={16} />
+            </button>
             <div>
               <div data-ui="ML02" className="list-title" title={title}>{title}</div>
               <div className="list-count ds-tabular-num" aria-live="polite">

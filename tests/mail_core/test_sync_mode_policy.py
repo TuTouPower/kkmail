@@ -1,6 +1,7 @@
 """Sync entry-point policy: every user sync is delta; new accounts build a baseline."""
 
 from __future__ import annotations
+from mail_core.sync.coordinator import get_coordinator_pool
 
 import os
 import uuid
@@ -13,7 +14,7 @@ from sqlalchemy import select
 from mail_core.api.app import app
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import FolderRemoteState, JobType
-from mail_core.mail.storage.models import Account, Folder, SyncCheckpoint, SyncPlan, SyncTarget, WorkerJob
+from mail_core.mail.storage.models import Account, Folder, SyncCheckpoint
 from tests.mail_core.conftest import TEST_API_KEY
 
 pytestmark = pytest.mark.skipif(
@@ -99,12 +100,12 @@ def test_sync_all_entry_creates_one_delta_maintenance_plan():
     assert data["state"] in ("queued", "running", "complete")
 
     with Session() as session:
-        plan = session.get(SyncPlan, uuid.UUID(data["id"]))
+        from mail_core.mail.application.sync_plans import get_sync_plan_tracker
+
+        plan = get_sync_plan_tracker().get_plan(uuid.UUID(data["id"]))
         assert plan is not None
         assert plan.mode == "delta"
-        targets = list(
-            session.scalars(select(SyncTarget).where(SyncTarget.plan_id == plan.id)).all()
-        )
+        targets = list(plan.targets)
         by_folder = {t.folder_id: t for t in targets}
         assert by_folder[folder_id].priority_class == "foreground"
         assert by_folder[sent_id].priority_class == "background"
@@ -159,19 +160,9 @@ def test_new_account_without_checkpoint_builds_metadata_baseline():
         sync_account_folders(new_acc_id, worker_id="test-worker", execution_origin="foreground")
 
     with Session() as session:
-        meta_job = session.scalar(
-            select(WorkerJob).where(
-                WorkerJob.account_id == new_acc_id,
-                WorkerJob.job_type == JobType.SYNC_FOLDER_METADATA.value,
-            )
-        )
+        meta_job = next((t for t in get_coordinator_pool().snapshot() if t.account_id == new_acc_id and t.job_type == JobType.SYNC_FOLDER_METADATA.value), None)
         assert meta_job is not None, "New account without baseline must enqueue SYNC_FOLDER_METADATA"
-        delta_job = session.scalar(
-            select(WorkerJob).where(
-                WorkerJob.account_id == new_acc_id,
-                WorkerJob.job_type == JobType.SYNC_FOLDER_DELTA.value,
-            )
-        )
+        delta_job = next((t for t in get_coordinator_pool().snapshot() if t.account_id == new_acc_id and t.job_type == JobType.SYNC_FOLDER_DELTA.value), None)
         assert delta_job is None, "New account without baseline must NOT enqueue SYNC_FOLDER_DELTA"
 
 

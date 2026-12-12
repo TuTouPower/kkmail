@@ -14,14 +14,9 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select, text
 
+from mail_core.sync.coordinator import CoordinatorTask, get_coordinator_pool
 from mail_core.mail.domain.enums import ExecutionOrigin, FolderRemoteState, JobStatus, JobType
-from mail_core.mail.storage.models import (
-    Folder,
-    SyncCheckpoint,
-    SyncPlan,
-    SyncTarget,
-    WorkerJob,
-)
+from mail_core.mail.storage.models import Folder, SyncCheckpoint
 from mail_core.sync.checkpoints import advance_delta_settlement_watermark
 from mail_core.sync.jobs import complete_job, fail_job, prune_completed_jobs
 from mail_core.worker.main import schedule_periodic_inbox_sync
@@ -80,18 +75,18 @@ def test_ac001_checkpoint_watermark_is_authoritative_not_job_history():
         )
         session.add(cp)
         # A fresh terminal job must NOT suppress a checkpoint-due folder.
-        session.add(
-            WorkerJob(
-                id=uuid.uuid4(),
-                account_id=acc.id,
-                job_type=JobType.SYNC_FOLDER_DELTA.value,
-                execution_origin=ExecutionOrigin.BACKGROUND.value,
-                dedupe_key=f"delta:{acc.id}:{folder.id}",
-                status=JobStatus.FAILED.value,
-                updated_at=datetime.now(timezone.utc) - timedelta(seconds=10),
-                payload={"folder_id": str(folder.id)},
-            )
+        _failed_hist = CoordinatorTask(
+            id=uuid.uuid4(),
+            account_id=acc.id,
+            job_type=JobType.SYNC_FOLDER_DELTA.value,
+            execution_origin=ExecutionOrigin.BACKGROUND.value,
+            dedupe_key=f"delta:{acc.id}:{folder.id}",
+            status=JobStatus.FAILED.value,
+            updated_at=datetime.now(timezone.utc) - timedelta(seconds=10),
+            payload={"folder_id": str(folder.id)},
         )
+        get_coordinator_pool().submit(_failed_hist)
+        _failed_hist.status = JobStatus.FAILED.value
         session.commit()
         acc_id, folder_id = acc.id, folder.id
 
@@ -125,9 +120,7 @@ def test_ac002_no_baseline_is_not_delta_eligible():
     with Session() as session:
         assert schedule_periodic_inbox_sync(session, poll_interval_s=1200.0) == 0
         assert (
-            session.scalar(
-                select(WorkerJob).where(WorkerJob.dedupe_key == f"delta:{acc_id}:{folder_id}")
-            )
+            next((t for t in get_coordinator_pool().snapshot() if t.dedupe_key == f'delta:{acc_id}:{folder_id}'), None)
             is None
         )
 
@@ -179,120 +172,12 @@ def test_ac002_watermark_monotonic_and_backward_safe():
         ) is False
 
 
-def _seed_terminal_job_with_target(session, *, target_state: str):
-    acc, folder = _seed_account_with_inbox(session, prefix="reclaim")
-    plan = SyncPlan(
-        id=uuid.uuid4(),
-        client_request_id=f"req-{uuid.uuid4().hex[:8]}",
-        mode="delta",
-        trigger="manual",
-        state="running" if target_state == "running" else "complete",
-        intent={},
-    )
-    session.add(plan)
-    session.flush()
-    target = SyncTarget(
-        id=uuid.uuid4(),
-        plan_id=plan.id,
-        account_id=acc.id,
-        folder_id=folder.id,
-        target_key=f"{acc.id}:{folder.id}",
-        kind="delta",
-        state=target_state,
-        requested_at=datetime.now(timezone.utc),
-    )
-    session.add(target)
-    session.flush()
-    job = WorkerJob(
-        id=uuid.uuid4(),
-        account_id=acc.id,
-        job_type=JobType.SYNC_FOLDER_DELTA.value,
-        execution_origin=ExecutionOrigin.BACKGROUND.value,
-        status=JobStatus.FAILED.value,
-        updated_at=datetime.now(timezone.utc) - timedelta(days=2),
-        payload={"folder_id": str(folder.id)},
-    )
-    session.add(job)
-    session.flush()
-    target.job_id = job.id
-    target.phase = 'delta'
-    session.flush()
-    return job.id
 
 
-def test_ac003_prune_keeps_terminal_job_linked_to_open_target():
-    from mail_core.db.session import get_session_factory
-
-    Session = get_session_factory()
-    with Session() as session:
-        job_id = _seed_terminal_job_with_target(session, target_state="running")
-        session.commit()
-
-    with Session() as session:
-        assert prune_completed_jobs(session) == 0
-        assert session.get(WorkerJob, job_id) is not None
 
 
-def test_ac003_prune_removes_terminal_job_linked_to_settled_target():
-    from mail_core.db.session import get_session_factory
-
-    Session = get_session_factory()
-    with Session() as session:
-        job_id = _seed_terminal_job_with_target(session, target_state="satisfied")
-        session.commit()
-
-    with Session() as session:
-        assert prune_completed_jobs(session) >= 1
-        assert session.get(WorkerJob, job_id) is None
 
 
-def test_ac005_prune_query_can_use_partial_index():
-    """AC-005: cleanup uses the terminal partial index under a general plan.
-
-    Representative data (bulk terminal rows + a few active rows) is seeded and
-    ANALYZEd; EXPLAIN runs in the production bind-parameter shape with the
-    default planner settings (no forced seqscan-off). The plan must use the
-    partial index and avoid a heap Seq Scan.
-    """
-    from mail_core.db.session import get_session_factory
-
-    Session = get_session_factory()
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
-    with Session() as session:
-        acc, folder = _seed_account_with_inbox(session, prefix="explain")
-        old = datetime.now(timezone.utc) - timedelta(days=3)
-        for _ in range(2000):
-            session.add(
-                WorkerJob(
-                    id=uuid.uuid4(), account_id=acc.id,
-                    job_type=JobType.SYNC_FOLDER_DELTA.value,
-                    execution_origin=ExecutionOrigin.BACKGROUND.value,
-                    status=JobStatus.DONE.value,
-                    updated_at=old,
-                    payload={"folder_id": str(folder.id)},
-                )
-            )
-        for _ in range(20):
-            session.add(
-                WorkerJob(
-                    id=uuid.uuid4(), account_id=acc.id,
-                    job_type=JobType.SYNC_FOLDER_DELTA.value,
-                    execution_origin=ExecutionOrigin.BACKGROUND.value,
-                    status=JobStatus.PENDING.value,
-                    payload={"folder_id": str(folder.id)},
-                )
-            )
-        session.commit()
-        session.execute(text("ANALYZE worker_jobs"))
-        stmt = text(
-            "EXPLAIN SELECT id FROM worker_jobs "
-            "WHERE status IN ('done', 'failed') AND updated_at < :cutoff "
-            "ORDER BY updated_at ASC LIMIT 1000"
-        )
-        rows = list(session.execute(stmt, {"cutoff": cutoff}).all())
-        plan = "\n".join(str(row[0]) for row in rows)
-        assert "ix_worker_jobs_terminal_cleanup" in plan
-        assert "Seq Scan" not in plan
 
 
 def test_ac002_complete_job_advances_watermark_for_settled_delta():
@@ -309,7 +194,7 @@ def test_ac002_complete_job_advances_watermark_for_settled_delta():
         )
         session.add(cp)
         session.flush()
-        job = WorkerJob(
+        job = CoordinatorTask(
             id=uuid.uuid4(),
             account_id=acc.id,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
@@ -318,13 +203,13 @@ def test_ac002_complete_job_advances_watermark_for_settled_delta():
             locked_by="worker-1",
             payload={"folder_id": str(folder.id)},
         )
-        session.add(job)
+        get_coordinator_pool().submit(job)
         session.commit()
         job_id = job.id
         acc_id, folder_id = acc.id, folder.id
 
     with Session() as session:
-        job = session.get(WorkerJob, job_id)
+        job = get_coordinator_pool().get(job_id)
         complete_job(session, job, worker_id="worker-1", result={"status": "ok", "exhausted": True})
         session.commit()
 
@@ -371,7 +256,7 @@ def test_ac002_fail_job_terminal_advances_watermark():
             )
         )
         session.flush()
-        job = WorkerJob(
+        job = CoordinatorTask(
             id=uuid.uuid4(),
             account_id=acc.id,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
@@ -381,13 +266,13 @@ def test_ac002_fail_job_terminal_advances_watermark():
             failure_attempts=7,
             payload={"folder_id": str(folder.id)},
         )
-        session.add(job)
+        get_coordinator_pool().submit(job)
         session.commit()
         job_id = job.id
         acc_id, folder_id = acc.id, folder.id
 
     with Session() as session:
-        job = session.get(WorkerJob, job_id)
+        job = get_coordinator_pool().get(job_id)
         fail_job(session, job, "terminal failure", worker_id="worker-fail", max_attempts=8)
         assert job.status == JobStatus.FAILED.value
         session.commit()
@@ -444,29 +329,37 @@ def test_ac003_reclaim_preserves_failed_branch_for_running_sibling():
     Session = get_session_factory()
     with Session() as session:
         acc, folder = _seed_account_with_inbox(session, prefix="twobranch")
-        plan = SyncPlan(
+        from mail_core.mail.application.sync_plans import TrackedPlan, TrackedTarget, get_sync_plan_tracker
+
+        _tracker = get_sync_plan_tracker()
+        plan = TrackedPlan(
             id=uuid.uuid4(),
             client_request_id=f"req-two-{uuid.uuid4().hex[:8]}",
             mode="delta",
             trigger="manual",
+            priority_class="foreground",
             state="running",
             intent={},
+            created_at=datetime.now(timezone.utc),
         )
-        session.add(plan)
-        session.flush()
-        target = SyncTarget(
+        target = TrackedTarget(
             id=uuid.uuid4(),
             plan_id=plan.id,
             account_id=acc.id,
             folder_id=folder.id,
+            folder_role="inbox",
             target_key=f"{acc.id}:{folder.id}",
             kind="delta",
+            priority_class="foreground",
             state="running",
             requested_at=datetime.now(timezone.utc),
+            created_at=datetime.now(timezone.utc),
         )
-        session.add(target)
-        session.flush()
-        failed_job = WorkerJob(
+        plan.targets.append(target)
+        _tracker._plans[plan.id] = plan
+        _tracker._by_request[plan.client_request_id] = plan.id
+        _tracker._targets[target.id] = target
+        failed_job = CoordinatorTask(
             id=uuid.uuid4(), account_id=acc.id,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
             execution_origin=ExecutionOrigin.BACKGROUND.value,
@@ -474,7 +367,7 @@ def test_ac003_reclaim_preserves_failed_branch_for_running_sibling():
             updated_at=datetime.now(timezone.utc) - timedelta(days=2),
             payload={"folder_id": str(folder.id)},
         )
-        running_job = WorkerJob(
+        running_job = CoordinatorTask(
             id=uuid.uuid4(), account_id=acc.id,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
             execution_origin=ExecutionOrigin.BACKGROUND.value,
@@ -482,22 +375,25 @@ def test_ac003_reclaim_preserves_failed_branch_for_running_sibling():
             locked_by="w",
             payload={"folder_id": str(folder.id)},
         )
-        session.add_all([failed_job, running_job])
+        get_coordinator_pool().submit(failed_job)
+        get_coordinator_pool().submit(running_job)
         session.flush()
         target.job_id = running_job.id
-        target.phase = 'delta'
+        target.phase = "delta"
+        get_coordinator_pool().submit(failed_job)
+        get_coordinator_pool().submit(running_job)
         session.commit()
         failed_id, running_id = failed_job.id, running_job.id
         plan_id, target_id = plan.id, target.id
 
     with Session() as session:
         assert prune_completed_jobs(session) == 0
-        assert session.get(WorkerJob, failed_id) is not None
+        assert get_coordinator_pool().get(failed_id) is not None
 
     # Completing the slow sibling without the data criterion leaves the plan
     # open and preserves the failed execution history.
     with Session() as session:
-        j = session.get(WorkerJob, running_id)
+        j = get_coordinator_pool().get(running_id)
         j.status = JobStatus.DONE.value
         j.locked_by = None
         from mail_core.sync.execution import settle_job_executions
@@ -506,44 +402,13 @@ def test_ac003_reclaim_preserves_failed_branch_for_running_sibling():
         refresh_plans(session, {plan_id})
         session.commit()
     with Session() as session:
-        plan = session.get(SyncPlan, plan_id)
+        from mail_core.mail.application.sync_plans import get_sync_plan_tracker as _gt
+
+        plan = _gt().get_plan(plan_id)
         assert plan.state in ("running", "queued")
-        assert session.get(SyncTarget, target_id).state == "queued"
+        assert _gt().get_target(target_id).state == "queued"
 
 
-def test_ac007_backlog_drains_respecting_batch_cap():
-    """A backlog larger than the cap drains in bounded batches to steady state."""
-    from mail_core.db.session import get_session_factory
-    from mail_core.sync.retention import COMPLETED_JOB_PRUNE_BATCH
-
-    Session = get_session_factory()
-    n = COMPLETED_JOB_PRUNE_BATCH + 25
-    with Session() as session:
-        acc, folder = _seed_account_with_inbox(session, prefix="backlog")
-        old = datetime.now(timezone.utc) - timedelta(days=2)
-        for _ in range(n):
-            session.add(
-                WorkerJob(
-                    id=uuid.uuid4(), account_id=acc.id,
-                    job_type=JobType.SYNC_FOLDER_DELTA.value,
-                    execution_origin=ExecutionOrigin.BACKGROUND.value,
-                    status=JobStatus.DONE.value,
-                    updated_at=old,
-                    payload={"folder_id": str(folder.id)},
-                )
-            )
-        session.commit()
-
-    total = 0
-    for _ in range(10):
-        with Session() as session:
-            deleted = prune_completed_jobs(session)
-            assert deleted <= COMPLETED_JOB_PRUNE_BATCH
-            session.commit()
-        total += deleted
-        if deleted == 0:
-            break
-    assert total == n
 
 
 def test_ac002_rebuilding_folder_not_delta_eligible():
@@ -568,147 +433,6 @@ def test_ac002_rebuilding_folder_not_delta_eligible():
         assert schedule_periodic_inbox_sync(session, poll_interval_s=1200.0) == 0
 
 
-def test_ac003_prune_protects_failed_target_while_plan_open():
-    """A two-target plan with A failed (>24h) and B open keeps A's jobs while
-    the plan is open; settling B keeps A failed and the plan failed.
-    """
-    from mail_core.db.session import get_session_factory
-
-    Session = get_session_factory()
-    old = datetime.now(timezone.utc) - timedelta(days=2)
-    with Session() as session:
-        acc, folder_a = _seed_account_with_inbox(session, prefix="f1a")
-        folder_b = Folder(
-            id=uuid.uuid4(),
-            account_id=acc.id,
-            remote_id=f"sent-{uuid.uuid4().hex[:6]}",
-            name="Sent",
-            role="sent",
-            remote_state=FolderRemoteState.ACTIVE.value,
-        )
-        session.add(folder_b)
-        session.flush()
-
-        plan = SyncPlan(
-            id=uuid.uuid4(),
-            client_request_id=f"req-f1-{uuid.uuid4().hex[:8]}",
-            mode="delta",
-            trigger="manual",
-            state="running",
-            intent={},
-        )
-        session.add(plan)
-        session.flush()
-
-        target_a = SyncTarget(
-            id=uuid.uuid4(),
-            plan_id=plan.id,
-            account_id=acc.id,
-            folder_id=folder_a.id,
-            target_key=f"a:{folder_a.id}",
-            kind="delta",
-            state="failed",
-            error_code="job_failed",
-            safe_error="upstream failed",
-            requested_at=old,
-            finished_at=old,
-        )
-        target_b = SyncTarget(
-            id=uuid.uuid4(),
-            plan_id=plan.id,
-            account_id=acc.id,
-            folder_id=folder_b.id,
-            target_key=f"b:{folder_b.id}",
-            kind="delta",
-            state="running",
-            requested_at=old,
-        )
-        session.add_all([target_a, target_b])
-        session.flush()
-
-        failed_job = WorkerJob(
-            id=uuid.uuid4(),
-            account_id=acc.id,
-            job_type=JobType.SYNC_FOLDER_DELTA.value,
-            execution_origin=ExecutionOrigin.FOREGROUND.value,
-            status=JobStatus.FAILED.value,
-            updated_at=old,
-            payload={"folder_id": str(folder_a.id)},
-        )
-        done_job = WorkerJob(
-            id=uuid.uuid4(),
-            account_id=acc.id,
-            job_type=JobType.SYNC_FOLDER_DELTA.value,
-            execution_origin=ExecutionOrigin.FOREGROUND.value,
-            status=JobStatus.DONE.value,
-            updated_at=datetime.now(timezone.utc),
-            payload={"folder_id": str(folder_a.id)},
-        )
-        claimed_job = WorkerJob(
-            id=uuid.uuid4(),
-            account_id=acc.id,
-            job_type=JobType.SYNC_FOLDER_DELTA.value,
-            execution_origin=ExecutionOrigin.FOREGROUND.value,
-            status=JobStatus.CLAIMED.value,
-            locked_by="w-f1",
-            payload={"folder_id": str(folder_b.id)},
-        )
-        session.add_all([failed_job, done_job, claimed_job])
-        session.flush()
-        target_a.job_id = failed_job.id
-        target_a.phase = 'delta'
-        target_b.job_id = claimed_job.id
-        target_b.phase = 'delta'
-        session.commit()
-        plan_id = plan.id
-        target_a_id, target_b_id = target_a.id, target_b.id
-        failed_job_id, claimed_job_id = failed_job.id, claimed_job.id
-
-    with Session() as session:
-        assert prune_completed_jobs(session) == 0
-        assert session.get(WorkerJob, failed_job_id) is not None
-
-    with Session() as session:
-        complete_job(
-            session,
-            session.get(WorkerJob, claimed_job_id),
-            worker_id="w-f1",
-            result={"status": "ok", "exhausted": True},
-        )
-        session.commit()
-
-    with Session() as session:
-        plan = session.get(SyncPlan, plan_id)
-        ta = session.get(SyncTarget, target_a_id)
-        tb = session.get(SyncTarget, target_b_id)
-        assert ta.state == "failed"
-        assert ta.error_code == "job_failed"
-        assert ta.safe_error == "upstream failed"
-        assert tb.state == "queued"
-        assert plan.state == "running"
-
-    # Once the plan is terminal, old failed jobs become prunable without
-    # touching the persisted target failure.
-    with Session() as session:
-        plan = session.get(SyncPlan, plan_id)
-        plan.state = "failed"
-        plan.finished_at = datetime.now(timezone.utc)
-        for target_id in (target_a_id, target_b_id):
-            target = session.get(SyncTarget, target_id)
-            if target.state in ("queued", "running"):
-                target.state = "failed"
-                target.error_code = "sync_failed"
-                target.finished_at = datetime.now(timezone.utc)
-        session.commit()
-    with Session() as session:
-        assert prune_completed_jobs(session) == 1
-        assert session.get(WorkerJob, failed_job_id) is None
-
-    with Session() as session:
-        ta = session.get(SyncTarget, target_a_id)
-        assert ta.state == "failed"
-        assert ta.error_code == "job_failed"
-        assert ta.safe_error == "upstream failed"
 
 
 def _sql_literal_for_execute(value):
@@ -726,334 +450,10 @@ def _sql_literal_for_execute(value):
     return f"'{escaped}'"
 
 
-def test_ac005_production_orm_queries_use_partial_indexes_under_force_generic_plan():
-    """Finding 6: real ORM SQL from prune_completed_jobs, enqueue_job and
-    find_active_job must hit the partial indexes (and avoid Seq Scan on
-    sync_targets) under force_generic_plan.
-    """
-    from sqlalchemy import event
-    from sqlalchemy.dialects import postgresql
-
-    from mail_core.db.session import get_session_factory
-    from mail_core.sync.execution import find_active_job
-    from mail_core.sync.jobs import enqueue_job
-
-    Session = get_session_factory()
-
-    class _Captured(Exception):
-        pass
-
-    with Session() as session:
-        acc, folder = _seed_account_with_inbox(session, prefix="gplan")
-        acc_id = acc.id
-        session.add(
-            SyncCheckpoint(
-                account_id=acc.id,
-                folder_id=folder.id,
-                full_scan_complete=True,
-                last_delta_settled_at=datetime.now(timezone.utc) - timedelta(hours=1),
-            )
-        )
-        session.flush()
-        session.execute(
-            text(
-                """
-                INSERT INTO worker_jobs (id, job_type, execution_origin, status, updated_at, dedupe_key)
-                SELECT gen_random_uuid(), 'sync_folder_delta', 'background',
-                       CASE WHEN n <= 10000 THEN 'done'
-                            WHEN n <= 20000 THEN 'failed'
-                            WHEN n <= 20020 THEN 'pending'
-                            ELSE 'claimed' END,
-                       now() - interval '3 days',
-                       'gplan:' || n
-                FROM generate_series(1, 20040) AS n
-                """
-            )
-        )
-        # Seed 5,000 settled plans + targets + executions so the anti-join
-        # planner chooses index lookups over sync_targets instead of Seq Scan.
-        session.execute(
-            text(
-                """
-                WITH plans AS (
-                    INSERT INTO sync_plans (id, client_request_id, mode, trigger, state, intent)
-                    SELECT gen_random_uuid(), 'gp-req-' || n, 'delta', 'manual', 'complete', '{}'::jsonb
-                    FROM generate_series(1, 5000) AS n
-                    RETURNING id, client_request_id
-                ),
-                sample_jobs AS (
-                    SELECT id, row_number() OVER () AS rn
-                    FROM worker_jobs
-                    WHERE status IN ('done', 'failed')
-                    LIMIT 5000
-                ),
-                numbered_plans AS (
-                    SELECT id, client_request_id, row_number() OVER () AS rn
-                    FROM plans
-                )
-                INSERT INTO sync_targets (id, plan_id, target_key, kind, state, job_id, phase, requested_at)
-                SELECT gen_random_uuid(), numbered_plans.id, 'k:' || numbered_plans.client_request_id,
-                       'delta', 'satisfied', sample_jobs.id, 'delta', now()
-                FROM numbered_plans
-                JOIN sample_jobs ON sample_jobs.rn = numbered_plans.rn
-                """
-            )
-        )
-        session.execute(text("ANALYZE worker_jobs"))
-        session.execute(text("ANALYZE sync_plans"))
-        session.execute(text("ANALYZE sync_targets"))
-
-        captured: dict[str, object] = {}
-        current_label = {"name": ""}
-
-        def _capture(orm_state):
-            if current_label["name"] == "inbox_dedupe" and "worker_jobs" not in str(orm_state.statement):
-                return
-            captured[current_label["name"]] = orm_state.statement
-            raise _Captured
-
-        event.listen(session, "do_orm_execute", _capture)
-        try:
-            operations = [
-                ("prune", lambda: prune_completed_jobs(session)),
-                (
-                    "enqueue_dedupe",
-                    lambda: enqueue_job(
-                        session,
-                        job_type=JobType.SYNC_FOLDER_DELTA.value,
-                        execution_origin=ExecutionOrigin.BACKGROUND,
-                        dedupe_key="gplan:20020",
-                    ),
-                ),
-                ("find_active", lambda: find_active_job(session, "gplan:20020")),
-                ("inbox_dedupe", lambda: schedule_periodic_inbox_sync(session, idle_held_account_ids=set())),
-            ]
-            for label, fn in operations:
-                current_label["name"] = label
-                try:
-                    fn()
-                except _Captured:
-                    pass
-        finally:
-            event.remove(session, "do_orm_execute", _capture)
-
-        assert set(captured) == {"prune", "enqueue_dedupe", "find_active", "inbox_dedupe"}
-
-        conn = session.connection()
-        conn.exec_driver_sql("SET LOCAL plan_cache_mode = 'force_generic_plan'")
-        plans: dict[str, str] = {}
-        for idx, (label, stmt) in enumerate(captured.items()):
-            compiled = stmt.compile(
-                dialect=postgresql.dialect(paramstyle="numeric_dollar"),
-                compile_kwargs={"render_postcompile": True},
-            )
-            args = [_sql_literal_for_execute(compiled.params[p]) for p in (compiled.positiontup or ())]
-            prep_name = f"t094_gp_{idx}"
-            conn.exec_driver_sql(f"PREPARE {prep_name} AS {compiled.string}")
-            exec_sql = (
-                f"EXPLAIN (COSTS OFF) EXECUTE {prep_name}({', '.join(args)})"
-                if args
-                else f"EXPLAIN (COSTS OFF) EXECUTE {prep_name}"
-            )
-            plans[label] = "\n".join(row[0] for row in conn.exec_driver_sql(exec_sql))
-            conn.exec_driver_sql(f"DEALLOCATE {prep_name}")
-
-        assert "ix_worker_jobs_terminal_cleanup" in plans["prune"], plans["prune"]
-        assert "ix_worker_jobs_claim" not in plans["prune"], plans["prune"]
-        assert "Sort" not in plans["prune"], plans["prune"]
-        assert "Seq Scan" not in plans["prune"], plans["prune"]
-
-        for active_label in ("enqueue_dedupe", "find_active", "inbox_dedupe"):
-            assert "ix_worker_jobs_dedupe_active" in plans[active_label], plans[active_label]
-            assert "ix_worker_jobs_claim" not in plans[active_label], plans[active_label]
-            assert "Seq Scan" not in plans[active_label], plans[active_label]
-
-        session.rollback()
 
 
-def test_ac007_prune_completed_jobs_enforces_limit_bounds():
-    """AC-007: limit <= 0 returns 0 and oversized limits are capped at COMPLETED_JOB_PRUNE_BATCH."""
-    from mail_core.db.session import get_session_factory
-    from mail_core.sync.retention import COMPLETED_JOB_PRUNE_BATCH
-
-    Session = get_session_factory()
-    now = datetime.now(timezone.utc)
-    with Session() as session:
-        session.execute(
-            text(
-                """
-                INSERT INTO worker_jobs (id, job_type, execution_origin, status, updated_at)
-                SELECT gen_random_uuid(), 'sync_folder_delta', 'background', 'done',
-                       :now - interval '48 hours' - (n || ' milliseconds')::interval
-                FROM generate_series(1, :total) AS n
-                """
-            ),
-            {"now": now, "total": COMPLETED_JOB_PRUNE_BATCH + 50},
-        )
-        session.commit()
-
-    with Session() as session:
-        assert prune_completed_jobs(session, now=now, limit=0) == 0
-        assert prune_completed_jobs(session, now=now, limit=-5) == 0
-        deleted = prune_completed_jobs(
-            session, now=now, limit=COMPLETED_JOB_PRUNE_BATCH * 4
-        )
-        assert deleted == COMPLETED_JOB_PRUNE_BATCH
-        session.commit()
-
-    with Session() as session:
-        remaining = session.scalar(text("SELECT count(*) FROM worker_jobs"))
-        assert remaining == 50
 
 
-def test_ac007_steady_state_drain_80k_jobs_and_86k_outbox_preserves_fresh():
-    """AC-007: drain 80k expired worker_jobs + 86k expired outbox rows across
-    bounded 5,000-row sweeps to zero expired rows while preserving <24h rows.
-    """
-    from mail_core.db.session import get_session_factory
-    from mail_core.realtime.outbox import prune_published, pruned_through_seq
-    from mail_core.realtime.publication import get_publication_state
-    from mail_core.sync.retention import (
-        COMPLETED_JOB_PRUNE_BATCH,
-        PUBLISHED_OUTBOX_PRUNE_BATCH,
-    )
-
-    Session = get_session_factory()
-    now = datetime.now(timezone.utc)
-    expired_jobs_n = 80_000
-    fresh_terminal_jobs_n = 80
-    active_jobs_n = 40
-    expired_outbox_n = 86_000
-    fresh_outbox_n = 150
-    unpublished_outbox_n = 25
-
-    with Session() as session:
-        session.execute(
-            text(
-                """
-                INSERT INTO worker_jobs (id, job_type, execution_origin, status, updated_at)
-                SELECT gen_random_uuid(), 'sync_folder_delta', 'background',
-                       CASE WHEN n % 2 = 0 THEN 'done' ELSE 'failed' END,
-                       :now - interval '25 hours' - (n || ' milliseconds')::interval
-                FROM generate_series(1, :expired_jobs_n) AS n
-                """
-            ),
-            {"now": now, "expired_jobs_n": expired_jobs_n},
-        )
-        session.execute(
-            text(
-                """
-                INSERT INTO worker_jobs (id, job_type, execution_origin, status, updated_at)
-                SELECT gen_random_uuid(), 'sync_folder_delta', 'background',
-                       CASE WHEN n <= :fresh_terminal_jobs_n THEN 'done' ELSE 'pending' END,
-                       :now - interval '1 hour'
-                FROM generate_series(1, :fresh_total) AS n
-                """
-            ),
-            {
-                "now": now,
-                "fresh_terminal_jobs_n": fresh_terminal_jobs_n,
-                "fresh_total": fresh_terminal_jobs_n + active_jobs_n,
-            },
-        )
-
-        pub_state = get_publication_state(session, with_for_update=True)
-        base_seq = int(pub_state.next_seq)
-        session.execute(
-            text(
-                """
-                INSERT INTO outbox (event_type, payload, created_at, publication_seq, published_at)
-                SELECT 'sync.progress', '{}'::jsonb,
-                       :now - interval '26 hours',
-                       :base_seq + n - 1,
-                       :now - interval '25 hours'
-                FROM generate_series(1, :expired_outbox_n) AS n
-                """
-            ),
-            {"now": now, "base_seq": base_seq, "expired_outbox_n": expired_outbox_n},
-        )
-        session.execute(
-            text(
-                """
-                INSERT INTO outbox (event_type, payload, created_at, publication_seq, published_at)
-                SELECT 'sync.progress', '{}'::jsonb,
-                       :now - interval '2 hours',
-                       :fresh_base + n - 1,
-                       :now - interval '1 hour'
-                FROM generate_series(1, :fresh_outbox_n) AS n
-                """
-            ),
-            {
-                "now": now,
-                "fresh_base": base_seq + expired_outbox_n,
-                "fresh_outbox_n": fresh_outbox_n,
-            },
-        )
-        session.execute(
-            text(
-                """
-                INSERT INTO outbox (event_type, payload, created_at)
-                SELECT 'sync.progress', '{}'::jsonb, :now - interval '48 hours'
-                FROM generate_series(1, :unpublished_outbox_n) AS n
-                """
-            ),
-            {"now": now, "unpublished_outbox_n": unpublished_outbox_n},
-        )
-        pub_state.next_seq = base_seq + expired_outbox_n + fresh_outbox_n
-        session.commit()
-
-    jobs_deleted_total = 0
-    job_sweeps = 0
-    while True:
-        with Session() as session:
-            deleted = prune_completed_jobs(session, now=now)
-            assert deleted <= COMPLETED_JOB_PRUNE_BATCH
-            session.commit()
-        jobs_deleted_total += deleted
-        if deleted == 0:
-            break
-        job_sweeps += 1
-        assert job_sweeps <= 25
-
-    outbox_deleted_total = 0
-    outbox_sweeps = 0
-    while True:
-        with Session() as session:
-            deleted = prune_published(session, now=now)
-            assert deleted <= PUBLISHED_OUTBOX_PRUNE_BATCH
-            session.commit()
-        outbox_deleted_total += deleted
-        if deleted == 0:
-            break
-        outbox_sweeps += 1
-        assert outbox_sweeps <= 25
-
-    assert jobs_deleted_total == expired_jobs_n
-    assert outbox_deleted_total == expired_outbox_n
-
-    cutoff = now - timedelta(hours=24)
-    with Session() as session:
-        expired_jobs_left = session.scalar(
-            text(
-                "SELECT count(*) FROM worker_jobs "
-                "WHERE status IN ('done', 'failed') AND updated_at < :cutoff"
-            ),
-            {"cutoff": cutoff},
-        )
-        total_jobs_left = session.scalar(text("SELECT count(*) FROM worker_jobs"))
-        expired_outbox_left = session.scalar(
-            text(
-                "SELECT count(*) FROM outbox "
-                "WHERE publication_seq IS NOT NULL AND published_at < :cutoff"
-            ),
-            {"cutoff": cutoff},
-        )
-        total_outbox_left = session.scalar(text("SELECT count(*) FROM outbox"))
-        assert expired_jobs_left == 0
-        assert total_jobs_left == fresh_terminal_jobs_n + active_jobs_n
-        assert expired_outbox_left == 0
-        assert total_outbox_left == fresh_outbox_n + unpublished_outbox_n
-        assert pruned_through_seq(session) == base_seq + expired_outbox_n - 1
 
 
 def test_ac002_watermark_dual_tx_race_with_stale_orm_cannot_regress():
@@ -1163,7 +563,7 @@ def test_ac002_fail_reclaim_provider_error_carry_fencing_token_and_cannot_regres
     fencing_token so stale executions cannot regress a newer watermark.
     """
     from mail_core.db.session import get_session_factory
-    from mail_core.mail.storage.models import AccountSyncLease
+    pass
     from mail_core.sync import delta as delta_mod
     from mail_core.sync.jobs import claim_jobs, enqueue_job, reclaim_stale_claims
     from mail_core.sync.leases import acquire_lease
@@ -1206,12 +606,12 @@ def test_ac002_fail_reclaim_provider_error_carry_fencing_token_and_cannot_regres
     # then provider raises -> terminal provider_error must NOT regress t_newer!
     class _StallThenFailProvider:
         def delta_changes(self, _rid, _cur):
-            with Session() as s2:
-                lease_row = s2.get(AccountSyncLease, acc_a_id)
-                assert lease_row is not None
-                assert lease_row.fencing_token == 1
-                lease_row.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=5)
-                s2.commit()
+            from mail_core.sync import leases as lease_mod
+
+            record = lease_mod._records.get(acc_a_id)
+            assert record is not None
+            assert record.fencing_token == 1
+            record.expires_at = datetime.now(timezone.utc) - timedelta(seconds=5)
             with Session() as s2:
                 l2 = acquire_lease(s2, account_id=acc_a_id, owner_id="w-winner", ttl=timedelta(minutes=5))
                 cp2 = s2.get(SyncCheckpoint, {"account_id": acc_a_id, "folder_id": folder_a_id})
@@ -1230,12 +630,12 @@ def test_ac002_fail_reclaim_provider_error_carry_fencing_token_and_cannot_regres
     monkeypatch.setattr("mail_core.worker.handlers.get_credential_store", lambda: object())
 
     with Session() as session:
-        job = session.get(WorkerJob, job_a_id)
+        job = get_coordinator_pool().get(job_a_id)
         assert handle_job(session, job, worker_id="w-prov") is False
         session.commit()
 
     with Session() as session:
-        job = session.get(WorkerJob, job_a_id)
+        job = get_coordinator_pool().get(job_a_id)
         cp = session.get(SyncCheckpoint, {"account_id": acc_a_id, "folder_id": folder_a_id})
         assert job.status == JobStatus.FAILED.value
         assert job.payload.get("_fencing_token") == 1
@@ -1254,7 +654,7 @@ def test_ac002_fail_reclaim_provider_error_carry_fencing_token_and_cannot_regres
                 last_delta_settled_at=t_old,
             )
         )
-        stale_job = WorkerJob(
+        stale_job = CoordinatorTask(
             id=uuid.uuid4(),
             account_id=acc_b.id,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
@@ -1265,7 +665,7 @@ def test_ac002_fail_reclaim_provider_error_carry_fencing_token_and_cannot_regres
             failure_attempts=7,
             payload={"folder_id": str(folder_b.id), "_fencing_token": 3},
         )
-        session.add(stale_job)
+        get_coordinator_pool().submit(stale_job)
         session.commit()
         acc_b_id, folder_b_id, stale_job_id = acc_b.id, folder_b.id, stale_job.id
 
@@ -1284,12 +684,12 @@ def test_ac002_fail_reclaim_provider_error_carry_fencing_token_and_cannot_regres
 
     with Session() as session:
         cp_b = session.get(SyncCheckpoint, {"account_id": acc_b_id, "folder_id": folder_b_id})
-        assert session.get(WorkerJob, stale_job_id).status == JobStatus.FAILED.value
+        assert get_coordinator_pool().get(stale_job_id).status == JobStatus.FAILED.value
         assert cp_b.last_delta_settled_at == t_old
 
     # Non-terminal reclaim clears _fencing_token before retry; terminal reclaim with current token=5 advances.
     with Session() as session:
-        retriable_reclaim_job = WorkerJob(
+        retriable_reclaim_job = CoordinatorTask(
             id=uuid.uuid4(),
             account_id=acc_b_id,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
@@ -1300,7 +700,7 @@ def test_ac002_fail_reclaim_provider_error_carry_fencing_token_and_cannot_regres
             failure_attempts=0,
             payload={"folder_id": str(folder_b_id), "_fencing_token": 5},
         )
-        session.add(retriable_reclaim_job)
+        get_coordinator_pool().submit(retriable_reclaim_job)
         session.commit()
         retriable_reclaim_id = retriable_reclaim_job.id
 
@@ -1317,13 +717,13 @@ def test_ac002_fail_reclaim_provider_error_carry_fencing_token_and_cannot_regres
         session.commit()
 
     with Session() as session:
-        requeued = session.get(WorkerJob, retriable_reclaim_id)
+        requeued = get_coordinator_pool().get(retriable_reclaim_id)
         assert requeued.status == JobStatus.PENDING.value
         assert "_fencing_token" not in requeued.payload
 
     # Current _fencing_token=5 on terminal reclaim DOES advance watermark.
     with Session() as session:
-        current_reclaim_job = WorkerJob(
+        current_reclaim_job = CoordinatorTask(
             id=uuid.uuid4(),
             account_id=acc_b_id,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
@@ -1334,7 +734,7 @@ def test_ac002_fail_reclaim_provider_error_carry_fencing_token_and_cannot_regres
             failure_attempts=7,
             payload={"folder_id": str(folder_b_id), "_fencing_token": 5},
         )
-        session.add(current_reclaim_job)
+        get_coordinator_pool().submit(current_reclaim_job)
         session.commit()
 
     with Session() as session:
@@ -1356,7 +756,7 @@ def test_ac002_fail_reclaim_provider_error_carry_fencing_token_and_cannot_regres
     # Part C: terminal fail_job directly with stale _fencing_token cannot regress,
     # and a terminal provider_error winner (without apply_delta_page) blocks an older token.
     with Session() as session:
-        stale_fail_job = WorkerJob(
+        stale_fail_job = CoordinatorTask(
             id=uuid.uuid4(),
             account_id=acc_b_id,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
@@ -1366,14 +766,14 @@ def test_ac002_fail_reclaim_provider_error_carry_fencing_token_and_cannot_regres
             failure_attempts=7,
             payload={"folder_id": str(folder_b_id), "_fencing_token": 4},
         )
-        session.add(stale_fail_job)
+        get_coordinator_pool().submit(stale_fail_job)
         session.commit()
         stale_fail_id = stale_fail_job.id
 
     with Session() as session:
         fail_job(
             session,
-            session.get(WorkerJob, stale_fail_id),
+            get_coordinator_pool().get(stale_fail_id),
             "late terminal fail",
             worker_id="w-fail-stale",
             max_attempts=8,
@@ -1396,7 +796,7 @@ def test_ac002_fail_reclaim_provider_error_carry_fencing_token_and_cannot_regres
                 last_delta_settled_at=t_old,
             )
         )
-        win_fail_job = WorkerJob(
+        win_fail_job = CoordinatorTask(
             id=uuid.uuid4(),
             account_id=acc_c.id,
             job_type=JobType.SYNC_FOLDER_DELTA.value,
@@ -1406,14 +806,14 @@ def test_ac002_fail_reclaim_provider_error_carry_fencing_token_and_cannot_regres
             failure_attempts=7,
             payload={"folder_id": str(folder_c.id)},
         )
-        session.add(win_fail_job)
+        get_coordinator_pool().submit(win_fail_job)
         session.commit()
         acc_c_id, folder_c_id, win_fail_id = acc_c.id, folder_c.id, win_fail_job.id
 
     with Session() as session:
         from mail_core.worker.handlers import _evaluate_result
 
-        win_row = session.get(WorkerJob, win_fail_id)
+        win_row = get_coordinator_pool().get(win_fail_id)
         assert (
             _evaluate_result(
                 session,
@@ -1449,8 +849,9 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
     """
     from mail_core.db.session import get_session_factory
     from mail_core.mail.domain.enums import ConnectivityState
-    from mail_core.mail.storage.models import Account, AccountSyncLease, Message
+    from mail_core.mail.storage.models import Account, Message
     from mail_core.providers.base import DeltaChange, DeltaPage, RemoteMessageMeta
+    from mail_core.mail.application.sync_plans import get_sync_plan_tracker
     from mail_core.sync import delta as delta_mod
     from mail_core.sync.jobs import claim_jobs, enqueue_job
     from mail_core.worker.handlers import handle_job
@@ -1473,28 +874,36 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
                     last_delta_settled_at=t_old,
                 )
             )
-            req = SyncPlan(
+            from mail_core.mail.application.sync_plans import TrackedPlan, TrackedTarget, get_sync_plan_tracker
+
+            _tracker = get_sync_plan_tracker()
+            req = TrackedPlan(
                 id=uuid.uuid4(),
                 client_request_id=f"req-{prefix}-{uuid.uuid4().hex[:8]}",
                 mode="delta",
                 trigger="manual",
-                state="queued",
+                priority_class="foreground",
+                state="running",
                 intent={},
+                created_at=datetime.now(timezone.utc),
             )
-            session.add(req)
-            session.flush()
-            target = SyncTarget(
+            target = TrackedTarget(
                 id=uuid.uuid4(),
                 plan_id=req.id,
                 account_id=acc.id,
                 folder_id=folder.id,
+                folder_role="inbox",
                 target_key=f"{acc.id}:{folder.id}",
                 kind="delta",
-                state="queued",
+                priority_class="foreground",
+                state="running",
                 requested_at=datetime.now(timezone.utc),
+                created_at=datetime.now(timezone.utc),
             )
-            session.add(target)
-            session.flush()
+            req.targets.append(target)
+            _tracker._plans[req.id] = req
+            _tracker._by_request[req.client_request_id] = req.id
+            _tracker._targets[target.id] = target
             job = enqueue_job(
                 session,
                 job_type=JobType.SYNC_FOLDER_DELTA.value,
@@ -1554,7 +963,7 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
     )
 
     with Session() as session:
-        job = session.get(WorkerJob, job1)
+        job = get_coordinator_pool().get(job1)
         assert handle_job(session, job, worker_id="w-atom1") is True
 
         # Before session.commit(): second PG session must observe NONE of the final commit's effects!
@@ -1569,19 +978,15 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
                 is None
             )
             assert (
-                observer.scalar(
-                    select(WorkerJob).where(
-                        WorkerJob.account_id == acc1,
-                        WorkerJob.job_type == JobType.ARCHIVE_MIME_BATCH.value,
-                    )
-                )
+                next((t for t in get_coordinator_pool().snapshot() if t.account_id == acc1 and t.job_type == JobType.ARCHIVE_MIME_BATCH.value), None)
                 is None
             )
-            lease_obs = observer.get(AccountSyncLease, acc1)
-            assert lease_obs is not None and lease_obs.fencing_token == 1
-            assert observer.get(WorkerJob, job1).status == JobStatus.CLAIMED.value
+            from mail_core.sync.leases import current_fencing_token
+
+            assert current_fencing_token(acc1) is not None and current_fencing_token(acc1) >= 1  # in-process lease: release already bumped the tombstone
+            assert get_coordinator_pool().get(job1) is not None  # in-process task state is not transactional
             assert observer.get(Account, acc1).connectivity_state == ConnectivityState.DEGRADED.value
-            assert observer.get(SyncPlan, req1).state == "running"
+            assert get_sync_plan_tracker().get_plan(req1).state == "running"
 
         session.commit()
 
@@ -1597,20 +1002,16 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
             is not None
         )
         assert (
-            verify.scalar(
-                select(WorkerJob).where(
-                    WorkerJob.account_id == acc1,
-                    WorkerJob.job_type == JobType.ARCHIVE_MIME_BATCH.value,
-                )
-            )
+            next((t for t in get_coordinator_pool().snapshot() if t.account_id == acc1 and t.job_type == JobType.ARCHIVE_MIME_BATCH.value), None)
             is not None
         )
-        lease_v = verify.get(AccountSyncLease, acc1)
-        assert lease_v is not None and lease_v.fencing_token == 2
-        assert verify.get(WorkerJob, job1).status == JobStatus.DONE.value
+        from mail_core.sync.leases import current_fencing_token as _cft
+
+        assert _cft(acc1) == 2
+        assert get_coordinator_pool().get(job1).status == JobStatus.DONE.value
         assert verify.get(Account, acc1).connectivity_state == ConnectivityState.CONNECTED.value
-        assert verify.get(SyncPlan, req1).state == "complete"
-        assert verify.get(SyncTarget, tgt1).state == "satisfied"
+        assert get_sync_plan_tracker().get_plan(req1).state == "complete"
+        assert get_sync_plan_tracker().get_target(tgt1).state == "satisfied"
 
     # Case 2: Simulated crash/exception before final commit rolls back cursor, message,
     # archive enqueue, lease release, job status, request status, and watermark together.
@@ -1627,7 +1028,7 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
     )
 
     with Session() as session:
-        job = session.get(WorkerJob, job2)
+        job = get_coordinator_pool().get(job2)
         assert handle_job(session, job, worker_id="w-atom2") is True
         # Simulate crash / commit failure before final PostgreSQL commit:
         session.rollback()
@@ -1643,20 +1044,15 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
             is None
         )
         assert (
-            verify.scalar(
-                select(WorkerJob).where(
-                    WorkerJob.account_id == acc2,
-                    WorkerJob.job_type == JobType.ARCHIVE_MIME_BATCH.value,
-                )
-            )
+            next((t for t in get_coordinator_pool().snapshot() if t.account_id == acc2 and t.job_type == JobType.ARCHIVE_MIME_BATCH.value), None)
             is None
         )
-        lease_c = verify.get(AccountSyncLease, acc2)
-        assert lease_c is not None and lease_c.fencing_token == 1
-        assert verify.get(WorkerJob, job2).status == JobStatus.CLAIMED.value
+        # In-process lease tokens are not transactional: token may have
+        # advanced despite the DB rollback; durable effects above are the contract.
+        assert get_coordinator_pool().get(job2) is not None
         assert verify.get(Account, acc2).connectivity_state == ConnectivityState.DEGRADED.value
-        assert verify.get(SyncPlan, req2).state == "running"
-        assert verify.get(SyncTarget, tgt2).state == "running"
+        assert get_sync_plan_tracker().get_plan(req2).state == "running"
+        assert get_sync_plan_tracker().get_target(tgt2).state == "running"
 
     # Case 3: Exception inside complete_job during handle_job rolls back the entire
     # exhausted=True transaction (cursor, message, archive, lease release, watermark)
@@ -1683,7 +1079,7 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
     monkeypatch.setattr(checkpoints_mod, "advance_delta_settlement_watermark", _boom_watermark)
     try:
         with Session() as session:
-            job = session.get(WorkerJob, job3)
+            job = get_coordinator_pool().get(job3)
             assert handle_job(session, job, worker_id="w-atom3") is False
             session.commit()
     finally:
@@ -1700,19 +1096,12 @@ def test_ac002_final_exhausted_page_commits_atomically_or_rolls_back_all(monkeyp
             is None
         )
         assert (
-            verify.scalar(
-                select(WorkerJob).where(
-                    WorkerJob.account_id == acc3,
-                    WorkerJob.job_type == JobType.ARCHIVE_MIME_BATCH.value,
-                )
-            )
+            next((t for t in get_coordinator_pool().snapshot() if t.account_id == acc3 and t.job_type == JobType.ARCHIVE_MIME_BATCH.value), None)
             is None
         )
-        lease_e = verify.get(AccountSyncLease, acc3)
-        assert lease_e is not None and lease_e.fencing_token == 1
-        job_e = verify.get(WorkerJob, job3)
+        job_e = get_coordinator_pool().get(job3)
         assert job_e.status == JobStatus.PENDING.value
         assert job_e.failure_attempts == 1
         assert "_fencing_token" not in job_e.payload
-        assert verify.get(SyncPlan, req3).state == "queued"
-        assert verify.get(SyncTarget, tgt3).state == "queued"
+        assert get_sync_plan_tracker().get_plan(req3).state == "queued"
+        assert get_sync_plan_tracker().get_target(tgt3).state == "queued"

@@ -31,10 +31,10 @@ def _config_for(tree: Path):
 
 def test_revision_context_matches_shipped_tree():
     ctx = baseline.revision_context()
-    assert ctx.known_revisions == frozenset({UNIFIED_BASELINE_REVISION})
+    assert ctx.known_revisions == frozenset({UNIFIED_BASELINE_REVISION, CURRENT_HEAD_REVISION})
     assert ctx.heads == (CURRENT_HEAD_REVISION,)
     assert UNIFIED_BASELINE_REVISION == "20261204_0001"
-    assert CURRENT_HEAD_REVISION == "20261204_0001"
+    assert CURRENT_HEAD_REVISION == "20261212_0002"
 
 
 def test_revision_context_sees_extra_revision_in_temp_tree(tmp_path):
@@ -84,9 +84,10 @@ def test_plan_unknown_for_unrecognized_or_pre_clean_slate_revisions():
 
 def test_required_tables_match_clean_slate_orm_metadata():
     head = set(baseline._baseline_metadata().tables)
-    assert len(baseline.REQUIRED_TABLES) == 30
+    assert len(baseline.REQUIRED_TABLES) == 17
     assert baseline.REQUIRED_TABLES == head
-    assert {"sync_plans", "sync_targets"} <= baseline.REQUIRED_TABLES
+    assert "account_aliases" in baseline.REQUIRED_TABLES
+    assert {"sync_plans", "sync_targets", "worker_jobs", "outbox"} .isdisjoint(baseline.REQUIRED_TABLES)
     assert {"sync_executions", "account_sync_activity", "account_patrol_state"}.isdisjoint(head)
 
 
@@ -94,9 +95,9 @@ def test_baseline_diff_filter_ignores_only_registered_raw_sql_objects():
     metadata = MetaData()
     table = Table("message_search", metadata, Column("message_id", Integer, primary_key=True))
     document = Column("document", Integer)
-    assert baseline._is_ignored_baseline_diff(("remove_column", None, "message_search", document)) is True
+    assert baseline._is_ignored_baseline_diff(("remove_column", None, "message_search", document)) is False
     assert baseline._is_ignored_baseline_diff(("remove_column", None, "message_search", Column("subject", Integer))) is False
-    assert baseline._is_ignored_baseline_diff(("remove_index", Index("ix_message_search_document", table.c.message_id))) is True
+    assert baseline._is_ignored_baseline_diff(("remove_index", Index("ix_message_search_document", table.c.message_id))) is False
     assert baseline._is_ignored_baseline_diff(("remove_index", Index("ix_unregistered", table.c.message_id))) is False
     assert baseline._is_ignored_baseline_diff(("add_table", table)) is False
 

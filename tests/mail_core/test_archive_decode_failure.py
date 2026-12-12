@@ -18,16 +18,7 @@ from mail_core.db.session import get_session_factory
 from mail_core.mail.application.queries import get_message_detail
 from mail_core.mail.domain.enums import ArchiveState
 from mail_core.security.credentials import DictCredentialStore, set_credential_store
-from mail_core.mail.storage.models import (
-    Account,
-    Attachment,
-    Folder,
-    Message,
-    MessageArchiveState,
-    MessageBlob,
-    MessageBlobLink,
-    MessageBody,
-)
+from mail_core.mail.storage.models import Account, Attachment, Folder, Message, MessageBlob, MessageBody
 from mail_core.providers.base import RemoteFolder, RemoteMessageMeta
 from mail_core.providers.stub_memory import MemoryProvider
 from tests.mail_core.conftest import TEST_API_KEY
@@ -128,9 +119,8 @@ def test_archive_batch_body_decode_failure_and_batch_isolation(caplog):
             session.add_all([m1, m2])
             session.flush()
 
-            s1 = MessageArchiveState(message_id=m1.id, state=ArchiveState.ARCHIVE_PENDING.value)
-            s2 = MessageArchiveState(message_id=m2.id, state=ArchiveState.ARCHIVE_PENDING.value)
-            session.add_all([s1, s2])
+            m1.archive_state = ArchiveState.ARCHIVE_PENDING.value
+            m2.archive_state = ArchiveState.ARCHIVE_PENDING.value
             session.commit()
             mid_corrupt = m1.id
             mid_valid = m2.id
@@ -148,12 +138,11 @@ def test_archive_batch_body_decode_failure_and_batch_isolation(caplog):
 
         with Session() as session:
             # 1. Corrupt message checks (AC-003, AC-004)
-            st_corrupt = session.get(MessageArchiveState, mid_corrupt)
-            assert st_corrupt.state == ArchiveState.ARCHIVE_COMPLETE.value
+            st_corrupt = session.get(Message, mid_corrupt)
+            assert st_corrupt.archive_state == ArchiveState.ARCHIVE_COMPLETE.value
 
-            link_corrupt = session.get(MessageBlobLink, mid_corrupt)
-            assert link_corrupt is not None
-            blob_corrupt = session.get(MessageBlob, link_corrupt.blob_id)
+            assert st_corrupt.raw_blob_id is not None
+            blob_corrupt = session.get(MessageBlob, st_corrupt.raw_blob_id)
             assert blob_corrupt is not None
             # Raw MIME is preserved intact
             assert store.get(blob_corrupt.content_sha256) == raw_corrupt_body
@@ -165,8 +154,8 @@ def test_archive_batch_body_decode_failure_and_batch_isolation(caplog):
             # t048 已修复：原 t026 断言正文清空为 None 的旧语义（assert body_corrupt.text_plain is None）已由 t048 AC-001 保留可读正文替代，移除旧断言
 
             # 2. Valid message in the same batch was NOT blocked (AC-004)
-            st_valid = session.get(MessageArchiveState, mid_valid)
-            assert st_valid.state == ArchiveState.ARCHIVE_COMPLETE.value
+            st_valid = session.get(Message, mid_valid)
+            assert st_valid.archive_state == ArchiveState.ARCHIVE_COMPLETE.value
 
             body_valid = session.get(MessageBody, mid_valid)
             assert body_valid is not None
@@ -273,9 +262,9 @@ def test_archive_batch_header_and_attachment_failures(caplog):
             session.add_all([m_hdr, m_att])
             session.flush()
 
-            s_hdr = MessageArchiveState(message_id=m_hdr.id, state=ArchiveState.ARCHIVE_PENDING.value)
-            s_att = MessageArchiveState(message_id=m_att.id, state=ArchiveState.ARCHIVE_PENDING.value)
-            session.add_all([s_hdr, s_att])
+            m_hdr.archive_state = ArchiveState.ARCHIVE_PENDING.value
+            m_att.archive_state = ArchiveState.ARCHIVE_PENDING.value
+            session.flush()
             session.commit()
             mid_hdr = m_hdr.id
             mid_att = m_att.id
@@ -397,12 +386,7 @@ def test_wecom_qp_unescaped_defect_retains_readable_html_and_sets_parse_error():
             session.add(msg)
             session.flush()
             session.add(MessageLocation(message_id=mid, folder_id=folder.id))
-            session.add(MessageArchiveState(
-                message_id=mid,
-                state=ArchiveState.ARCHIVE_PENDING.value,
-                priority=10,
-                retry_count=0,
-            ))
+            msg.archive_state = ArchiveState.ARCHIVE_PENDING.value
             session.commit()
 
         raw_mime = (

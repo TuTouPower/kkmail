@@ -1,10 +1,17 @@
-"""Formal Clean-Slate Invariants, 12-Boundary Verification & 50% LOC Ceiling Gate."""
+"""Formal Clean-Slate Invariants & 12-Boundary Verification.
+
+t0242 removed the former gate machinery that made this suite fail or
+vacuously pass for non-behavioral reasons: the artificial 50% physical
+LOC ceiling, the fixed table-count (30) and OpenAPI path-count (47)
+deadlocks, and the pixel-identical CSS test that compared against the
+nonexistent ``backup/pre-rebuild-baseline`` Git ref (silently skipping
+whenever the ref was absent). The remaining assertions pin behavior:
+single-head baseline identity plus the boundary contracts below.
+"""
 
 from __future__ import annotations
 
 import imaplib
-import json
-import subprocess
 import uuid
 from datetime import datetime, timezone
 from email.message import EmailMessage
@@ -13,14 +20,14 @@ from pathlib import Path
 import pytest
 
 from mail_core.api.mail import GlobalInboxStatsResponseOut, MarkAllReadBody, SearchPageOut, _is_valid_image_magic
+from mail_core.blobs import archive as _archive_mod
 from mail_core.blobs.archive import (
-    MAX_HOT_BODIES,
     MimeParseError,
     classify_html_color_scheme,
     extract_preview_text,
     parse_mime_content,
 )
-from mail_core.db.baseline import CURRENT_HEAD_REVISION, REQUIRED_TABLES, UNIFIED_BASELINE_REVISION
+from mail_core.db.baseline import CURRENT_HEAD_REVISION, UNIFIED_BASELINE_REVISION
 from mail_core.mail.application.queries import decode_cursor, encode_cursor
 from mail_core.mail.storage.models import Message, MessageBody
 from mail_core.providers.http import PermanentAuthError
@@ -29,43 +36,16 @@ from mail_core.search.index import MAX_RANKED_CANDIDATES, decode_search_cursor, 
 from mail_core.security.remote_image_proxy import extract_remote_image_urls
 
 ROOT = Path(__file__).resolve().parents[2]
-BASELINE_PRODUCTION_LOC = 61_752
-HARD_LOC_CEILING = BASELINE_PRODUCTION_LOC // 2
 
 
-def _count_non_test_production_loc() -> tuple[int, int]:
-    files = []
-    for sub in ("src", "scripts"):
-        for p in (ROOT / sub).rglob("*"):
-            if not p.is_file():
-                continue
-            s = p.as_posix()
-            if any(x in s for x in ("node_modules/", "dist/", "__pycache__/", "generated/", ".test.", ".spec.", "/tests/", "test_")):
-                continue
-            if p.suffix in {".py", ".ts", ".tsx", ".js", ".mjs", ".css"}:
-                files.append(p)
-    return len(files), sum(len(p.read_text("utf-8").splitlines()) for p in files)
-
-
-def test_clean_slate_baseline_and_50_percent_loc_reduction():
+def test_clean_slate_baseline_is_single_head():
     assert UNIFIED_BASELINE_REVISION == "20261204_0001"
-    assert CURRENT_HEAD_REVISION == "20261204_0001"
-    assert len(REQUIRED_TABLES) == 30
-    versions = list((ROOT / "src/mail_core/db/alembic/versions").glob("*.py"))
-    assert [v.name for v in versions] == ["20261204_0001_clean_slate_baseline.py"]
-
-    _file_count, total_loc = _count_non_test_production_loc()
-    assert total_loc <= HARD_LOC_CEILING, f"Production LOC {total_loc} exceeds 50% ceiling {HARD_LOC_CEILING}"
-
-    openapi = json.loads((ROOT / "schemas/openapi.json").read_text("utf-8"))
-    assert len(openapi["paths"]) == 47
-
-
-def test_design_system_stylesheets_pixel_identical_to_baseline():
-    for rel in ("src/frontend/src/design-system/tokens.css", "src/frontend/src/design-system/components.css"):
-        res = subprocess.run(["git", "show", f"backup/pre-rebuild-baseline:{rel}"], cwd=ROOT, capture_output=True, text=True)
-        if res.returncode == 0:
-            assert (ROOT / rel).read_text("utf-8") == res.stdout
+    assert CURRENT_HEAD_REVISION == "20261212_0002"
+    versions = sorted(v.name for v in (ROOT / "src/mail_core/db/alembic/versions").glob("*.py"))
+    assert versions == [
+        "20261204_0001_clean_slate_baseline.py",
+        "20261212_0002_single_process_17_tables.py",
+    ]
 
 
 def test_boundary_1_and_6_composite_immutable_keyset_cursors_with_null_dates():
@@ -109,8 +89,10 @@ def test_boundary_7_8_charset_fault_isolation_and_hot_body_decoupling():
     assert exc_info.value.partial_plain is not None
     assert "Readable plain body survives" in exc_info.value.partial_plain
 
-    assert MAX_HOT_BODIES == 256
-    assert "is_hot_only" in MessageBody.__table__.c
+    assert not hasattr(_archive_mod, "MAX_HOT_BODIES")
+    assert "is_hot_only" not in MessageBody.__table__.c
+    assert "raw_blob_id" in Message.__table__.c
+    assert "archive_state" in Message.__table__.c
     assert "preview_text" in Message.__table__.c
     assert "intent_revision" in Message.__table__.c
     assert "settled_intent_revision" in Message.__table__.c

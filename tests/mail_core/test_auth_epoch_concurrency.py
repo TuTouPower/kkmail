@@ -69,22 +69,22 @@ class _NotifyGate:
         self.release = threading.Event()
         self._count = 0
         self._lock = threading.Lock()
-        from mail_core.realtime.notify import try_notify_session_revocation as real_notify
+        # t0243: no NOTIFY gate exists; park the first caller at the local
+        # SSE-stream close that follows each committed epoch increment.
+        import mail_core.security.auth as auth_mod
 
-        self._real = real_notify
+        self._real = auth_mod._close_local_session_streams
 
-        def gated(session, epoch):
+        def gated(current_epoch=None, **_kwargs):
             with self._lock:
                 self._count += 1
                 first = self._count == 1
             if first:
                 self.entered.set()
                 assert self.release.wait(timeout=30), "test gate timed out"
-            return self._real(session, epoch)
+            return self._real(current_epoch=current_epoch)
 
-        monkeypatch.setattr(
-            "mail_core.realtime.notify.try_notify_session_revocation", gated
-        )
+        monkeypatch.setattr(auth_mod, "_close_local_session_streams", gated)
 
 
 def _run_interleaved(monkeypatch, first, second):

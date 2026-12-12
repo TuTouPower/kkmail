@@ -21,9 +21,10 @@ from unittest.mock import patch
 
 import pytest
 
+from mail_core.sync.coordinator import CoordinatorTask, get_coordinator_pool
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import JobStatus, JobType, RemoteOperationStatus
-from mail_core.mail.storage.models import Account, RemoteOperation, WorkerJob
+from mail_core.mail.storage.models import Account, RemoteOperation
 from mail_core.providers.connection_slots import ProviderCapacityUnavailable
 from mail_core.sync import remote_push as remote_push_mod
 
@@ -52,8 +53,7 @@ def test_capacity_deferral_rounds_do_not_consume_attempts():
                 credential_ref="ref", config={}, sync_enabled=True,
             )
         )
-        session.add(
-            WorkerJob(
+        get_coordinator_pool().submit(CoordinatorTask(
                 id=uuid.uuid4(),
                 job_type=JobType.REMOTE_OPERATION_PUSH.value,
                 account_id=account_id, payload={}, status=JobStatus.CLAIMED.value,

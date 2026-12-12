@@ -40,7 +40,6 @@ python -m mail_core --data-dir ./.kkmail-data
 |`MAIL_CORE_PUBLIC_ORIGIN`, `MAIL_CORE_ALLOW_LOOPBACK_OAUTH_ORIGIN`|Microsoft Web OAuth Origin 与本地测试 Loopback HTTP 许可；默认关闭。|
 |`MAIL_CORE_ALLOW_PRIVATE_HOSTS`|允许出站目标使用私有/回环地址；默认关闭。|
 |`MAIL_CORE_PROXY_ALLOW_CIDRS`,`MAIL_CORE_OUTBOUND_PROXY`,`MAIL_CORE_NO_PROXY`|出站网关的 CIDR 放行列表与代理覆盖；标准 `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`/`NO_PROXY` 作为回落。|
-|`KKMAIL_SIDECAR`, `KKMAIL_INSTANCE_TOKEN`|仅限桌面端运行标记与 `/health` 握手令牌；Web 部署请勿配置。|
 |`KKMAIL_FRONTEND_DIST`|同源托管挂载在 `/` 的前端 SPA 产物目录。|
 |`MAIL_CORE_BLOB_KEY_V1`, `MAIL_CORE_BLOB_KEYS`, `MAIL_CORE_BLOB_KEY_VERSION`, `MAIL_CORE_BLOB_ACTIVE_VERSION`|Blob 与凭据密文密钥环。提供单个 base64 32 字节密钥或版本映射 JSON；活跃版本默认为已配置的最高版本。|
 |`MAIL_CORE_BLOB_ROOT`, `MAIL_CORE_BLOB_SOFT_BYTES`, `MAIL_CORE_BLOB_HARD_BYTES`|Blob 存储根路径与软/硬配额上限。使用 `--data-dir` 时自动设为 `<data-dir>/blobs`；不使用 `--data-dir` 时须显式配置该目录路径。|
@@ -67,7 +66,7 @@ python -m mail_core --data-dir ./.kkmail-data
 |`worker/`|后台任务轮询循环与执行处理器。|
 |`blobs/`|KKMS 流式 AEAD 加密存储、归档调度器、GC 垃圾回收与密钥轮换。|
 |`backup/`|KKBK 备份包打包与恢复引擎。|
-|`realtime/`|Outbox 分发器与 PostgreSQL LISTEN/NOTIFY 监听。|
+|`realtime/`|进程内事件总线/SSE 分发（提交后广播、环形回放）。|
 |`security/`|鉴权认证、脱敏与登录失败速率限制。|
 |`runtime/`|`--data-dir` 密钥与运行环境自举。|
 

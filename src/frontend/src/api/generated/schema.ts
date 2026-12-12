@@ -351,23 +351,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/mail/folders/{folder_id}/stats": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Api One Folder Stats */
-        get: operations["api_one_folder_stats_api_mail_folders__folder_id__stats_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/mail/inbox": {
         parameters: {
             query?: never;
@@ -623,23 +606,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/mail/sync/activity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Api Report Sync Activity */
-        post: operations["api_report_sync_activity_api_mail_sync_activity_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/mail/sync/intents": {
         parameters: {
             query?: never;
@@ -651,23 +617,6 @@ export interface paths {
         put?: never;
         /** Api Create Sync Intent */
         post: operations["api_create_sync_intent_api_mail_sync_intents_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/mail/sync/plans": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Api List Sync Plans */
-        get: operations["api_list_sync_plans_api_mail_sync_plans_get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -761,26 +710,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/system/health": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * System Health
-         * @description Lightweight operational and business health metrics.
-         */
-        get: operations["system_health_api_system_health_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/health": {
         parameters: {
             query?: never;
@@ -807,7 +736,7 @@ export interface paths {
         };
         /**
          * Ready
-         * @description Readiness: DB reachable, schema at code head, outbox listener running, worker active.
+         * @description Readiness: DB reachable, schema at code head, in-process coordinator running.
          */
         get: operations["ready_ready_get"];
         put?: never;
@@ -977,11 +906,6 @@ export interface components {
             /** Total */
             total: number;
         };
-        /** ActivityIn */
-        ActivityIn: {
-            /** Account Ids */
-            account_ids?: string[];
-        };
         /** AttachmentOut */
         AttachmentOut: {
             /** Contenttype */
@@ -1017,17 +941,6 @@ export interface components {
         FlagBody: {
             /** Is Flagged */
             is_flagged: boolean;
-        };
-        /** FolderStatsOut */
-        FolderStatsOut: {
-            /** Folder Id */
-            folder_id: string;
-            /** Total Count */
-            total_count: number;
-            /** Unread Count */
-            unread_count: number | null;
-            /** Updated At */
-            updated_at?: string | null;
         };
         /** GlobalInboxStatsResponseOut */
         GlobalInboxStatsResponseOut: {
@@ -1389,9 +1302,9 @@ export interface components {
             redirect_uri?: string | null;
             /**
              * Runtime Mode
-             * @enum {string}
+             * @constant
              */
-            runtime_mode: "desktop" | "web";
+            runtime_mode: "web";
         };
         /** OAuthStartIn */
         OAuthStartIn: {
@@ -1514,8 +1427,8 @@ export interface components {
         };
         /** ReadyOut */
         ReadyOut: {
-            /** Listener */
-            listener?: boolean | null;
+            /** Coordinator */
+            coordinator?: boolean | null;
             /** Reason */
             reason?: string | null;
             /** Schema Head */
@@ -1524,8 +1437,6 @@ export interface components {
             schema_revision?: string | null;
             /** Status */
             status: string;
-            /** Worker */
-            worker?: boolean | null;
         };
         /** RemoteImageMappingOut */
         RemoteImageMappingOut: {
@@ -2588,37 +2499,6 @@ export interface operations {
             };
         };
     };
-    api_one_folder_stats_api_mail_folders__folder_id__stats_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                folder_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FolderStatsOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     api_unified_inbox_api_mail_inbox_get: {
         parameters: {
             query?: {
@@ -3166,37 +3046,6 @@ export interface operations {
             };
         };
     };
-    api_report_sync_activity_api_mail_sync_activity_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ActivityIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     api_create_sync_intent_api_mail_sync_intents_post: {
         parameters: {
             query?: never;
@@ -3217,38 +3066,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SyncPlanOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    api_list_sync_plans_api_mail_sync_plans_get: {
-        parameters: {
-            query?: {
-                open_only?: boolean;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SyncPlanOut"][];
                 };
             };
             /** @description Validation Error */
@@ -3458,26 +3275,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    system_health_api_system_health_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
         };

@@ -4,8 +4,8 @@
 Run inside the application-uid container for a Docker blob volume, or on the
 host for a host-owned backup directory:
 
-  docker compose -f docker-compose.mail-core.yml --profile distributed \\
-    run --rm --no-deps --entrypoint python3 api \\
+  docker compose -f docker-compose.embedded.yml \\
+    run --rm --no-deps --entrypoint python3 app \\
     -m mail_core.blobs.permissions /var/lib/kkmail/blobs
 
   .venv/bin/python scripts/normalize_mail_core_permissions.py .scratch/deploy_backup_...

@@ -495,7 +495,7 @@ it('t116 AC-002: removes redundant account dialog notices/subtitles (#29-#31, #3
     const url = String(input)
     if (url.includes('/api/auth/me')) return new Response(JSON.stringify({ csrf_token: 'csrf' }), { headers: { 'content-type': 'application/json' } })
     if (url.includes('/oauth/active')) return new Response(JSON.stringify({ flow: null }), { headers: { 'content-type': 'application/json' } })
-    if (url.includes('/oauth/metadata')) return new Response(JSON.stringify({ provider: 'microsoft', runtime_mode: 'desktop', default_client_type: 'public', redirect_uri: `${devUrl}/cb`, callback_path: '/api/accounts/oauth/callback/microsoft', origin_configured: true }), { headers: { 'content-type': 'application/json' } })
+    if (url.includes('/oauth/metadata')) return new Response(JSON.stringify({ provider: 'microsoft', runtime_mode: 'web', default_client_type: 'confidential', redirect_uri: `${devUrl}/cb`, callback_path: '/api/accounts/oauth/callback/microsoft', origin_configured: true }), { headers: { 'content-type': 'application/json' } })
     if (url.endsWith('/oauth/start')) return new Response(JSON.stringify({ flow_id: 'dev-1', provider: 'microsoft', intent: 'reauthorize', method: 'device_code', tenant: 'common', status: 'pending', auth_url: devUrl, client_type: 'public', redirect_uri: '', user_code: 'CODE-1234', verification_uri: devUrl, expires_at: Date.now() / 1000 + 600 }), { headers: { 'content-type': 'application/json' } })
     if (url.endsWith('/poll')) return new Response(JSON.stringify({ detail: '设备码轮询间隔尚未到达，请稍后重试。' }), { status: 429, headers: { 'content-type': 'application/json', 'Retry-After': '5' } })
     return new Response(JSON.stringify({}), { headers: { 'content-type': 'application/json' } })

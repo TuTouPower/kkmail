@@ -222,12 +222,30 @@ test.describe('全栈端到端真实测试 (Full Stack E2E)', () => {
     await expect(inboxBadgePage1).toBeVisible({ timeout: 10000 })
     await expect(inboxBadgePage2).toBeVisible({ timeout: 10000 })
 
-    const initialCountText = await inboxBadgePage1.textContent()
-    const initialCount = parseInt(initialCountText?.trim() || '0', 10)
+    // NumberFlow badge text mixes every glyph of the rolling strip; read
+    // the settled count from the stats API instead.
+    const statsRes = await page1.request.get('/api/mail/stats')
+    expect(statsRes.status()).toBe(200)
+    const initialCount = ((await statsRes.json()) as { total_unread?: number }).total_unread ?? 0
     expect(initialCount, '初始未读计数必须大于0').toBeGreaterThan(0)
-    await expect(inboxBadgePage2).toHaveText(String(initialCount), { timeout: 10000 })
-    await expect(page1.locator('.list-count')).toContainText(`${initialCount} 封未读`, { timeout: 10000 })
-    await expect(page2.locator('.list-count')).toContainText(`${initialCount} 封未读`, { timeout: 10000 })
+    const ariaValue = async (scope: import('@playwright/test').Locator): Promise<number> => {
+      const label = await scope.locator('[aria-label]').first().getAttribute('aria-label')
+      const parsed = label ? parseInt(label, 10) : NaN
+      return Number.isFinite(parsed) ? parsed : -1
+    }
+    // .list-count renders two RollingNumbers (MessageList.tsx): total
+    // first, unread second. The unread value is the second [aria-label]
+    // descendant — the first one is the total count, not the unread count.
+    const listUnreadValue = async (page: import('@playwright/test').Page): Promise<number> => {
+      const labels = page.locator('.list-count [aria-label]')
+      if ((await labels.count()) < 2) return -1
+      const label = await labels.nth(1).getAttribute('aria-label')
+      const parsed = label ? parseInt(label, 10) : NaN
+      return Number.isFinite(parsed) ? parsed : -1
+    }
+    await expect.poll(() => ariaValue(inboxBadgePage2), { timeout: 10000 }).toBe(initialCount)
+    await expect.poll(() => listUnreadValue(page1), { timeout: 10000 }).toBe(initialCount)
+    await expect.poll(() => listUnreadValue(page2), { timeout: 10000 }).toBe(initialCount)
 
     const assertUnreadConvergence = async (
       page: import('@playwright/test').Page,
@@ -235,12 +253,13 @@ test.describe('全栈端到端真实测试 (Full Stack E2E)', () => {
       expected: number,
       timeout = 15000,
     ) => {
+      await page.bringToFront()
       if (expected > 0) {
-        await expect(badge).toHaveText(String(expected), { timeout })
+        await expect.poll(() => ariaValue(badge), { timeout }).toBe(expected)
       } else {
         await expect(badge).toHaveCount(0, { timeout })
       }
-      await expect(page.locator('.list-count')).toContainText(`${expected} 封未读`, { timeout })
+      await expect.poll(() => listUnreadValue(page), { timeout }).toBe(expected)
     }
 
     // page1 点击该邮件触发标读

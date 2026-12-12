@@ -46,7 +46,7 @@ def get_dir_size_bytes(directory: Path) -> int:
 def generate_benchmark_data(session: Session, blob_root: Path, *, seed: int=42, count: int=1000) -> dict:
     from mail_core.blobs.store import BlobStore
     from mail_core.mail.storage.folder_stats import recompute_folder_stats
-    from mail_core.mail.storage.models import Account, Attachment, Folder, Message, MessageBlob, MessageBlobLink, MessageBody, MessageLocation
+    from mail_core.mail.storage.models import Account, Attachment, Folder, Message, MessageBlob, MessageBody, MessageLocation
     from mail_core.search.index import upsert_message_search
     store = BlobStore(blob_root)
     base_time = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
@@ -77,7 +77,7 @@ def generate_benchmark_data(session: Session, blob_root: Path, *, seed: int=42, 
         session.flush()
         session.add(MessageLocation(id=uuid.uuid5(uuid.NAMESPACE_URL, f'loc-{seed}-{i}'), message_id=mid, folder_id=inbox.id, uid=i + 1))
         session.add(MessageBody(message_id=mid, text_plain=body_text, text_html=f'<p>{body_text}</p>', color_scheme_hint='light'))
-        session.add(MessageBlobLink(message_id=mid, blob_id=shared_mb.id))
+        msg.raw_blob_id = shared_mb.id
         if i % 5 == 0:
             att = Attachment(id=uuid.uuid5(uuid.NAMESPACE_URL, f'att-{seed}-{i}'), message_id=mid, blob_id=shared_mb.id, filename=f'附件_{i}.dat', content_type='application/octet-stream', size_bytes=len(sample_blob_payload), part_id='1')
             session.add(att)

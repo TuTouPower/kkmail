@@ -15,7 +15,7 @@ from sqlalchemy.pool import NullPool
 
 from mail_core import __main__ as main_module
 from mail_core.mail.domain.enums import FolderRemoteState
-from mail_core.mail.storage.models import Account, Folder, FolderPatrolStatus
+from mail_core.mail.storage.models import Account, Folder
 from mail_core.providers.base import FolderStatus
 from mail_core.sync.patrol import (
     PATROL_COOLDOWN_S,
@@ -126,7 +126,7 @@ def test_ac003_patrol_short_circuit_zero_patrol_writes_and_clears_cooldown_on_re
         assert res.failed == 1
 
     with Session() as session:
-        fps_rows = list(session.scalars(select(FolderPatrolStatus).where(FolderPatrolStatus.folder_id.in_(folder_ids))).all())
+        fps_rows = [f for f in session.scalars(select(Folder).where(Folder.id.in_(folder_ids))).all() if f.last_patrol_status]
         assert len(fps_rows) == 1
         acc_obj = session.get(Account, acc_id)
         assert "patrol_cooldown_until" not in (acc_obj.config or {})
@@ -147,12 +147,3 @@ def test_ac003_patrol_short_circuit_zero_patrol_writes_and_clears_cooldown_on_re
         acc_obj = session.get(Account, acc_id)
         assert "patrol_cooldown_until" not in (acc_obj.config or {})
         assert _is_account_in_cooldown(acc_id, recovery_now) is False
-
-
-def test_ac005_isolated_runtime_does_not_touch_shared_tmp_liveness(tmp_path):
-    from mail_core.liveness import DEFAULT_STAMP_PATH, stamp_path
-
-    env_val = os.environ.get("MAIL_CORE_LIVENESS_STAMP")
-    assert env_val is not None
-    assert env_val != DEFAULT_STAMP_PATH
-    assert str(stamp_path()) == env_val

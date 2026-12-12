@@ -9,12 +9,13 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
+from mail_core.sync.coordinator import get_coordinator_pool
 from mail_core.accounts import create_account
 from mail_core.blobs.archive import run_archive_batch
 from mail_core.db.session import get_session_factory
 from mail_core.mail.application.remote_ops import enqueue_remote_operation
 from mail_core.mail.domain.enums import ArchiveState, JobStatus, JobType, RemoteOperationStatus
-from mail_core.mail.storage import Account, AccountSyncLease, Folder, Message, MessageArchiveState, RemoteOperation, WorkerJob
+from mail_core.mail.storage import Account, Folder, Message, RemoteOperation
 from mail_core.providers.base import RemoteFolder, RemoteMessageMeta
 from mail_core.providers.http import CursorInvalidError, ProviderHttpError, RateLimitedError
 from mail_core.providers.stub_memory import MemoryProvider
@@ -26,6 +27,16 @@ import mail_core.sync.engine as engine_mod
 import mail_core.sync.remote_push as push_mod
 from mail_core.sync.engine import sync_account_folders
 from mail_core.worker.handlers import handle_job
+
+
+def _lease_record(account_id):
+    from types import SimpleNamespace
+
+    from mail_core.sync import leases as _lm
+
+    rec = _lm._records.get(account_id)
+    return SimpleNamespace(lease_expires_at=rec.expires_at) if rec is not None else None
+
 
 _requires_db = pytest.mark.skipif(
     not os.environ.get("MAIL_CORE_DATABASE_URL"),
@@ -131,9 +142,7 @@ def test_a27_sync_folder_delta_sanitizes_errors(monkeypatch):
         # No job may leak the provider's sensitive text.
         with Session() as session:
             jobs = list(
-                session.scalars(
-                    select(WorkerJob).where(WorkerJob.account_id == account_id)
-                )
+                [t for t in get_coordinator_pool().snapshot() if t.account_id == account_id]
             )
             assert jobs
             assert all("LEAKED" not in str(j.payload) for j in jobs)
@@ -249,8 +258,8 @@ def test_a28_worker_handler_rate_limited_single_job(monkeypatch):
 
         # Clear any prior background jobs from metadata sync
         with Session() as session:
-            for j in session.scalars(select(WorkerJob).where(WorkerJob.account_id == account_id)).all():
-                session.delete(j)
+            for j in [t for t in get_coordinator_pool().snapshot() if t.account_id == account_id]:
+                get_coordinator_pool().remove(j)
             session.commit()
 
         # Enqueue a delta job
@@ -276,23 +285,19 @@ def test_a28_worker_handler_rate_limited_single_job(monkeypatch):
         provider.delta_changes = rate_limited  # type: ignore[method-assign]
 
         with Session() as session:
-            job = session.get(WorkerJob, job_id)
+            job = get_coordinator_pool().get(job_id)
             res = handle_job(session, job, worker_id="test-worker")
             session.commit()
             assert res is True
 
         with Session() as session:
             # The original job must be marked DONE (not rescheduled with short backoff)
-            orig = session.get(WorkerJob, job_id)
+            orig = get_coordinator_pool().get(job_id)
             assert orig.status == JobStatus.DONE.value
 
             # Exactly one successor job exists, with run_after >= now + 120s
             pending = list(
-                session.scalars(
-                    select(WorkerJob)
-                    .where(WorkerJob.account_id == account_id)
-                    .where(WorkerJob.status == JobStatus.PENDING.value)
-                ).all()
+                [t for t in get_coordinator_pool().snapshot() if t.status == JobStatus.PENDING.value and t.account_id == account_id]
             )
             assert len(pending) == 1
             successor = pending[0]
@@ -354,13 +359,7 @@ def test_a28_remote_push_rate_limit_respects_retry_after_and_attempt_cap(
 
             if expected_status == RemoteOperationStatus.PENDING.value:
                 assert op.next_attempt_at >= now + timedelta(seconds=70)
-                job = session.scalar(
-                    select(WorkerJob)
-                    .where(WorkerJob.account_id == account_id)
-                    .where(WorkerJob.job_type == JobType.REMOTE_OPERATION_PUSH.value)
-                    .order_by(WorkerJob.created_at.desc())
-                    .limit(1)
-                )
+                job = next((t for t in get_coordinator_pool().snapshot() if t.job_type == JobType.REMOTE_OPERATION_PUSH.value and t.account_id == account_id), None)
                 assert job is not None
                 assert job.run_after >= now + timedelta(seconds=70)
                 # t064 batch contract: "failed" counts operations that failed
@@ -398,7 +397,7 @@ def test_a29_sync_account_folders_releases_lease_on_build_provider_failure(monke
             sync_account_folders(account_id, worker_id="worker-a29", store=store, execution_origin="foreground")
 
         with Session() as session:
-            lease = session.get(AccountSyncLease, account_id)
+            lease = _lease_record(account_id)
             assert lease is not None
             # Lease must be expired/released
             assert lease.lease_expires_at <= datetime.now(timezone.utc) + timedelta(seconds=1)
@@ -428,7 +427,7 @@ def test_a29_sync_folder_metadata_releases_lease_on_build_provider_failure(monke
             sync_folder_metadata(account_id, folder_id, worker_id="worker-a29", store=store, execution_origin="foreground")
 
         with Session() as session:
-            lease = session.get(AccountSyncLease, account_id)
+            lease = _lease_record(account_id)
             assert lease is not None
             assert lease.lease_expires_at <= datetime.now(timezone.utc) + timedelta(seconds=1)
     finally:
@@ -465,7 +464,7 @@ def test_a29_sync_folder_delta_releases_lease_on_build_provider_failure(monkeypa
             sync_folder_delta(account_id, folder_id, worker_id="worker-a29", store=store, execution_origin="foreground")
 
         with Session() as session:
-            lease = session.get(AccountSyncLease, account_id)
+            lease = _lease_record(account_id)
             assert lease is not None
             assert lease.lease_expires_at <= datetime.now(timezone.utc) + timedelta(seconds=1)
     finally:
@@ -500,7 +499,7 @@ def test_a29_remote_push_releases_lease_on_build_provider_failure(monkeypatch):
             push_remote_operations(account_id, worker_id="worker-a29", store=store, execution_origin="foreground")
 
         with Session() as session:
-            lease = session.get(AccountSyncLease, account_id)
+            lease = _lease_record(account_id)
             assert lease is not None
             assert lease.lease_expires_at <= datetime.now(timezone.utc) + timedelta(seconds=1)
     finally:
@@ -538,12 +537,7 @@ def test_a29_archive_batch_releases_lease_and_restores_claims_on_build_failure(m
             session.add(msg)
             session.flush()
 
-            st = MessageArchiveState(
-                message_id=msg.id,
-                state=ArchiveState.METADATA_SYNCED.value,
-                priority=100,
-            )
-            session.add(st)
+            msg.archive_state = ArchiveState.METADATA_SYNCED.value
             session.commit()
             msg_id = msg.id
 
@@ -563,13 +557,12 @@ def test_a29_archive_batch_releases_lease_and_restores_claims_on_build_failure(m
         assert result["failed"] == 1
 
         with Session() as session:
-            assert session.get(AccountSyncLease, account_id) is None
+            assert _lease_record(account_id) is None
 
             # Claim must be restored to ARCHIVE_PENDING with claimed_by cleared
-            st = session.get(MessageArchiveState, msg_id)
+            st = session.get(Message, msg_id)
             assert st is not None
-            assert st.state == ArchiveState.ARCHIVE_PENDING.value
-            assert st.claimed_by is None
-            assert "RuntimeError" in (st.last_error or "")
+            assert st.archive_state == ArchiveState.ARCHIVE_PENDING.value
+            assert "RuntimeError" in (st.archive_error or "")
     finally:
         set_credential_store(None)

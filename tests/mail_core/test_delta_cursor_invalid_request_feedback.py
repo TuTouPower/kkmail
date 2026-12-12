@@ -10,16 +10,10 @@ import pytest
 from sqlalchemy import select
 
 import mail_core.sync.delta as delta_mod
+from mail_core.sync.coordinator import CoordinatorTask, get_coordinator_pool
 from mail_core.db.session import get_session_factory
 from mail_core.mail.domain.enums import JobStatus, JobType
-from mail_core.mail.storage.models import (
-    Account,
-    Folder,
-    SyncCheckpoint,
-    SyncPlan,
-    SyncTarget,
-    WorkerJob,
-)
+from mail_core.mail.storage.models import Account, Folder, SyncCheckpoint
 from mail_core.providers.http import CursorInvalidError
 from mail_core.sync.delta import sync_folder_delta
 from mail_core.sync.jobs import claim_jobs, complete_job, fail_job
@@ -48,29 +42,37 @@ def test_delta_cursor_invalid_keeps_target_open_until_rebuild_settles(monkeypatc
         session.add(folder)
         session.flush()
         session.add(SyncCheckpoint(account_id=account.id, folder_id=folder.id, full_scan_complete=True, cursor={"uid_next": 2}))
-        plan = SyncPlan(
+        from mail_core.mail.application.sync_plans import TrackedPlan, TrackedTarget, get_sync_plan_tracker
+
+        _tracker = get_sync_plan_tracker()
+        plan = TrackedPlan(
+            id=uuid.uuid4(),
             client_request_id=f"r04-{uuid.uuid4().hex}",
             mode="delta",
             trigger="manual",
             priority_class="foreground",
             state="running",
             intent={"scope": {"kind": "folder", "folder_id": str(folder.id)}},
+            created_at=now,
         )
-        session.add(plan)
-        session.flush()
-        target = SyncTarget(
+        target = TrackedTarget(
+            id=uuid.uuid4(),
             plan_id=plan.id,
             account_id=account.id,
             folder_id=folder.id,
+            folder_role="inbox",
             target_key=f"account:{account.id}:folder:{folder.id}:role:inbox",
             kind="delta",
             priority_class="foreground",
             state="running",
             requested_at=now,
+            created_at=now,
         )
-        session.add(target)
-        session.flush()
-        delta_job = WorkerJob(
+        plan.targets.append(target)
+        _tracker._plans[plan.id] = plan
+        _tracker._by_request[plan.client_request_id] = plan.id
+        _tracker._targets[target.id] = target
+        delta_job = CoordinatorTask(
             job_type=JobType.SYNC_FOLDER_DELTA.value,
             account_id=account.id,
             payload={"folder_id": str(folder.id), "plan_id": str(plan.id), "target_ids": [str(target.id)]},
@@ -79,7 +81,7 @@ def test_delta_cursor_invalid_keeps_target_open_until_rebuild_settles(monkeypatc
             dedupe_key=f"delta:{account.id}:{folder.id}",
             execution_origin="foreground",
         )
-        session.add(delta_job)
+        get_coordinator_pool().submit(delta_job)
         session.flush()
         target.job_id = delta_job.id
         target.phase = "delta"
@@ -95,13 +97,15 @@ def test_delta_cursor_invalid_keeps_target_open_until_rebuild_settles(monkeypatc
     assert result["await_initialization"] is True
 
     with Session() as session:
-        job = session.get(WorkerJob, delta_job_id)
+        job = get_coordinator_pool().get(delta_job_id)
         complete_job(session, job, worker_id="delta-worker", result=result)
         session.commit()
 
     with Session() as session:
-        plan = session.get(SyncPlan, plan_id)
-        target = session.get(SyncTarget, target_id)
+        from mail_core.mail.application.sync_plans import get_sync_plan_tracker as _gt
+
+        plan = _gt().get_plan(plan_id)
+        target = _gt().get_target(target_id)
         assert plan is not None and plan.state in ("queued", "running")
         assert target is not None and target.state == "queued"
         assert target.job_id is None
@@ -111,13 +115,7 @@ def test_delta_cursor_invalid_keeps_target_open_until_rebuild_settles(monkeypatc
         session.commit()
 
     with Session() as session:
-        rebuild = session.scalar(
-            select(WorkerJob).where(
-                WorkerJob.account_id == account_id,
-                WorkerJob.job_type == JobType.SYNC_FOLDER_METADATA.value,
-                WorkerJob.status == JobStatus.PENDING.value,
-            )
-        )
+        rebuild = next((t for t in get_coordinator_pool().snapshot() if t.account_id == account_id and t.job_type == JobType.SYNC_FOLDER_METADATA.value and t.status == JobStatus.PENDING.value), None)
         assert rebuild is not None
         assert str(target_id) in (rebuild.payload or {}).get("target_ids", [])
         rebuild_id = rebuild.id
@@ -125,17 +123,21 @@ def test_delta_cursor_invalid_keeps_target_open_until_rebuild_settles(monkeypatc
     with Session() as session:
         claimed = claim_jobs(session, worker_id="meta-worker", limit=1, job_types=[JobType.SYNC_FOLDER_METADATA.value], account_id=account_id)
         assert claimed and claimed[0].id == rebuild_id
-        target = session.get(SyncTarget, target_id)
+        from mail_core.mail.application.sync_plans import get_sync_plan_tracker as _gt2
+
+        target = _gt2().get_target(target_id)
         assert target is not None and target.state == "running" and target.job_id == rebuild_id
         session.commit()
 
     with Session() as session:
-        rebuild = session.get(WorkerJob, rebuild_id)
+        rebuild = get_coordinator_pool().get(rebuild_id)
         fail_job(session, rebuild, "rebuild exploded", worker_id="meta-worker", max_attempts=1)
         session.commit()
 
     with Session() as session:
-        plan = session.get(SyncPlan, plan_id)
-        target = session.get(SyncTarget, target_id)
+        from mail_core.mail.application.sync_plans import get_sync_plan_tracker as _gt3
+
+        plan = _gt3().get_plan(plan_id)
+        target = _gt3().get_target(target_id)
         assert plan is not None and plan.state == "failed"
         assert target is not None and target.state == "failed"

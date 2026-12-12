@@ -45,11 +45,14 @@ def backup_image() -> str:
         pytest.skip("docker CLI is unavailable")
     if _docker("info", check=False).returncode != 0:
         pytest.skip("docker daemon is unavailable")
+    # t0242: the separate backup image is removed; the single app image
+    # (Dockerfile.mail-core, carrying pg_dump/pg_restore) is the backup
+    # runtime. Its default user is still uid 10001.
     build = _docker(
         "build",
         "-q",
         "-f",
-        "Dockerfile.mail-core-backup",
+        "Dockerfile.mail-core",
         "-t",
         BACKUP_IMAGE,
         ".",
@@ -176,6 +179,8 @@ raise SystemExit(0 if result.get("status") == "ok" and verify.get("ok") else 1)
         "-v",
         f"{stack['volume']}:/var/lib/kkmail/blobs:ro",
         *env_args,
+        "--entrypoint",
+        "python3",
         BACKUP_IMAGE,
         "-c",
         command,
@@ -245,6 +250,8 @@ raise SystemExit(0 if result.get("status") == "ok" and verify.get("ok") else 1)
         "-v",
         f"{stack['volume']}:/var/lib/kkmail/blobs:ro",
         *env_args,
+        "--entrypoint",
+        "python3",
         BACKUP_IMAGE,
         "-c",
         command,

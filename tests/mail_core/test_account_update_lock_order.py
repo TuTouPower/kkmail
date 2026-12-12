@@ -27,13 +27,14 @@ from __future__ import annotations
 
 import os
 import uuid
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 
 from mail_core.accounts import service as account_service
 from mail_core.mail.application import accounts as accounts_app
-from mail_core.mail.storage.models import Account
+from mail_core.mail.storage.models import Account, Message
 
 
 class _ScalarsResult:
@@ -59,6 +60,7 @@ class InstrumentedSession:
         self.added: list[object] = []
         self.committed = False
         self.rolled_back = False
+        self.info: dict = {}
 
     # context-manager protocol used by the application services
     def __enter__(self):
@@ -143,9 +145,9 @@ def test_combined_sync_and_group_update_locks_sidebar_before_account(monkeypatch
     # True -> False flip is what produces the ACCOUNT_UPDATED outbox event.
     assert dto.sync_enabled is False
     assert dto.group_id == str(group_id)
-    outbox_events = [obj for obj in session.added if obj.__class__.__name__ == "OutboxEvent"]
+    outbox_events = list(session.info.get("_pending_bus_events", []))
     assert len(outbox_events) == 1
-    assert outbox_events[0].payload == {"sync_enabled": False}
+    assert outbox_events[0]["payload"] == {"sync_enabled": False}
     assert session.committed is True
 
 
@@ -160,9 +162,9 @@ def test_sync_preference_only_update_locks_sidebar_before_prior_read(monkeypatch
     # sidebar advisory lock (R16 / repair design section 10).
     _assert_sidebar_before_account(session)
     assert dto.sync_enabled is False
-    outbox_events = [obj for obj in session.added if obj.__class__.__name__ == "OutboxEvent"]
+    outbox_events = list(session.info.get("_pending_bus_events", []))
     assert len(outbox_events) == 1
-    assert outbox_events[0].payload == {"sync_enabled": False}
+    assert outbox_events[0]["payload"] == {"sync_enabled": False}
 
 
 def test_oauth_update_locks_sidebar_then_account_then_flow(monkeypatch):
@@ -330,7 +332,7 @@ def test_save_sidebar_layout_vs_worker_grouped_fk_and_health_update_no_deadlock_
     from mail_core.accounts.service import create_group, get_sidebar_layout, save_sidebar_layout
     from mail_core.db.session import get_session_factory
     from mail_core.mail.domain.enums import OutboxEventType
-    from mail_core.mail.storage.models import OutboxEvent
+    pass
 
     Session = get_session_factory()
     with Session() as session:
@@ -359,11 +361,7 @@ def test_save_sidebar_layout_vs_worker_grouped_fk_and_health_update_no_deadlock_
         try:
             with Session() as session:
                 session.add(
-                    OutboxEvent(
-                        event_type=OutboxEventType.SYNC_PROGRESS.value,
-                        account_id=target_id,
-                        payload={"folder_id": str(uuid.uuid4()), "status": "ok"},
-                    )
+                    Message(account_id=target_id, remote_id=f"fk-{uuid.uuid4().hex[:8]}", subject="fk-probe", sort_time=datetime.now(timezone.utc))
                 )
                 session.flush()
                 fk1.set()
@@ -379,11 +377,7 @@ def test_save_sidebar_layout_vs_worker_grouped_fk_and_health_update_no_deadlock_
         try:
             with Session() as session:
                 session.add(
-                    OutboxEvent(
-                        event_type=OutboxEventType.SYNC_PROGRESS.value,
-                        account_id=target_id,
-                        payload={"folder_id": str(uuid.uuid4()), "status": "ok"},
-                    )
+                    Message(account_id=target_id, remote_id=f"fk-{uuid.uuid4().hex[:8]}", subject="fk-probe", sort_time=datetime.now(timezone.utc))
                 )
                 session.flush()
                 fk2.set()
@@ -451,7 +445,7 @@ def test_reset_sidebar_account_order_vs_worker_grouped_fk_and_health_update_no_d
     )
     from mail_core.db.session import get_session_factory
     from mail_core.mail.domain.enums import OutboxEventType
-    from mail_core.mail.storage.models import OutboxEvent
+    pass
 
     Session = get_session_factory()
     with Session() as session:
@@ -480,11 +474,7 @@ def test_reset_sidebar_account_order_vs_worker_grouped_fk_and_health_update_no_d
         try:
             with Session() as session:
                 session.add(
-                    OutboxEvent(
-                        event_type=OutboxEventType.SYNC_PROGRESS.value,
-                        account_id=target_id,
-                        payload={"folder_id": str(uuid.uuid4()), "status": "ok"},
-                    )
+                    Message(account_id=target_id, remote_id=f"fk-{uuid.uuid4().hex[:8]}", subject="fk-probe", sort_time=datetime.now(timezone.utc))
                 )
                 session.flush()
                 fk1.set()
@@ -500,11 +490,7 @@ def test_reset_sidebar_account_order_vs_worker_grouped_fk_and_health_update_no_d
         try:
             with Session() as session:
                 session.add(
-                    OutboxEvent(
-                        event_type=OutboxEventType.SYNC_PROGRESS.value,
-                        account_id=target_id,
-                        payload={"folder_id": str(uuid.uuid4()), "status": "ok"},
-                    )
+                    Message(account_id=target_id, remote_id=f"fk-{uuid.uuid4().hex[:8]}", subject="fk-probe", sort_time=datetime.now(timezone.utc))
                 )
                 session.flush()
                 fk2.set()
@@ -559,7 +545,7 @@ def test_delete_group_vs_worker_grouped_health_update_no_deadlock_pg():
     from mail_core.accounts.service import create_group, delete_group
     from mail_core.db.session import get_session_factory
     from mail_core.mail.domain.enums import OutboxEventType
-    from mail_core.mail.storage.models import OutboxEvent
+    pass
 
     Session = get_session_factory()
     with Session() as session:
@@ -580,11 +566,7 @@ def test_delete_group_vs_worker_grouped_health_update_no_deadlock_pg():
         try:
             with Session() as session:
                 session.add(
-                    OutboxEvent(
-                        event_type=OutboxEventType.SYNC_PROGRESS.value,
-                        account_id=account_id,
-                        payload={"folder_id": str(uuid.uuid4()), "status": "ok"},
-                    )
+                    Message(account_id=account_id, remote_id=f"fk-{uuid.uuid4().hex[:8]}", subject="fk-probe", sort_time=datetime.now(timezone.utc))
                 )
                 session.flush()
                 fk1.set()

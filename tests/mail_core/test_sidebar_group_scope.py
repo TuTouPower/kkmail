@@ -1,4 +1,5 @@
 from __future__ import annotations
+from mail_core.realtime.dispatcher import get_dispatcher
 
 import os
 import uuid
@@ -9,7 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from mail_core.api.app import app
 from mail_core.db.session import get_session_factory
-from mail_core.mail.storage.models import Account, AccountGroup, Folder, FolderStats, Message, MessageLocation, OutboxEvent, RemoteOperation
+from mail_core.mail.storage.models import Account, AccountGroup, Folder, FolderStats, Message, MessageLocation, RemoteOperation
 from mail_core.search.index import upsert_message_search
 from tests.mail_core.conftest import TEST_API_KEY
 
@@ -107,7 +108,7 @@ def test_group_scope_is_empty_safe_and_applies_to_search_stats_and_mark_all():
         assert session.get(Message, member_message_id).is_read is True
         assert session.get(Message, outsider_message_id).is_read is False
         assert session.scalar(select(RemoteOperation.id).where(RemoteOperation.account_id == member_id)) is not None
-        assert session.scalar(select(OutboxEvent.id).where(OutboxEvent.account_id == member_id, OutboxEvent.event_type == "message.upserted")) is not None
+        assert any(item.account_id == str(member_id) and item.event_type == "message.upserted" for _seq, item in (get_dispatcher().fetch_since(after_seq=0, limit=10000) or []))
     folder_ambiguous = client.post("/api/mail/mark-all-read", json={
         "group_id": str(group_id),
         "folder_id": str(member_folder_id),
@@ -205,7 +206,7 @@ def test_disabled_accounts_are_excluded_from_aggregate_scopes_but_remain_directl
     assert disabled_only_search.status_code == 200 and disabled_only_search.json()["total"] == 0
     disabled_only_stats = client.get("/api/mail/stats", params={"group_id": str(disabled_only_group_id)})
     assert disabled_only_stats.status_code == 200
-    assert disabled_only_stats.json() == {"total_unread": 0, "accounts": []}
+    assert disabled_only_stats.json() == {"total_unread": 0, "accounts": [], "folder_stats_by_account": None}
 
     direct_disabled = client.get("/api/mail/inbox", params={"account_id": str(disabled_id)})
     assert direct_disabled.status_code == 200
@@ -233,17 +234,15 @@ def test_disabled_accounts_are_excluded_from_aggregate_scopes_but_remain_directl
     assert client.get("/api/mail/inbox").json()["items"] == []
     assert client.get("/api/mail/search", params={"q": phrase}).json()["total"] == 0
     global_stats_with_all_disabled = client.get("/api/mail/stats").json()
-    assert global_stats_with_all_disabled == {"total_unread": 0, "accounts": []}
+    assert global_stats_with_all_disabled == {"total_unread": 0, "accounts": [], "folder_stats_by_account": None}
 
+    _seq_before_noop = get_dispatcher().bus_head()[1]
     no_op_update = client.patch(f"/api/accounts/{disabled_id}", json={"sync_enabled": False})
     assert no_op_update.status_code == 200
-    with Session() as session:
-        assert session.scalar(
-            select(OutboxEvent).where(
-                OutboxEvent.account_id == disabled_id,
-                OutboxEvent.event_type == "account.updated",
-            )
-        ) is None
+    assert not any(
+        item.account_id == str(disabled_id) and item.event_type == "account.updated"
+        for _seq, item in (get_dispatcher().fetch_since(after_seq=_seq_before_noop, limit=1000) or [])
+    )
 
     enabled_again = client.patch(f"/api/accounts/{disabled_id}", json={"sync_enabled": True})
     assert enabled_again.status_code == 200, enabled_again.text
@@ -267,22 +266,9 @@ def test_disabled_accounts_are_excluded_from_aggregate_scopes_but_remain_directl
     assert layout_after_enable["master_account_ids"] == layout_before_enable["master_account_ids"]
     assert layout_after_enable["group_account_ids"] == layout_before_enable["group_account_ids"]
     with Session() as session:
-        account_updates = list(session.scalars(
-            select(OutboxEvent)
-            .where(
-                OutboxEvent.account_id == disabled_id,
-                OutboxEvent.event_type == "account.updated",
-            )
-            .order_by(OutboxEvent.id)
-        ))
-        enabled_account_updates = list(session.scalars(
-            select(OutboxEvent)
-            .where(
-                OutboxEvent.account_id == enabled_id,
-                OutboxEvent.event_type == "account.updated",
-            )
-            .order_by(OutboxEvent.id)
-        ))
+        _all_events = [item for _seq, item in (get_dispatcher().fetch_since(after_seq=0, limit=10000) or [])]
+        account_updates = [e for e in _all_events if e.account_id == str(disabled_id) and e.event_type == "account.updated"]
+        enabled_account_updates = [e for e in _all_events if e.account_id == str(enabled_id) and e.event_type == "account.updated"]
         assert [event.payload for event in account_updates] == [{"sync_enabled": True}]
         assert [event.payload for event in enabled_account_updates] == [
             {"sync_enabled": False},
@@ -770,7 +756,7 @@ def test_group_scope_covers_roles_pagination_search_offsets_and_member_changes()
         assert all(session.get(Message, item_id).is_read for item_id in group_message_ids)
         assert session.get(Message, outside_message_id).is_read is False
         assert session.scalar(select(RemoteOperation.id).where(RemoteOperation.account_id == first_id)) is not None
-        assert session.scalar(select(OutboxEvent.id).where(OutboxEvent.account_id == second_id, OutboxEvent.event_type == "message.upserted")) is not None
+        assert any(item.account_id == str(second_id) and item.event_type == "message.upserted" for _seq, item in (get_dispatcher().fetch_since(after_seq=0, limit=10000) or []))
         member = session.get(Account, second_id)
         assert member is not None
         member.group_id = other_group_id
