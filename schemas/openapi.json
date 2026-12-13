@@ -1,6 +1,21 @@
 {
   "components": {
     "schemas": {
+      "AccountAliasIn": {
+        "properties": {
+          "alias": {
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Alias",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alias"
+        ],
+        "title": "AccountAliasIn",
+        "type": "object"
+      },
       "AccountCreateIn": {
         "properties": {
           "config": {
@@ -181,6 +196,11 @@
             "format": "uuid",
             "title": "Account Id",
             "type": "string"
+          },
+          "fault_exempt": {
+            "default": false,
+            "title": "Fault Exempt",
+            "type": "boolean"
           },
           "total_count": {
             "anyOf": [
@@ -688,6 +708,17 @@
               }
             ],
             "title": "Folder Stats By Account"
+          },
+          "total_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Count"
           },
           "total_unread": {
             "anyOf": [
@@ -3638,6 +3669,127 @@
           }
         ],
         "summary": "Api Update Account",
+        "tags": [
+          "accounts"
+        ]
+      }
+    },
+    "/api/accounts/{account_id}/aliases": {
+      "post": {
+        "operationId": "api_add_account_alias_api_accounts__account_id__aliases_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountAliasIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Api Add Account Alias",
+        "tags": [
+          "accounts"
+        ]
+      }
+    },
+    "/api/accounts/{account_id}/aliases/{alias}": {
+      "delete": {
+        "operationId": "api_delete_account_alias_api_accounts__account_id__aliases__alias__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "alias",
+            "required": true,
+            "schema": {
+              "title": "Alias",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Api Delete Account Alias",
         "tags": [
           "accounts"
         ]

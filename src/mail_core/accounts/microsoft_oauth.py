@@ -15,6 +15,40 @@ DEFAULT_MICROSOFT_CLIENT_ID = "9e5f94bc-e8a4-4e73-b8be-63364c29d753"
 DEFAULT_MICROSOFT_REDIRECT_URI = "http://localhost:8080"
 MICROSOFT_TOKEN_URI = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
 MICROSOFT_ME_URI = "https://graph.microsoft.com/v1.0/me"
+ALIASES_URI = (
+    "https://graph.microsoft.com/v1.0/me"
+    "?$select=mail,userPrincipalName,otherMails,proxyAddresses"
+)
+
+
+def fetch_provider_aliases(
+    access_token: str,
+    *,
+    primary_email: str | None,
+    profile_get: ProfileGetFn | None = None,
+) -> list[str]:
+    """Best-effort static alias read (spike s0001/d0004): any failure degrades to [].
+
+    Personal accounts silently omit proxyAddresses/otherMails; otherMails also
+    needs a scope we do not hold. This must never break authorization.
+    """
+    if not access_token:
+        return []
+    get = profile_get
+    if get is None:
+        from mail_core.accounts import oauth_flow as lifecycle
+
+        get = lifecycle._call_optional_profile_endpoint
+    try:
+        profile = get(ALIASES_URI, access_token)
+    except Exception:
+        return []
+    from mail_core.mail.domain.recipient_aliases import extract_provider_aliases
+
+    try:
+        return extract_provider_aliases(profile, primary_email)
+    except Exception:
+        return []
 TokenPostFn = Callable[[str, dict[str, str]], dict[str, Any]]
 ProfileGetFn = Callable[[str, str], dict[str, Any]]
 _CONSUMER_MAIL_DOMAINS = frozenset(
@@ -153,11 +187,17 @@ def exchange_redirect_url_for_tokens(
         raise ValueError(
             "当前 Microsoft 用户没有可访问的邮箱，请确认邮箱许可及管理员策略。"
         )
+    normalized_email = email.strip().lower()
+    alias_get = profile_get or lifecycle._call_optional_profile_endpoint
+    provider_aliases = fetch_provider_aliases(
+        access, primary_email=normalized_email, profile_get=alias_get
+    )
     return {
         "client_id": effective_client_id,
         "access_token": access,
         "refresh_token": refresh,
-        "email": email.strip().lower(),
+        "email": normalized_email,
+        "provider_aliases": provider_aliases,
     }
 
 
@@ -377,11 +417,17 @@ def stage_verified_response(
             staged["expires_at"] = now + lifetime
     except (TypeError, ValueError):
         pass
+    provider_aliases = fetch_provider_aliases(
+        access,
+        primary_email=email,
+        profile_get=lifecycle._call_optional_profile_endpoint,
+    )
     flow.update(
         status="authorized",
         verified_email=email,
         microsoft_user_id=user_id,
         staged_credentials=staged,
+        provider_aliases=provider_aliases,
         error=None,
     )
     for key in ("client_secret", "code_verifier", "device_code", "user_code"):

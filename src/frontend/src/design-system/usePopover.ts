@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useDismissLayer } from './useDismissLayer'
 
 export interface PopoverPlacement {
   top: number
@@ -13,6 +14,8 @@ export interface PopoverLayoutOptions {
   margin?: number
   maxHeight?: number
   matchAnchorWidth?: boolean
+  /** Horizontal alignment against the anchor rect; defaults to start. */
+  align?: 'start' | 'end'
 }
 
 export interface PopoverAnchorRect {
@@ -37,6 +40,7 @@ const DEFAULT_LAYOUT: Required<PopoverLayoutOptions> = {
   margin: 8,
   maxHeight: 320,
   matchAnchorWidth: false,
+  align: 'start',
 }
 
 export function computePopoverPlacement(
@@ -49,6 +53,7 @@ export function computePopoverPlacement(
   const margin = options.margin ?? DEFAULT_LAYOUT.margin
   const maxHeight = options.maxHeight ?? DEFAULT_LAYOUT.maxHeight
   const matchAnchorWidth = options.matchAnchorWidth ?? DEFAULT_LAYOUT.matchAnchorWidth
+  const align = options.align ?? DEFAULT_LAYOUT.align
   const width = matchAnchorWidth ? anchor.width : size.width
   const spaceBelow = viewport.height - anchor.bottom - gap - margin
   const spaceAbove = anchor.top - gap - margin
@@ -59,7 +64,8 @@ export function computePopoverPlacement(
   const height = Math.min(size.height, maxHeight, available)
   const top = placement === 'bottom' ? anchor.bottom + gap : anchor.top - gap - height
   const maxLeft = Math.max(margin, viewport.width - width - margin)
-  const left = Math.min(Math.max(anchor.left, margin), maxLeft)
+  const preferredLeft = align === 'end' ? anchor.left + anchor.width - width : anchor.left
+  const left = Math.min(Math.max(preferredLeft, margin), maxLeft)
   return {
     top,
     left,
@@ -87,8 +93,15 @@ export function computePopoverTransformOrigin(
 
 export type PopoverInitialFocus = 'none' | 'first-menuitem'
 
-export interface UsePopoverOptions extends PopoverLayoutOptions {
+export interface UsePopoverOptions<T extends HTMLElement = HTMLElement> extends PopoverLayoutOptions {
   initialFocus?: PopoverInitialFocus
+  /** Pointer-driven anchor (context menus) overriding the trigger element. */
+  virtualAnchor?: PopoverAnchorRect | null
+  /** Controlled visibility; when omitted the hook owns its open state. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  /** Resolve the portal container for the surface; defaults to the enclosing dialog or document.body. */
+  resolvePortalTarget?: (anchor: T | null) => HTMLElement | null
 }
 
 export interface PopoverController<T extends HTMLElement = HTMLElement> {
@@ -109,16 +122,23 @@ function measure(
     popoverRef: RefObject<HTMLDivElement | null>
   },
   options: PopoverLayoutOptions,
+  virtualAnchor?: PopoverAnchorRect | null,
 ): { placement: PopoverPlacement; transformOrigin: string } | null {
-  const anchor = controller.anchorRef.current
   const popover = controller.popoverRef.current
-  if (!anchor || !popover) return null
-  const rect = anchor.getBoundingClientRect()
-  const anchorRect: PopoverAnchorRect = {
-    top: rect.top,
-    left: rect.left,
-    width: rect.width,
-    bottom: rect.bottom,
+  if (!popover) return null
+  let anchorRect: PopoverAnchorRect
+  if (virtualAnchor) {
+    anchorRect = virtualAnchor
+  } else {
+    const anchor = controller.anchorRef.current
+    if (!anchor) return null
+    const rect = anchor.getBoundingClientRect()
+    anchorRect = {
+      top: rect.top,
+      left: rect.left,
+      width: rect.width,
+      bottom: rect.bottom,
+    }
   }
   const placement = computePopoverPlacement(
     anchorRect,
@@ -150,60 +170,89 @@ function samePlacement(a: PopoverPlacement | null, b: PopoverPlacement | null): 
 }
 
 export function usePopover<T extends HTMLElement = HTMLElement>(
-  options: UsePopoverOptions = {},
+  options: UsePopoverOptions<T> = {},
 ): PopoverController<T> {
-  const { initialFocus = 'none', gap, margin, maxHeight, matchAnchorWidth } = options
-  const [open, setOpen] = useState(false)
+  const {
+    initialFocus = 'none',
+    gap,
+    margin,
+    maxHeight,
+    matchAnchorWidth,
+    align,
+    virtualAnchor,
+    open: controlledOpen,
+    onOpenChange,
+    resolvePortalTarget,
+  } = options
+  const [internalOpen, setInternalOpen] = useState(false)
   const [placement, setPlacement] = useState<PopoverPlacement | null>(null)
   const [transformOrigin, setTransformOrigin] = useState('50% 0px')
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null)
   const anchorRef = useRef<T | null>(null)
   const popoverRef = useRef<HTMLDivElement | null>(null)
+  const open = controlledOpen ?? internalOpen
+  const controlledRef = useRef(controlledOpen !== undefined)
+  const onOpenChangeRef = useRef(onOpenChange)
+  const resolvePortalTargetRef = useRef(resolvePortalTarget)
+  useLayoutEffect(() => {
+    controlledRef.current = controlledOpen !== undefined
+    onOpenChangeRef.current = onOpenChange
+    resolvePortalTargetRef.current = resolvePortalTarget
+  })
+
+  const setOpenState = useCallback((next: boolean) => {
+    if (controlledRef.current) onOpenChangeRef.current?.(next)
+    else setInternalOpen(next)
+  }, [])
 
   const hide = useCallback((restoreFocus = true) => {
-    setOpen(false)
+    setOpenState(false)
     setPlacement(null)
     if (restoreFocus) anchorRef.current?.focus()
-  }, [])
+  }, [setOpenState])
 
   const show = useCallback(() => {
-    const anchor = anchorRef.current
-    setPortalTarget(anchor?.closest<HTMLElement>('dialog[open]') ?? document.body)
-    setOpen(true)
-  }, [])
+    setOpenState(true)
+  }, [setOpenState])
 
   const toggle = useCallback(() => {
     if (open) hide(true)
     else show()
   }, [open, hide, show])
 
+  useDismissLayer({
+    open,
+    surfaceRef: popoverRef,
+    anchorRefs: virtualAnchor ? [] : [anchorRef],
+    onDismiss: () => hide(false),
+    onEscape: () => hide(true),
+  })
+
   useEffect(() => {
     if (!open) return
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node
-      if (popoverRef.current?.contains(target) || anchorRef.current?.contains(target)) return
-      hide(false)
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      hide(true)
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('keydown', onKeyDown, true)
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true)
-      document.removeEventListener('keydown', onKeyDown, true)
-    }
-  }, [open, hide])
+    const resolve = resolvePortalTargetRef.current
+    const anchor = anchorRef.current
+    const next = resolve
+      ? resolve(anchor)
+      : (anchor?.closest<HTMLElement>('dialog[open]') ?? document.body)
+    if (next) setPortalTarget(next)
+  }, [open])
+
+  const anchorTop = virtualAnchor?.top
+  const anchorLeft = virtualAnchor?.left
+  const anchorWidth = virtualAnchor?.width
+  const anchorBottom = virtualAnchor?.bottom
 
   useLayoutEffect(() => {
     if (!open) return
     const controller = { anchorRef, popoverRef }
-    const layout = { gap, margin, maxHeight, matchAnchorWidth }
+    const layout = { gap, margin, maxHeight, matchAnchorWidth, align }
+    const measuredVirtualAnchor =
+      anchorTop === undefined || anchorLeft === undefined || anchorWidth === undefined || anchorBottom === undefined
+        ? null
+        : { top: anchorTop, left: anchorLeft, width: anchorWidth, bottom: anchorBottom }
     const update = () => {
-      const next = measure(controller, layout)
+      const next = measure(controller, layout, measuredVirtualAnchor)
       if (!next) return
       setPlacement((current) => (samePlacement(current, next.placement) ? current : next.placement))
       setTransformOrigin((current) => (current === next.transformOrigin ? current : next.transformOrigin))
@@ -215,7 +264,7 @@ export function usePopover<T extends HTMLElement = HTMLElement>(
       window.removeEventListener('resize', update)
       window.removeEventListener('scroll', update, true)
     }
-  }, [open, gap, margin, maxHeight, matchAnchorWidth])
+  }, [open, gap, margin, maxHeight, matchAnchorWidth, align, anchorTop, anchorLeft, anchorWidth, anchorBottom])
 
   useEffect(() => {
     if (!open || initialFocus !== 'first-menuitem') return

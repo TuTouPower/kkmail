@@ -189,6 +189,14 @@ describe('mail body safety and dark mode classification (AC-003)', () => {
     expect(darkDoc).toContain('color:#202124')
   })
 
+  it('uses the backend Rec.709 luminance threshold for mid-tone colors (AC-0003)', () => {
+    // 0.6 Rec.601 used to classify these as dark; the backend Rec.709 0.32
+    // threshold (src/mail_core/blobs/archive.py) classifies them as light.
+    expect(classifyMailHtml('<div style="background-color:#999999"><p>Mid</p></div>')).toBe('light')
+    expect(classifyMailHtml('<div style="background-color:rgb(128,128,128)"><p>Mid</p></div>')).toBe('light')
+    expect(classifyMailHtml('<div style="background-color:#4a4a4a"><p>Deep</p></div>')).toBe('dark')
+  })
+
   it('classifies explicit dark html as dark (AC-003)', () => {
     const darkHtml = '<table bgcolor="#111111" style="color: #eeeeee"><tr><td>Dark promo</td></tr></table>'
     expect(classifyMailHtml(darkHtml)).toBe('dark')

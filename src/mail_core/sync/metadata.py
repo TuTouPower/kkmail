@@ -9,7 +9,6 @@ from mail_core.mail.domain.enums import ArchiveState, OutboxEventType
 from mail_core.mail.storage.folder_stats import recompute_folder_stats
 from mail_core.mail.storage.models import (
     Account,
-    AccountAlias,
     Folder,
     FolderStats,
     Message,
@@ -237,8 +236,57 @@ def upsert_messages(
                 read_changed=read_changed,
             )
         )
+    _sync_recipient_aliases(session, account_id=account_id, folder_id=folder_id, metas=metas)
     session.flush()
     return out
+
+
+def _sync_recipient_aliases(
+    session: Session,
+    *,
+    account_id: uuid.UUID,
+    folder_id: uuid.UUID,
+    metas: list[RemoteMessageMeta],
+) -> None:
+    get = getattr(session, "get", None)
+    if not callable(get):
+        return
+    folder = get(Folder, folder_id)
+    folder_role = folder.role if folder is not None else None
+    if (folder_role or "").lower() in ("sent", "drafts"):
+        return
+    account = get(Account, account_id)
+    if account is None:
+        return
+    from mail_core.mail.domain.recipient_aliases import extract_message_aliases
+    from mail_core.mail.storage.account_aliases import upsert_account_aliases
+
+    relevant = {"to_addresses", "cc_addresses", "delivered_to_addresses", "from_address"}
+    found: set[str] = set()
+    for meta in metas:
+        if meta.supplied_fields is not None and not (relevant & meta.supplied_fields):
+            continue
+        found.update(
+            extract_message_aliases(
+                primary_email=account.email,
+                from_address=meta.from_address,
+                to_addresses=meta.to_addresses,
+                cc_addresses=meta.cc_addresses,
+                delivered_to_addresses=getattr(meta, "delivered_to_addresses", ()),
+                folder_role=folder_role,
+            )
+        )
+    if found:
+        outcome = upsert_account_aliases(
+            session, account_id=account_id, aliases=found, source="metadata"
+        )
+        if outcome.inserted:
+            emit_event(
+                session,
+                event_type=OutboxEventType.ACCOUNT_UPDATED.value,
+                account_id=account_id,
+                payload={"aliases_added": outcome.inserted},
+            )
 
 
 def emit_messages_upserted(
@@ -310,41 +358,6 @@ def apply_metadata_page(
     if touched_messages:
         upsert_message_search_batch(session, messages=list(touched_messages.values()))
         folder_stats_dirty = True
-    new_recipients: set[str] = set()
-    for o in outcomes:
-        if o.created or o.changed:
-            for item in getattr(o.message, "to_addresses", None) or []:
-                if isinstance(item, str) and item.strip():
-                    new_recipients.add(item.strip())
-                elif isinstance(item, dict) and item.get("address"):
-                    new_recipients.add(str(item["address"]).strip())
-    if new_recipients:
-        now = datetime.now(timezone.utc)
-        account = session.get(Account, account_id)
-        if account is not None:
-            existing_aliases = {
-                a.lower()
-                for a in session.scalars(
-                    select(AccountAlias.alias_email).where(
-                        AccountAlias.account_id == account_id
-                    )
-                ).all()
-            }
-            added = [
-                r for r in sorted(new_recipients) if r.lower() not in existing_aliases
-            ]
-            for alias in added:
-                session.add(
-                    AccountAlias(
-                        account_id=account_id,
-                        alias_email=alias,
-                        source="metadata",
-                        first_seen_at=now,
-                        last_seen_at=now,
-                    )
-                )
-            if added:
-                session.flush()
     if message_event_ids:
         emit_messages_upserted(
             session, account_id, folder_id, list(dict.fromkeys(message_event_ids))

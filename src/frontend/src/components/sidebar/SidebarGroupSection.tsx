@@ -14,16 +14,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { AnimatePresence, motion } from 'motion/react'
+import { motion } from 'motion/react'
 import type { AccountSummary } from '../../api/client'
 import type { GroupItem } from '../../api/queries'
 import { AnimatedChevron, RollingNumber } from '../../design-system/motion'
-import {
-  EASE_OUT_QUINT,
-  IS_TEST_ENV,
-  POPOVER_ENTER_TRANSITION,
-  POPOVER_EXIT_TRANSITION,
-} from '../../design-system/motionTokens'
+import { PopoverSurface } from '../../design-system/PopoverSurface'
+import { usePopover } from '../../design-system/usePopover'
+import { useDismissLayer } from '../../design-system/useDismissLayer'
+import { EASE_OUT_QUINT, IS_TEST_ENV } from '../../design-system/motionTokens'
 import type { FavoriteCategory } from '../../store/mailStore'
 import { CATEGORY_ITEMS, matchesAccountSearch, useScopedSearchDismiss } from './sidebarUtils'
 
@@ -47,6 +45,8 @@ export interface SidebarGroupSectionProps {
   editingName: string
   onToggle: () => void
   onOpenMenu: (button: HTMLButtonElement) => void
+  onMenuClose: () => void
+  onCloseEditing: (restoreFocus: boolean) => void
   onRenameStart: () => void
   onRenameName: (name: string) => void
   onRenameSubmit: (event: FormEvent<HTMLFormElement>) => void
@@ -77,6 +77,21 @@ export function SidebarGroupSection(props: SidebarGroupSectionProps) {
 
   const groupSearchContainerRef = useRef<HTMLDivElement | null>(null)
   const groupSearchTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const renameFormRef = useRef<HTMLFormElement | null>(null)
+  const menuPopover = usePopover<HTMLButtonElement>({
+    open: props.menuOpen,
+    onOpenChange: (next) => {
+      if (next) {
+        if (menuTriggerRef.current) props.onOpenMenu(menuTriggerRef.current)
+      } else {
+        props.onMenuClose()
+      }
+    },
+    align: 'end',
+    resolvePortalTarget: (anchor) => anchor?.closest<HTMLElement>('aside') ?? null,
+  })
+  const { anchorRef: menuAnchorRef } = menuPopover
 
   useScopedSearchDismiss({
     open: props.searchOpen,
@@ -85,6 +100,13 @@ export function SidebarGroupSection(props: SidebarGroupSectionProps) {
     onClose: (restoreFocus) => {
       props.onCloseSearch(restoreFocus)
     },
+  })
+
+  useDismissLayer({
+    open: props.editing,
+    surfaceRef: renameFormRef,
+    onDismiss: () => props.onCloseEditing(false),
+    onEscape: () => props.onCloseEditing(true),
   })
 
   const menuItems = (
@@ -100,28 +122,10 @@ export function SidebarGroupSection(props: SidebarGroupSectionProps) {
     </>
   )
 
-  const menus = IS_TEST_ENV ? (
-    props.menuOpen && (
-      <div className="tree-group-menu" role="menu">
-        {menuItems}
-      </div>
-    )
-  ) : (
-    <AnimatePresence>
-      {props.menuOpen && (
-        <motion.div
-          key="group-menu"
-          className="tree-group-menu"
-          role="menu"
-          initial={{ opacity: 0, scale: 0.96, filter: 'blur(4px)' }}
-          animate={{ opacity: 1, scale: 1, filter: 'blur(0px)', transition: POPOVER_ENTER_TRANSITION }}
-          exit={{ opacity: 0, scale: 0.97, filter: 'blur(3px)', transition: POPOVER_EXIT_TRANSITION }}
-          style={{ transformOrigin: 'calc(100% - 44px) 0px' }}
-        >
-          {menuItems}
-        </motion.div>
-      )}
-    </AnimatePresence>
+  const menus = (
+    <PopoverSurface controller={menuPopover} className="tree-group-menu" role="menu">
+      {menuItems}
+    </PopoverSurface>
   )
 
   return (
@@ -184,12 +188,16 @@ export function SidebarGroupSection(props: SidebarGroupSectionProps) {
         </button>
         <button
           data-ui="SB22"
+          ref={menuAnchorRef}
           type="button"
           data-no-drag="true"
           className="tree-icon-action"
           aria-label={`分组操作 ${props.group.name}`}
           aria-expanded={props.menuOpen}
-          onClick={(event) => props.onOpenMenu(event.currentTarget)}
+          onClick={(event) => {
+            menuTriggerRef.current = event.currentTarget
+            props.onOpenMenu(event.currentTarget)
+          }}
         >
           <MoreHorizontal size={16} />
         </button>
@@ -220,7 +228,7 @@ export function SidebarGroupSection(props: SidebarGroupSectionProps) {
         {menus}
       </div>
       {props.editing && (
-        <form className="tree-inline-form" onSubmit={props.onRenameSubmit}>
+        <form ref={renameFormRef} className="tree-inline-form" onSubmit={props.onRenameSubmit}>
           <input
             autoFocus
             aria-label="重命名分组"

@@ -1,4 +1,5 @@
-import { useEffect, type RefObject } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
+import { useDismissLayer } from '../../design-system/useDismissLayer'
 import {
   Archive,
   Bookmark,
@@ -11,8 +12,7 @@ import {
   Star,
   Trash2,
 } from 'lucide-react'
-import { apiRequest, type AccountSummary } from '../../api/client'
-import type { AccountFolderStatsOut } from '../../api/schemaTypes'
+import type { AccountSummary } from '../../api/client'
 import type { FavoriteCategory } from '../../store/mailStore'
 
 const ROLE_PRIORITY: Record<string, number> = {
@@ -78,17 +78,6 @@ export function getFolderIcon(role: string) {
     default:
       return FolderIcon
   }
-}
-
-export async function fetchAccountFolders(accountId: string, signal?: AbortSignal): Promise<number | null> {
-  const res = await apiRequest<AccountFolderStatsOut>(
-    `/api/mail/accounts/${encodeURIComponent(accountId)}/folder-stats`,
-    { signal },
-  )
-  const folders = res.folders
-  const inboxFolders = folders.filter((folder) => folder.role === 'inbox' && folder.selectable !== false)
-  if (!inboxFolders.length || inboxFolders.some((folder) => folder.unread_count == null)) return null
-  return inboxFolders.reduce((sum, folder) => sum + (folder.unread_count || 0), 0)
 }
 
 export const CATEGORY_ITEMS: Array<{ category: FavoriteCategory; label: string; icon: typeof Inbox }> = [
@@ -165,6 +154,16 @@ export function accountHealthNotice(account: AccountSummary): AccountHealthNotic
   return null
 }
 
+function isSearchChrome(target: EventTarget | null): boolean {
+  const element = target instanceof Element ? target : null
+  if (!element) return false
+  return Boolean(
+    element.closest('.tree-account-search') ||
+      element.closest('[data-search-toggle-group-id]') ||
+      element.closest('[aria-label="搜索账号列表"]'),
+  )
+}
+
 export function useScopedSearchDismiss({
   open,
   containerRef,
@@ -176,6 +175,46 @@ export function useScopedSearchDismiss({
   triggerRef: RefObject<HTMLElement | null>
   onClose: (restoreFocus: boolean) => void
 }) {
+  const deferredClickRef = useRef<((event: MouseEvent) => void) | null>(null)
+  useEffect(
+    () => () => {
+      const handler = deferredClickRef.current
+      if (handler) {
+        document.removeEventListener('click', handler, true)
+        deferredClickRef.current = null
+      }
+    },
+    [],
+  )
+  useDismissLayer({
+    open,
+    surfaceRef: containerRef,
+    anchorRefs: [triggerRef],
+    onDismiss: () => onClose(false),
+    onPointerDown: (event) => {
+      const target = event.target as HTMLElement | null
+      if (isSearchChrome(target)) return true
+      if (target?.closest?.('.tree-nav-row')) {
+        if (deferredClickRef.current) {
+          document.removeEventListener('click', deferredClickRef.current, true)
+          deferredClickRef.current = null
+        }
+        const handleDeferredNavClick = (clickEvent: MouseEvent) => {
+          document.removeEventListener('click', handleDeferredNavClick, true)
+          deferredClickRef.current = null
+          const clickTarget = clickEvent.target as HTMLElement | null
+          if (containerRef.current?.contains(clickTarget) || triggerRef.current?.contains(clickTarget)) return
+          if (isSearchChrome(clickTarget)) return
+          requestAnimationFrame(() => onClose(false))
+        }
+        deferredClickRef.current = handleDeferredNavClick
+        document.addEventListener('click', handleDeferredNavClick, true)
+        return true
+      }
+      return false
+    },
+  })
+
   useEffect(() => {
     if (!open) return
     function isInside(target: EventTarget | null): boolean {
@@ -184,48 +223,11 @@ export function useScopedSearchDismiss({
       if (triggerRef.current?.contains(target)) return true
       return false
     }
-    function handleDeferredNavClick(event: MouseEvent) {
-      document.removeEventListener('click', handleDeferredNavClick, true)
-      const target = event.target as HTMLElement | null
-      if (isInside(target)) return
-      if (
-        target?.closest?.('.tree-account-search') ||
-        target?.closest?.('[data-search-toggle-group-id]') ||
-        target?.closest?.('[aria-label="搜索账号列表"]')
-      ) {
-        return
-      }
-      requestAnimationFrame(() => onClose(false))
-    }
-    function handlePointerDown(event: PointerEvent) {
-      const target = event.target as HTMLElement | null
-      const path = event.composedPath ? event.composedPath() : []
-      const inPath = path.some((el) => el === containerRef.current || el === triggerRef.current)
-      if (inPath || isInside(target)) return
-      if (
-        target?.closest?.('.tree-account-search') ||
-        target?.closest?.('[data-search-toggle-group-id]') ||
-        target?.closest?.('[aria-label="搜索账号列表"]')
-      ) {
-        return
-      }
-      if (target?.closest?.('.tree-nav-row')) {
-        document.addEventListener('click', handleDeferredNavClick, true)
-        return
-      }
-      onClose(false)
-    }
     function handleFocusOut(event: FocusEvent) {
       if (!isInside(event.target)) return
       const related = event.relatedTarget as HTMLElement | null
       if (related && isInside(related)) return
-      if (
-        related?.closest?.('.tree-account-search') ||
-        related?.closest?.('[data-search-toggle-group-id]') ||
-        related?.closest?.('[aria-label="搜索账号列表"]')
-      ) {
-        return
-      }
+      if (isSearchChrome(related)) return
       if (related?.closest?.('.tree-nav-row')) return
       if (related) {
         onClose(false)
@@ -235,22 +237,13 @@ export function useScopedSearchDismiss({
         if (!containerRef.current) return
         const active = document.activeElement as HTMLElement | null
         if (active && isInside(active)) return
-        if (
-          active?.closest?.('.tree-account-search') ||
-          active?.closest?.('[data-search-toggle-group-id]') ||
-          active?.closest?.('[aria-label="搜索账号列表"]')
-        ) {
-          return
-        }
+        if (isSearchChrome(active)) return
         onClose(false)
       })
     }
-    document.addEventListener('pointerdown', handlePointerDown, true)
     document.addEventListener('focusout', handleFocusOut, true)
     return () => {
-      document.removeEventListener('pointerdown', handlePointerDown, true)
       document.removeEventListener('focusout', handleFocusOut, true)
-      document.removeEventListener('click', handleDeferredNavClick, true)
     }
   }, [open, containerRef, triggerRef, onClose])
 }

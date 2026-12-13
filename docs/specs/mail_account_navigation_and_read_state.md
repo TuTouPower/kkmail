@@ -1,7 +1,7 @@
 ---
 slug: mail_account_navigation_and_read_state
 status: active
-tasks: [t0002, t0005, t0006, t0022]
+tasks: [t0002, t0005, t0006, t0022, t0244]
 ---
 # 账号导航控制、读状态同步与地址交互技术规范 (Account Navigation & Read State Specification)
 
@@ -56,3 +56,15 @@ ______________________________________________________________________
     - 普通地址文本点击即复制；已有导航或展开动作的行采用独立兄弟图标按钮触发复制；
     - 复制纯地址成功后提供约 2 秒视觉反馈，连续点击重置计时，组件卸载时安全清理定时器；
     - 复制操作统一经 `copyTextToClipboard` 执行（安全上下文优先调用 `navigator.clipboard.writeText`，自托管 HTTP 非安全上下文自动降级至 `document.execCommand('copy')`，不可用或被拒时给出明确失败提示）；邮件正文 iframe 无剪贴板写入权限，全局严禁申请剪贴板读取能力。
+
+______________________________________________________________________
+
+## 五、 收件别名自动发现与手动管理
+
+1. **统一提取（全量基线与日常增量共用同一提取器，落 `account_aliases`）**：
+    - IMAP 报头抓取包含投递信封头 `Delivered-To`、`X-Original-To`、`Envelope-To`、`X-FORWARDED-TO`（已移除 `IN-REPLY-TO`、`REFERENCES`），解析透传每封邮件的 `delivered_to_addresses`，保留 `to_addresses` / `cc_addresses`；
+    - 跳过 `folder.role` 为 `sent` / `drafts` 的目录；发件人即主邮箱且无可用信封头时不从 `To` 提取（防自发副本污染）；
+    - 存在可用信封头时优先采纳其中地址，收件人总数 ≤3 时合法 `To` 补充（防外层转发只记内层跳地址漏抓）；无信封头回退 `To`/`Cc`：总数 ≤3 采纳全部合法地址，大群发仅采纳同域名地址（Catch-All 自有域名）或 Gmail 点号/`+tag` 等价变体，Gmail 域不按全域放行；
+    - 全部别名清洗为小写纯 `addr-spec`（去显示名/引号/尖括号），排除主邮箱本身，幂等写入并刷新 `last_seen_at`。
+2. **展示与搜索**：`AccountDTO.recipient_addresses` 返回干净去重列表；侧栏局部搜索与设置页筛选按别名即时命中；`message_search.to_text` 邮件级检索不受影响。
+3. **手动管理**：设置页账户编辑可查看别名并手动新增（校验格式、去重、不得与主邮箱相同，`source='manual'`）或删除；删除为直接删除行、可被后续同步重新发现，不设忽略名单；增删实时刷新账号列表。Microsoft Graph 静态别名（`source='provider'`）的读取与降级边界见 [`account_connection.md`](account_connection.md) 第三节。

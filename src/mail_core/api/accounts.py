@@ -15,7 +15,9 @@ from mail_core.db.session import get_session_factory
 from mail_core.security.auth import AuthPrincipal
 from mail_core.security.redact import safe_error
 from mail_core.mail.application.accounts import (
+    add_account_alias_app,
     create_account_app,
+    delete_account_alias_app,
     create_group_app,
     delete_account_app,
     delete_group_app,
@@ -335,6 +337,40 @@ def api_update_account(
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+class AccountAliasIn(BaseModel):
+    alias: str = Field(min_length=3, max_length=320)
+
+
+@router.post("/api/accounts/{account_id}/aliases", response_model=AccountOut)
+def api_add_account_alias(
+    account_id: UUID,
+    body: AccountAliasIn,
+    principal: AuthPrincipal = Depends(require_auth),
+):
+    try:
+        acc = add_account_alias_app(account_id, body.alias)
+        return AccountOut(**asdict(acc))
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/api/accounts/{account_id}/aliases/{alias:path}", response_model=AccountOut)
+def api_delete_account_alias(
+    account_id: UUID,
+    alias: str,
+    principal: AuthPrincipal = Depends(require_auth),
+):
+    try:
+        acc = delete_account_alias_app(account_id, alias)
+        return AccountOut(**asdict(acc))
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.delete("/api/accounts/{account_id}", status_code=204, response_class=Response)

@@ -554,10 +554,12 @@ class AccountInboxStatsOut(BaseModel):
     account_id: uuid.UUID
     unread_count: int | None
     total_count: int | None
+    fault_exempt: bool = False
 
 
 class GlobalStatsOut(BaseModel):
     total_unread: int | None
+    total_count: int | None = None
     accounts: list[AccountInboxStatsOut]
 
 
@@ -599,26 +601,34 @@ def _query_inbox_stats(
         fc, sc, kuc = (v["folder_count"], v["stats_count"], v["known_unread_count"])
         unread = int(v["unread_count"]) if fc > 0 and fc == kuc else None
         total = int(v["total_count"]) if fc > 0 and fc == sc else None
-        acc_out = AccountInboxStatsOut(
-            account_id=v["account_id"], unread_count=unread, total_count=total
-        )
-        accounts.append(acc_out)
         cred = str(v["credential_state"] or CredentialState.VALID.value)
         conn = str(v["connectivity_state"] or ConnectivityState.CONNECTED.value)
-        if not (
-            fc == 0
-            and (
-                cred == CredentialState.INVALID.value
-                or conn == ConnectivityState.UNREACHABLE.value
-            )
-        ):
+        exempt = fc == 0 and (
+            cred == CredentialState.INVALID.value
+            or conn == ConnectivityState.UNREACHABLE.value
+        )
+        acc_out = AccountInboxStatsOut(
+            account_id=v["account_id"],
+            unread_count=unread,
+            total_count=total,
+            fault_exempt=exempt,
+        )
+        accounts.append(acc_out)
+        if not exempt:
             active_accounts.append(acc_out)
     total_unread = (
         None
         if any((a.unread_count is None for a in active_accounts))
         else sum((a.unread_count or 0 for a in active_accounts))
     )
-    return GlobalStatsOut(total_unread=total_unread, accounts=accounts)
+    total_count = (
+        None
+        if any((a.total_count is None for a in active_accounts))
+        else sum((a.total_count or 0 for a in active_accounts))
+    )
+    return GlobalStatsOut(
+        total_unread=total_unread, total_count=total_count, accounts=accounts
+    )
 
 
 def query_global_inbox_stats(

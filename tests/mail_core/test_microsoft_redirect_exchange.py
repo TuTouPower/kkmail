@@ -79,15 +79,13 @@ def _fake_transports(captured, email="person@outlook.com"):
     return token_post, profile_get
 
 
-# REPLACED (simplified-flow verification): the original version of
-# test_exchange_uses_public_client_form_and_returns_tokens_and_email
-# asserted a single profile call (``profile_url == /me``). The exchange
-# now also verifies the granted scope and mailbox reachability (parity
-# with stage_verified_response), so it performs a second Graph call to
-# MAILBOX_URI and the single-URL expectation cannot hold. The test is
-# replaced as a whole below; the form/token/email expectations are kept
-# and extended to pin both Graph calls, not edited in place.
-def test_exchange_uses_public_client_form_and_returns_tokens_and_email():
+# REPLACED (simplified-flow verification): the original version asserted a single
+# profile call (/me), then MAILBOX_URI was added for mailbox verification.
+#
+# REPLACED AGAIN (t0244 static alias discovery): exchange_redirect_url_for_tokens
+# now also runs a best-effort static alias lookup against ALIASES_URI (and
+# returns provider_aliases), so the profile_urls sequence includes ALIASES_URI.
+def test_exchange_uses_public_client_form_returns_tokens_email_and_aliases():
     captured = {}
     token_post, profile_get = _fake_transports(captured)
     result = exchange_redirect_url_for_tokens(REDIRECT, token_post=token_post, profile_get=profile_get)
@@ -103,12 +101,14 @@ def test_exchange_uses_public_client_form_and_returns_tokens_and_email():
     assert captured["profile_urls"] == [
         "https://graph.microsoft.com/v1.0/me",
         microsoft_oauth.MAILBOX_URI,
+        microsoft_oauth.ALIASES_URI,
     ]
     assert captured["access_token"] == "ms-access"
     assert result["refresh_token"] == "ms-refresh"
     assert result["access_token"] == "ms-access"
     assert result["email"] == "person@outlook.com"
     assert result["client_id"] == DEFAULT_MICROSOFT_CLIENT_ID
+    assert result["provider_aliases"] == ["fallback@outlook.com"]
 
 
 def test_exchange_derives_custom_redirect_uri_from_pasted_url():

@@ -121,7 +121,7 @@ def _groups_by_id(session: Any) -> dict[UUID, AccountGroup]:
 
 def _recipient_addresses_for(acc: Account) -> list[str]:
     from sqlalchemy.orm import object_session
-    from mail_core.mail.storage.models import AccountAlias
+    from mail_core.mail.storage.account_aliases import list_account_aliases
 
     try:
         session = object_session(acc)
@@ -129,13 +129,7 @@ def _recipient_addresses_for(acc: Account) -> list[str]:
         return []
     if session is None:
         return []
-    return list(
-        session.scalars(
-            select(AccountAlias.alias_email)
-            .where(AccountAlias.account_id == acc.id)
-            .order_by(AccountAlias.alias_email.asc())
-        ).all()
-    )
+    return list_account_aliases(session, acc.id)
 
 
 def _to_account_dto(acc: Account, groups: dict[UUID, AccountGroup]) -> AccountDTO:
@@ -229,15 +223,26 @@ def create_account_app(
     credentials: dict[str, Any] | None = None,
     oauth_flow_id: str | None = None,
     principal: Any = None,
+    provider_aliases: list[str] | None = None,
 ) -> AccountDTO:
     if oauth_flow_id and credentials:
         raise ValueError("不能同时提交 OAuth 授权结果和手动凭据，请选择一种保存方式")
+    prefetched_aliases = (
+        list(provider_aliases)
+        if provider_aliases is not None
+        else _prefetch_provider_aliases(
+            provider=provider, email=email, credentials=credentials
+        )
+        if not oauth_flow_id
+        else []
+    )
     with _run_in_session() as session:
         if oauth_flow_id:
             from mail_core.accounts.oauth_flow import consume_oauth_flow_for_create
             from mail_core.accounts.service import lock_sidebar_layout
 
             lock_sidebar_layout(session)
+            flow_aliases: list[str] = []
             email, config, credentials = consume_oauth_flow_for_create(
                 session,
                 flow_id=oauth_flow_id,
@@ -245,7 +250,9 @@ def create_account_app(
                 provider=provider,
                 config=config,
                 group_id=group_id,
+                collected_aliases=flow_aliases,
             )
+            prefetched_aliases = flow_aliases
         acc = create_account(
             session,
             email=email,
@@ -255,6 +262,7 @@ def create_account_app(
             config=config,
             credentials=credentials,
         )
+        _save_provider_aliases(session, acc, prefetched_aliases)
         if acc.sync_enabled:
             _enqueue_initial_sync(session, acc.id)
         gmap = _groups_by_id(session)
@@ -273,11 +281,21 @@ def update_account_app(
     clear_credentials: list[str] | None = None,
     oauth_flow_id: str | None = None,
     principal: Any = None,
+    provider_aliases: list[str] | None = None,
 ) -> AccountDTO:
     if oauth_flow_id and (credentials or clear_credentials):
         raise ValueError(
             "不能同时提交 OAuth 授权结果和手动凭据修改，请选择一种保存方式"
         )
+    prefetched_aliases = (
+        list(provider_aliases)
+        if provider_aliases is not None
+        else _prefetch_provider_aliases(
+            provider="graph", email=None, credentials=credentials
+        )
+        if not oauth_flow_id and credentials and credentials.get("access_token")
+        else []
+    )
     with _run_in_session() as session:
         group_arg: object = ...
         if clear_group:
@@ -322,6 +340,10 @@ def update_account_app(
             credentials=credentials,
             clear_credentials=clear_credentials,
         )
+        if (acc.provider or "").lower() == "graph" and prefetched_aliases:
+            _save_provider_aliases(
+                session, acc, prefetched_aliases, emit_updated=True
+            )
         if prior_sync_enabled is not None and prior_sync_enabled != acc.sync_enabled:
             emit_event(
                 session,
@@ -338,6 +360,108 @@ def update_account_app(
 def delete_account_app(account_id: UUID) -> None:
     with _run_in_session() as session:
         delete_account(session, account_id)
+
+
+def _prefetch_provider_aliases(
+    *,
+    provider: str,
+    email: str | None,
+    credentials: dict[str, Any] | None,
+) -> list[str]:
+    """Fetch static Graph aliases before opening any DB session or advisory lock."""
+    try:
+        if (provider or "").lower() != "graph":
+            return []
+        token = (credentials or {}).get("access_token")
+        if not isinstance(token, str) or not token.strip():
+            return []
+        from mail_core.accounts.microsoft_oauth import fetch_provider_aliases
+
+        return fetch_provider_aliases(token, primary_email=email)
+    except Exception as exc:
+        log.warning("provider alias prefetch skipped: %s", safe_error(exc))
+        return []
+
+
+def _save_provider_aliases(
+    session: Any,
+    account: Account,
+    aliases: list[str],
+    *,
+    emit_updated: bool = False,
+) -> None:
+    """Persist prefetched Graph static aliases inside the account transaction."""
+    try:
+        if not aliases or (account.provider or "").lower() != "graph":
+            return
+        from mail_core.mail.storage.account_aliases import upsert_account_aliases
+
+        outcome = upsert_account_aliases(
+            session, account_id=account.id, aliases=aliases, source="provider"
+        )
+        if emit_updated and outcome.inserted:
+            emit_event(
+                session,
+                event_type=OutboxEventType.ACCOUNT_UPDATED.value,
+                account_id=account.id,
+                payload={"aliases_added": outcome.inserted},
+            )
+    except Exception as exc:
+        log.warning(
+            "provider alias sync skipped for account %s: %s",
+            account.id,
+            safe_error(exc),
+        )
+
+
+def add_account_alias_app(account_id: UUID, alias: str) -> AccountDTO:
+    from mail_core.mail.domain.recipient_aliases import normalize_addr_spec
+    from mail_core.mail.storage.account_aliases import upsert_account_aliases
+
+    cleaned = normalize_addr_spec(alias)
+    if cleaned is None:
+        raise ValueError("别名格式无效，请输入完整邮箱地址")
+    with _run_in_session() as session:
+        account = session.scalar(select(Account).where(Account.id == account_id))
+        if account is None:
+            raise LookupError("account not found")
+        if cleaned == normalize_addr_spec(account.email):
+            raise ValueError("别名不能与主邮箱相同")
+        outcome = upsert_account_aliases(
+            session, account_id=account.id, aliases=[cleaned], source="manual"
+        )
+        if outcome.inserted:
+            emit_event(
+                session,
+                event_type=OutboxEventType.ACCOUNT_UPDATED.value,
+                account_id=account.id,
+                payload={"aliases_added": outcome.inserted},
+            )
+        gmap = _groups_by_id(session)
+        return _to_account_dto(account, gmap)
+
+
+def delete_account_alias_app(account_id: UUID, alias: str) -> AccountDTO:
+    from mail_core.mail.domain.recipient_aliases import normalize_addr_spec
+    from mail_core.mail.storage.account_aliases import delete_account_alias
+
+    cleaned = normalize_addr_spec(alias)
+    if cleaned is None:
+        raise ValueError("别名格式无效，请输入完整邮箱地址")
+    with _run_in_session() as session:
+        account = session.scalar(select(Account).where(Account.id == account_id))
+        if account is None:
+            raise LookupError("account not found")
+        if not delete_account_alias(session, account_id=account.id, alias=cleaned):
+            raise LookupError("alias not found")
+        emit_event(
+            session,
+            event_type=OutboxEventType.ACCOUNT_UPDATED.value,
+            account_id=account.id,
+            payload={"alias_removed": cleaned},
+        )
+        gmap = _groups_by_id(session)
+        return _to_account_dto(account, gmap)
 
 
 def list_groups_app() -> list[GroupDTO]:

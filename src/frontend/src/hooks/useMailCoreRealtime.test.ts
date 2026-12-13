@@ -130,7 +130,7 @@ describe('createThrottledInvalidator', () => {
       locations: [{ folder_id: 'inbox-1', role: 'inbox' }],
     }
     queryClient.setQueryData(queryKeys.inbox(), [message])
-    queryClient.setQueryData(queryKeys.stats, { totalUnread: 1, byAccount: new Map([['acc-1', 1]]) })
+    queryClient.setQueryData(queryKeys.stats, { total_unread: 1, total_count: 1, accounts: [{ account_id: 'acc-1', unread_count: 1, total_count: 1, fault_exempt: false }] })
     let releaseRead!: () => void
     let readStarted!: () => void
     const started = new Promise<void>((resolve) => { readStarted = resolve })

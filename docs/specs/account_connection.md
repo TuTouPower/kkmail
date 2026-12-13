@@ -1,7 +1,7 @@
 ---
 slug: account_connection
 status: active
-tasks: [t0053, t0054, t0055, t0076, t0089, t0106, t0114, t0242]
+tasks: [t0053, t0054, t0055, t0076, t0089, t0106, t0114, t0242, t0244]
 ---
 # 账户连接与供应商技术规范 (Account Connection Specification)
 
@@ -52,6 +52,7 @@ ______________________________________________________________________
     - 服务端向 Microsoft 端点申请设备码并下发官方验证 URI 及短 User Code；
     - 轮询均在服务端受控执行并遵循单进程锁与指数退避，有效期不超过供应商上限与本地 10 分钟。长 Device Code 严禁返回前端。
 - **令牌与权限要求**：请求委托权限 `Mail.ReadWrite`、`User.Read`、`offline_access`；不信任未经核验的 UPN，必须校验真实邮箱与收件箱可达性。
+- **静态别名可选读取与平滑降级（t0244，依据 spike s0001 / finding d0004）**：授权核验成功后，以已存 `access_token` 独立可选请求 `/me?$select=mail,userPrincipalName,otherMails,proxyAddresses`，仅采纳 `smtp:`/`SMTP:` 条目及其他合法地址，清洗排除主邮箱后以 `source='provider'` 写入 `account_aliases`（创建账户与重新授权两条落库路径均执行；入站增量另走统一信封提取）。基础身份核验的 `/me?$select=id,mail` 保持不变：个人消费者账号对扩展字段为 HTTP 200 静默省略（非 400），组织账号需 `$select` 才返回 `proxyAddresses`，`otherMails` 另需本应用未持有的 `User-Mail.ReadWrite.All`——任何失败（400、超时、缺字段、非 smtp 条目）一律全吞降级为空集，绝不阻断授权、身份核验或收信。
 
 ______________________________________________________________________
 

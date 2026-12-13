@@ -206,7 +206,12 @@ def test_disabled_accounts_are_excluded_from_aggregate_scopes_but_remain_directl
     assert disabled_only_search.status_code == 200 and disabled_only_search.json()["total"] == 0
     disabled_only_stats = client.get("/api/mail/stats", params={"group_id": str(disabled_only_group_id)})
     assert disabled_only_stats.status_code == 200
-    assert disabled_only_stats.json() == {"total_unread": 0, "accounts": [], "folder_stats_by_account": None}
+    assert disabled_only_stats.json() == {
+        "total_unread": 0,
+        "total_count": 0,
+        "accounts": [],
+        "folder_stats_by_account": None,
+    }
 
     direct_disabled = client.get("/api/mail/inbox", params={"account_id": str(disabled_id)})
     assert direct_disabled.status_code == 200
@@ -234,7 +239,12 @@ def test_disabled_accounts_are_excluded_from_aggregate_scopes_but_remain_directl
     assert client.get("/api/mail/inbox").json()["items"] == []
     assert client.get("/api/mail/search", params={"q": phrase}).json()["total"] == 0
     global_stats_with_all_disabled = client.get("/api/mail/stats").json()
-    assert global_stats_with_all_disabled == {"total_unread": 0, "accounts": [], "folder_stats_by_account": None}
+    assert global_stats_with_all_disabled == {
+        "total_unread": 0,
+        "total_count": 0,
+        "accounts": [],
+        "folder_stats_by_account": None,
+    }
 
     _seq_before_noop = get_dispatcher().bus_head()[1]
     no_op_update = client.patch(f"/api/accounts/{disabled_id}", json={"sync_enabled": False})

@@ -1,11 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Search, RefreshCw, CheckCircle, SortAsc, Paperclip, X, Check, Flag, Mail, MailOpen, Trash2, ExternalLink, PanelLeft } from 'lucide-react'
-import { AnimatePresence, motion } from 'motion/react'
 import { api, apiRequest } from '../api/client'
 import { CollapseDisclosure, GlidingPill, RollingNumber } from '../design-system/motion'
-import { IS_TEST_ENV, POPOVER_ENTER_TRANSITION, POPOVER_EXIT_TRANSITION } from '../design-system/motionTokens'
+import { PopoverSurface } from '../design-system/PopoverSurface'
+import { usePopover } from '../design-system/usePopover'
 import { syncPlanFailureDetail, syncPlanProgress, waitForSyncPlan, zeroTargetNote } from '../api/sync'
+import { globalFolderStatsQueryOptions } from '../api/globalStats'
 import { accountScope, applyCachedReadStateWithRollback, beginReadMutation, fetchAccounts, flagOptimistic, invalidateMailListQueries, invalidateMailStatsQueries, markReadOptimistic, setReadOptimistic, queryClient, queryKeys, removeCachedMail, type MailItem } from '../api/queries'
 import { resolveViewScope, syncScopeForView } from '../lib/viewScope'
 import { newSyncClientRequestId } from '../lib/syncClientId'
@@ -15,12 +16,10 @@ import { hasMailId, mailKey } from '../lib/mailKey'
 import { MOBILE_MAX_WIDTH, useIsWide } from '../lib/viewport'
 import { listTitle } from '../lib/listTitle'
 import { confirmAction, errorMessage } from '../lib/actions'
-import { compareMailDates } from '../lib/mailDate'
 import { displayName } from '../lib/displayName'
 import { formatListDate } from '../lib/listDate'
 import { previewText } from '../lib/previewText'
 import { useMailStore } from '../store/mailStore'
-import { mapWithConcurrency } from '../lib/concurrency'
 export const SEARCH_MIN_CHARS = 2
 export const SEARCH_DEBOUNCE_MS = 250
 const LIST_LIMIT = 100
@@ -37,11 +36,6 @@ function isSearchTrigger(q: string): boolean {
   const trimmed = q.trim()
   if (isCjkTrigger(trimmed)) { return true }
   return trimmed.length >= SEARCH_MIN_CHARS
-}
-export const FOLDER_STATS_CONCURRENCY = 8
-function sumKnownCounts(counts: Array<number | null>): number | null {
-  if (!counts.length || counts.some((count) => count === null)) return null
-  return counts.reduce<number>((sum, count) => sum + (count ?? 0), 0)
 }
 const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarToggleRef?: Ref<HTMLButtonElement> }) {
   const view = useMailStore((s) => s.view)
@@ -167,17 +161,21 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     retry: false,
   })
   const folderStatsScope = groupId ? `group:${groupId}` : accountId ? `account:${accountId}` : 'all'
+  const enabledStatsAccountIds = accounts
+    .filter((account) => account.sync_enabled !== false)
+    .map((account) => account.id)
+  const shareGlobalStats = !groupId && !accountId && enabledStatsAccountIds.length > 0
+  const globalStatsOptions = globalFolderStatsQueryOptions(enabledStatsAccountIds, folderRole)
+  const sharedStatsQuery = useQuery({
+    ...globalStatsOptions,
+    enabled: shareGlobalStats && !searching,
+  })
   const folderStatsQuery = useQuery({
     queryKey: ['mail-core', 'folder-stats', folderStatsScope, folderRole, folderId ?? ''],
     queryFn: async ({ signal }) => {
       if (groupId) {
         const stats = await fetchGlobalStats(signal, groupId, folderRole)
-        const activeAccounts = stats.accounts.filter((item) => {
-          const acc = accounts.find((a) => a.id === item.account_id)
-          const isFaulty = acc && (acc.credential_state === 'invalid' || acc.connectivity_state === 'unreachable') && item.total_count === null
-          return !isFaulty
-        })
-        return { total: activeAccounts.length ? sumKnownCounts(activeAccounts.map((item) => item.total_count)) : 0, unread: stats.total_unread, }
+        return { total: stats.total_count ?? null, unread: stats.total_unread }
       }
       if (accountId) {
         const stats = await apiRequest<AccountFolderStatsOut>(`/api/mail/accounts/${encodeURIComponent(accountId)}/folder-stats`, { signal }).catch(() => null)
@@ -186,55 +184,26 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
         const targetFolders = folderId
           ? stats.folders.filter((f: AccountFolderStatsItemOut) => String(f.folder_id) === folderId)
           : stats.folders.filter((f: AccountFolderStatsItemOut) => f.role === folderRole && f.selectable !== false)
+        const sumKnown = (values: Array<number | null>): number | null =>
+          values.some((value) => value === null)
+            ? null
+            : values.reduce<number>((sum, value) => sum + (value ?? 0), 0)
         return {
-          total: targetFolders.length ? sumKnownCounts(targetFolders.map((folder) => folder.total_count)) : 0,
-          unread: targetFolders.length ? sumKnownCounts(targetFolders.map((folder) => folder.unread_count)) : 0,
+          total: targetFolders.length ? sumKnown(targetFolders.map((folder) => folder.total_count)) : 0,
+          unread: targetFolders.length ? sumKnown(targetFolders.map((folder) => folder.unread_count)) : 0,
         }
       }
-      const enabledAccounts = accounts.filter((account) => account.sync_enabled !== false)
-      if (enabledAccounts.length === 0) return { total: 0, unread: 0 }
-      const globalStats = await fetchGlobalStats(signal, undefined, folderRole, true).catch(() => null)
-      if (globalStats) {
-        if (globalStats.folder_stats_by_account) { for (const [accId, folders] of Object.entries(globalStats.folder_stats_by_account)) { queryClient.setQueryData(['mail-core', 'account-folders', accId], folders) } }
-        const enabledSet = new Set(enabledAccounts.map((a) => a.id))
-        const activeItems = globalStats.accounts.filter((item) => {
-          if (!enabledSet.has(item.account_id)) return false
-          const acc = enabledAccounts.find((a) => a.id === item.account_id)
-          const isFaulty = acc && (acc.credential_state === 'invalid' || acc.connectivity_state === 'unreachable') && item.total_count === null
-          return !isFaulty
-        })
-        return { total: activeItems.length ? sumKnownCounts(activeItems.map((item) => item.total_count)) : 0, unread: globalStats.total_unread, }
-      }
-      const statsList = await mapWithConcurrency(enabledAccounts, FOLDER_STATS_CONCURRENCY, async (a) => {
-        const res = await apiRequest<AccountFolderStatsOut>(`/api/mail/accounts/${encodeURIComponent(a.id)}/folder-stats`, { signal }).catch(() => null)
-        return { account: a, stats: res }
-      })
-      if (statsList.some((item) => item.stats === null)) return null
-      let total = 0
-      let unread = 0
-      let totalUnknown = false
-      let unreadUnknown = false
-      for (const { account: a, stats: s } of statsList) {
-        if (!s) return null
-        const isFaulty = (a.credential_state === 'invalid' || a.connectivity_state === 'unreachable') && s.folders.length === 0
-        if (isFaulty) { continue }
-        if (s.folders.length === 0) {
-          totalUnknown = true
-          unreadUnknown = true
-          continue
-        }
-        const targetFolders = s.folders.filter((f: AccountFolderStatsItemOut) => f.role === folderRole && f.selectable !== false)
-        const accountTotal = targetFolders.length ? sumKnownCounts(targetFolders.map((folder) => folder.total_count)) : 0
-        const accountUnread = targetFolders.length ? sumKnownCounts(targetFolders.map((folder) => folder.unread_count)) : 0
-        if (accountTotal === null) totalUnknown = true
-        else total += accountTotal
-        if (accountUnread === null) unreadUnknown = true
-        else unread += accountUnread
-      }
-      return { total: totalUnknown ? null : total, unread: unreadUnknown ? null : unread }
+      return { total: 0, unread: 0 }
     },
-    enabled: (Boolean(groupId) || Boolean(accountId) || accounts.length > 0) && !searching,
+    enabled: !shareGlobalStats && (Boolean(groupId) || Boolean(accountId) || accounts.length > 0) && !searching,
+    retry: false,
   })
+  const folderStats = shareGlobalStats
+    ? sharedStatsQuery.data
+      ? { total: sharedStatsQuery.data.total_count ?? null, unread: sharedStatsQuery.data.total_unread }
+      : undefined
+    : folderStatsQuery.data
+  const folderStatsFailed = shareGlobalStats ? sharedStatsQuery.isError : folderStatsQuery.isError
   const active = searching ? searchInfiniteQuery : inboxInfiniteQuery
   const raw: MailItem[] = useMemo(() => {
     const pages = (searching ? searchInfiniteQuery.data?.pages : inboxInfiniteQuery.data?.pages) || []
@@ -252,14 +221,14 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const hasMore = Boolean(searching ? searchInfiniteQuery.hasNextPage : inboxInfiniteQuery.hasNextPage)
   const loadingMore = Boolean(searching ? searchInfiniteQuery.isFetchingNextPage : inboxInfiniteQuery.isFetchingNextPage)
   const firstSearchPage = searchInfiniteQuery.data?.pages?.[0]
-  const totalCount = searching ? (firstSearchPage?.total ?? null) : (folderStatsQuery.data?.total ?? null)
-  const serverUnread = searching ? (firstSearchPage?.unread_total ?? null) : (folderStatsQuery.data?.unread ?? null)
-  const totalUnknown = !searching && (folderStatsQuery.isError || folderStatsQuery.data === null || folderStatsQuery.data === undefined || folderStatsQuery.data.total === null)
+  const totalCount = searching ? (firstSearchPage?.total ?? null) : (folderStats?.total ?? null)
+  const serverUnread = searching ? (firstSearchPage?.unread_total ?? null) : (folderStats?.unread ?? null)
+  const totalUnknown = !searching && (folderStatsFailed || folderStats === undefined || folderStats === null || folderStats.total === null)
   const unreadUnknown = searching ? raw.some((m) => m.is_read === null) : (
-    folderStatsQuery.isError ||
-    folderStatsQuery.data === null ||
-    folderStatsQuery.data === undefined ||
-    folderStatsQuery.data.unread === null
+    folderStatsFailed ||
+    folderStats === undefined ||
+    folderStats === null ||
+    folderStats.unread === null
   )
   const unreadCount = unreadUnknown ? null : searching ? (serverUnread ?? raw.filter((m) => m.is_read === false).length) : serverUnread ?? 0
   const [actionStatus, setActionStatus] = useState('')
@@ -320,14 +289,12 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     [handleLoadMore],
   )
   const visible = useMemo(() => {
-    return raw
-      .filter((m) => {
-        if ((favoriteCategory === 'unread' || listFilter === 'unread') && m.is_read !== false) return false
-        if (listFilter === 'flagged' && !m.is_flagged) return false
-        return true
-      })
-      .sort((a, b) => compareMailDates(a.date, b.date, sortNewest))
-  }, [raw, favoriteCategory, listFilter, sortNewest])
+    return raw.filter((m) => {
+      if ((favoriteCategory === 'unread' || listFilter === 'unread') && m.is_read !== false) return false
+      if (listFilter === 'flagged' && !m.is_flagged) return false
+      return true
+    })
+  }, [raw, favoriteCategory, listFilter])
   const virtualWindow = useMemo(() => {
     const firstVisible = Math.min(visible.length, Math.floor(messageListScrollTop / MESSAGE_ROW_SLOT_HEIGHT))
     const start = Math.max(0, firstVisible - MESSAGE_LIST_OVERSCAN)
@@ -345,28 +312,23 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const [contextMenu, setContextMenu] = useState<{
     x: number
     y: number
-    originX: number
-    originY: string
     mail: MailItem
   } | null>(null)
-  useEffect(() => {
-    if (!contextMenu) return
-    function handlePointerDown(e: MouseEvent) {
-      const target = e.target as HTMLElement | null
-      if (!target?.closest('.context-menu')) { setContextMenu(null) }
-    }
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') { setContextMenu(null) }
-    }
-    window.addEventListener('pointerdown', handlePointerDown)
-    window.addEventListener('keydown', handleKeyDown)
-    return () => {
-      window.removeEventListener('pointerdown', handlePointerDown)
-      window.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [contextMenu])
+  const listPaneRef = useRef<HTMLElement | null>(null)
+  const contextVirtualAnchor = contextMenu
+    ? { top: contextMenu.y, left: contextMenu.x, width: 0, bottom: contextMenu.y }
+    : null
+  const contextPopover = usePopover<HTMLElement>({
+    open: Boolean(contextMenu),
+    onOpenChange: (next) => {
+      if (!next) setContextMenu(null)
+    },
+    virtualAnchor: contextVirtualAnchor,
+    resolvePortalTarget: () => listPaneRef.current,
+    initialFocus: 'first-menuitem',
+  })
   async function handleToggleRead(m: MailItem) {
-    setContextMenu(null)
+    contextPopover.hide(true)
     try {
       await setReadOptimistic([m], m.is_read !== true)
     } catch (err) {
@@ -374,7 +336,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     }
   }
   async function handleToggleFlag(m: MailItem) {
-    setContextMenu(null)
+    contextPopover.hide(true)
     try {
       await flagOptimistic(m, !m.is_flagged)
     } catch (err) {
@@ -382,7 +344,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     }
   }
   async function handleTrash(m: MailItem) {
-    setContextMenu(null)
+    contextPopover.hide(true)
     if (!confirmAction(`将「${m.subject}」移到废纸篓？`)) return
     try {
       await postMailCoreMessageTrash(m.id)
@@ -497,7 +459,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     await Promise.all([invalidateMailListQueries(), invalidateMailStatsQueries()])
   }
   return (
-    <section className="list-pane" aria-label="邮件列表">
+    <section ref={listPaneRef} className="list-pane" aria-label="邮件列表">
       <div className="list-header">
         <div className="list-title-row">
           <div className="list-heading" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -645,13 +607,8 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
                 onClick={() => openMessage(m)}
                 onContextMenu={(e) => {
                   e.preventDefault()
-                  const menuWidth = 180
-                  const menuHeight = 260
-                  const x = Math.min(e.clientX, (window.innerWidth || 800) - menuWidth - 8)
-                  const y = Math.min(e.clientY, (window.innerHeight || 600) - menuHeight - 8)
-                  const originX = Math.max(8, Math.min(menuWidth - 8, Math.round(e.clientX - x)))
-                  const originY = e.clientY > y + 12 ? '100%' : '0px'
-                  setContextMenu({ x, y, originX, originY, mail: m })
+                  contextPopover.anchorRef.current = e.currentTarget
+                  setContextMenu({ x: e.clientX, y: e.clientY, mail: m })
                   setSelectedKey(mailKey(m))
                 }}
                 onKeyDown={(e) => {
@@ -704,16 +661,16 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
           </div>
         )}
       </div>
-      {IS_TEST_ENV ? (
-        contextMenu && (
-          <div className="context-menu" role="menu" style={{ top: contextMenu.y, left: contextMenu.x }} onClick={(e) => e.stopPropagation()} >
+      <PopoverSurface controller={contextPopover} className="context-menu" role="menu" onClick={(e) => e.stopPropagation()}>
+        {contextMenu && (
+          <>
             <button
               type="button"
               className="context-menu-item"
               role="menuitem"
               onClick={() => {
                 const m = contextMenu.mail
-                setContextMenu(null)
+                contextPopover.hide(true)
                 openMessage(m)
               }}
             >
@@ -734,56 +691,9 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
               <Trash2 size={14} />
               <span>移到废纸篓</span>
             </button>
-          </div>
-        )
-      ) : (
-        <AnimatePresence>
-          {contextMenu && (
-            <motion.div
-              key="mail-context-menu"
-              className="context-menu"
-              role="menu"
-              initial={{ opacity: 0, scale: 0.96, filter: 'blur(4px)' }}
-              animate={{ opacity: 1, scale: 1, filter: 'blur(0px)', transition: POPOVER_ENTER_TRANSITION }}
-              exit={{ opacity: 0, scale: 0.97, filter: 'blur(3px)', transition: POPOVER_EXIT_TRANSITION }}
-              style={{
-                top: contextMenu.y,
-                left: contextMenu.x,
-                transformOrigin: `${contextMenu.originX}px ${contextMenu.originY}`,
-              }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                className="context-menu-item"
-                role="menuitem"
-                onClick={() => {
-                  const m = contextMenu.mail
-                  setContextMenu(null)
-                  openMessage(m)
-                }}
-              >
-                <ExternalLink size={14} />
-                <span>打开</span>
-              </button>
-              <div className="context-menu-separator" />
-              <button type="button" className="context-menu-item" role="menuitem" onClick={() => handleToggleRead(contextMenu.mail)} >
-                {contextMenu.mail.is_read ? <Mail size={14} /> : <MailOpen size={14} />}
-                <span>{contextMenu.mail.is_read ? '标为未读' : '标为已读'}</span>
-              </button>
-              <button type="button" className="context-menu-item" role="menuitem" onClick={() => handleToggleFlag(contextMenu.mail)} >
-                <Flag size={14} />
-                <span>{contextMenu.mail.is_flagged ? '取消旗标' : '标记旗标'}</span>
-              </button>
-              <div className="context-menu-separator" />
-              <button type="button" className="context-menu-item danger" role="menuitem" onClick={() => handleTrash(contextMenu.mail)} >
-                <Trash2 size={14} />
-                <span>移到废纸篓</span>
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      )}
+          </>
+        )}
+      </PopoverSurface>
     </section>
   )
 })

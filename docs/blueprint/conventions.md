@@ -49,7 +49,11 @@
     - IMAP 报头元数据扫描必须保持原始字节，严禁在 MIME 解析前全局通过 UTF-8 `replace` 解码；
     - 报头字段解码顺序：优先遵守有效 RFC 2047 charset；无声明或未知字节按严格 UTF-8 → 严格 GB18030（兼容 GBK/GB2312）→ UTF-8 有损替换（`replace`）顺序确定性回退；
     - 损坏或未知字段采用独立降级，不得阻断整页同步，不得污染相邻字段。
-2. **Gmail 身份单一实现与标签投影边界**：
+2. **收件别名报头抓取与防污染约束（t0244）**：
+    - IMAP 元数据 FETCH 只抓 `FROM TO CC SUBJECT MESSAGE-ID DELIVERED-TO X-ORIGINAL-TO ENVELOPE-TO X-FORWARDED-TO`（不再抓 `IN-REPLY-TO`/`REFERENCES`）；投递信封头逐个独立容错解析，坏字节只丢该头地址、不阻断整页，透传为 `delivered_to_addresses` 并保留 `to_addresses`/`cc_addresses`；Graph 入站元数据同字段透传；
+    - 全量基线与日常增量必须共用同一别名提取器（`mail/domain/recipient_aliases.py`，在 `sync/metadata.upsert_messages` 一处收口，禁止第二条路径自写提取）：跳过 `folder.role in ('sent','drafts')`；发件人即主邮箱且无可用信封头不从 `To` 提取；信封头优先、收件人 ≤3 时合法 `To` 仅作补充；无信封头 ≤3 全采纳、大群发仅同域名（Gmail 只认点号/`+tag` 等价变体）；统一小写纯 `addr-spec` 并排除主邮箱，幂等 upsert 刷新 `last_seen_at`；手动别名 `source='manual'`、删除为直删行不建墓碑；Graph `/me` 扩展别名字段只作可选读取全吞降级（s0001/d0004），基础 `$select=id,mail` 核验不可牵连；
+    - `AccountDTO.recipient_addresses` 只返回清洗去重结果；别名提取禁改 `message_search.to_text` 的邮件级检索语义。
+3. **Gmail 身份单一实现与标签投影边界**：
     - Gmail 账号只由 `mail_core/mail/domain/folder_views.py` 的 `is_gmail_account` 判定（邮箱域名 `gmail.com` / `googlemail.com` 或精确 IMAP host 白名单，配置读取顺序 `imap_host` 优先、其次 `host`），禁止 `gmail` 子串匹配；运行时发现与历史回填共用该边界；
     - `X-GM-LABELS` 快照必须区分未提供/截断（`None`，保留派生视图成员）、明确空列表（`()`，清除成员）与完整标签列表（替换成员）；旧 UID 的 delta flag 变化必须重读标签；
     - 派生视图（`kind="view"`）不构成消息存活依据，最后一个物理容器位置消失时连带清理视图位置与消息；标签回填仅在全部目标目录成功后写入 `label_backfill_completed_at` 与 `label_backfill_version`。
@@ -74,7 +78,7 @@
     - 快捷键（Windows/Linux `Ctrl + Shift + .`，macOS `⌘ + Shift + .`）唤出/关闭浮标；点击浮标执行 `preventDefault` 与 `stopPropagation` 并复制 `[UI:XXNN] 区域 · 描述`（不含运行时数据或凭据）；`Esc` 仅退出引用模式并阻断级联关闭。
 2. **自定义下拉与弹层原语纪律**：
     - 应用源码禁止原生 `<select>` / `<datalist>`（由 `check_native_select.mjs` 静态拦截源码与 design-system CSS 原生选择器），统一使用 `src/frontend/src/design-system/Select.tsx` 的 `Select` / `Combobox` 原语，仅引用 `--dropdown-*` 语义 token；
-    - `Select`、`Combobox` 与阅读页图片菜单共用 `src/frontend/src/design-system/usePopover.ts` 单一弹层状态机，并由 `PopoverSurface` portal 至最近打开的 `dialog` 或 `body`（`fixed` 定位规避滚动裁剪，首次 `Escape` 仅关闭弹层并恢复触发器焦点），禁止另写第二套弹层外部点击/键盘状态机。
+    - `Select`、`Combobox`、阅读页图片菜单、邮件列表右键菜单与侧栏分组操作菜单共用 `src/frontend/src/design-system/useDismissLayer.ts` 的同一外部点击/Escape 层级栈，并由 `PopoverSurface` portal 至最近打开的 `dialog`、侧栏容器或 `body`（`fixed` 定位规避滚动裁剪，`Escape` 只关闭栈顶浮层并恢复触发器焦点），禁止另写第二套弹层外部点击/键盘状态机。
 
 ## 七、 同步、统计、健康态与错误可见性不变量
 

@@ -1,0 +1,20 @@
+{
+  "tid": "t0244",
+  "attempt": 1,
+  "execution_id": "2a9c612320224feb8ff6176a1451b83f",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0244_recipient_alias_envelope_discovery",
+  "base_sha": "2afe15a4ef8f400e55de5a877917f917f8e85280",
+  "spec_source_sha": "2afe15a4ef8f400e55de5a877917f917f8e85280",
+  "tests": "全量后端 PG+Dovecot 门禁 `.scratch/test_runs/78f4897960844712979515c9ec998187`（2217 collected / 2216 passed / 0 failed / 1 `/dev/shm` skipped，总覆盖率 85%）；定向 PG+Dovecot 97 passed；单元测试 95 passed / 8 DB-skipped；模板契约 `.repo_template/tests -m contract` 416 passed / 1 skipped；前端 `npm test`（62 文件 702 passed + `openapi:check` + `css:check`）、`tsc -b`、`vite build`、`oxlint --deny-warnings`、`export_openapi.py --check`、`check_dep_locks.py --check`、`check_doc_sensitive.py` 全过",
+  "blackbox": "Playwright stubApi E2E `npm run test:e2e` 33 passed（含 `recipient_alias.spec.ts`）；全栈真实 PG+Worker E2E `scripts/run_full_stack_e2e.py` 8 passed",
+  "review": "Round 2 双轴 PASS（code/test 均 PASS，`reviewed_scope=9e174dd733bb5c07`，`round=2`）；Round 1 共 9 条 finding（code 5 important + 1 minor、test 2 important + 1 minor）全部已修并在 Round 2 复核消除，Round 2 新增 1 条 minor（`t0244_code_f0007`）已转 `t0249`（`遗留`）",
+  "review_scope": "9e174dd733bb5c07",
+  "follow_up_tasks": [
+    "t0249"
+  ],
+  "findings": [
+    "d0004"
+  ]
+}

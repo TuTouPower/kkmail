@@ -316,7 +316,7 @@ export function setCachedReadState(keys: Iterable<string>, isRead: boolean) {
 }
 const READ_MUTATION_BATCH_SIZE = 50
 type ReadStatus = MailItem['is_read']
-type SidebarStatsCache = { totalUnread: number | null; byAccount: Map<string, number | null> }
+type CachedGlobalStats = { total_unread: number | null; accounts: Array<{ account_id: string; unread_count: number | null }> }
 const readOperationRevisions = new Map<string, number>()
 const pendingReadRequests = new Map<string, Promise<void>>()
 let pendingReadMutationCount = 0
@@ -348,13 +348,20 @@ function updateCachedReadStatistics(item: MailItem, previous: ReadStatus, next: 
   const locations = item.locations || []
   const inboxLocations = locations.filter((location) => location.role === 'inbox').length
   if (accountEnabled && inboxLocations) {
-    queryClient.setQueriesData<SidebarStatsCache>({ queryKey: queryKeys.stats }, (old) => {
+    queryClient.setQueriesData<CachedGlobalStats>({ queryKey: queryKeys.stats }, (old) => {
       if (!old) return old
-      const accountUnread = old.byAccount.get(item.accountId!)
-      if (typeof accountUnread !== 'number') return old
-      const byAccount = new Map(old.byAccount)
-      byAccount.set(item.accountId!, Math.max(0, accountUnread + delta * inboxLocations))
-      return { ...old, totalUnread: incrementKnownUnread(old.totalUnread, delta * inboxLocations) ?? null, byAccount, }
+      const target = old.accounts.find((entry) => entry.account_id === item.accountId)
+      if (!target || typeof target.unread_count !== 'number') return old
+      const accounts = old.accounts.map((entry) =>
+        entry.account_id === item.accountId
+          ? { ...entry, unread_count: Math.max(0, target.unread_count! + delta * inboxLocations) }
+          : entry,
+      )
+      return {
+        ...old,
+        total_unread: incrementKnownUnread(old.total_unread, delta * inboxLocations) ?? null,
+        accounts,
+      }
     })
   }
   const scopes = [`account:${item.accountId}`]

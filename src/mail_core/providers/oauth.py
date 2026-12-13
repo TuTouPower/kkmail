@@ -637,6 +637,7 @@ def urllib_json_request(
     _sleep_fn: Any = None,
     permit_factory: Any = None,
     traffic_class: Any = "foreground",
+    max_retries: int = 3,
 ) -> Any:
     import http.client
     import ssl
@@ -645,7 +646,6 @@ def urllib_json_request(
     from mail_core.providers.connection_slots import permit_scope
 
     sleep = _sleep_fn or time.sleep
-    max_retries = 3
     method_upper = method.upper()
     retryable = method_upper in {"GET", "HEAD"}
     urlopen_kwargs: dict[str, Any] = {

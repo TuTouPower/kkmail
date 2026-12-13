@@ -87,8 +87,11 @@ def test_query_global_inbox_stats_excludes_disabled_accounts_and_keeps_enabled_s
         # enabled-but-failed account stays listed with unknown counts.
         assert set(by_id) == {acc1.id, acc3.id}
         assert result.total_unread == 5
+        assert result.total_count == 10
         assert by_id[acc1.id].unread_count == 5
+        assert by_id[acc1.id].fault_exempt is False
         assert by_id[acc3.id].unread_count is None
+        assert by_id[acc3.id].fault_exempt is True
 
 
 @requires_db
@@ -169,3 +172,5 @@ def test_api_mail_stats_endpoint():
             assert data["accounts"][0]["account_id"] == str(acc_id)
             assert data["accounts"][0]["unread_count"] == 4
             assert data["accounts"][0]["total_count"] == 12
+            assert data["total_count"] is None
+            assert data["accounts"][0]["fault_exempt"] is False

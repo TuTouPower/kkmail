@@ -265,6 +265,12 @@ export const api = {
   deleteAccount(id: string) {
     return apiRequest<unknown>(`/api/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
+  addAccountAlias(id: string, alias: string) {
+    return postJson<AccountSummary>(`/api/accounts/${encodeURIComponent(id)}/aliases`, { alias })
+  },
+  deleteAccountAlias(id: string, alias: string) {
+    return apiRequest<AccountSummary>(`/api/accounts/${encodeURIComponent(id)}/aliases/${encodeURIComponent(alias)}`, { method: 'DELETE' })
+  },
   createSyncIntent(payload: SyncIntentIn) {
     return postJson<SyncPlanOut>('/api/mail/sync/intents', payload)
   },

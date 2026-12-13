@@ -612,10 +612,7 @@
 }
 
 .tree-group-menu {
-  position: absolute;
   z-index: var(--z-menu);
-  top: 30px;
-  right: 4px;
   min-width: 150px;
   padding: 4px;
   border: 1px solid var(--line);
@@ -1868,6 +1865,9 @@
 .settings-checkbox { display: flex; align-items: center; gap: 8px; padding-top: 23px; align-self: start; min-height: 59px; font-size: 12px; }
 .settings-checkbox input { accent-color: var(--accent); }
 .settings-notice { padding: 10px 12px; border-radius: 8px; background: var(--surface-2); color: var(--muted); font-size: 12px; line-height: 1.7; }
+.settings-alias-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.settings-alias-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 12px; min-width: 0; }
+.settings-alias-list li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .settings-advanced { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 18px; }
 .settings-advanced summary { cursor: pointer; font-size: 12px; color: var(--subtle); margin-bottom: 12px; }
 .settings-advanced textarea { min-height: 100px; resize: vertical; font-family: var(--font-mono); }

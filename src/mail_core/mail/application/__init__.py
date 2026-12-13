@@ -56,6 +56,8 @@ _EXPORTS: dict[str, str] = {
     "create_account_app": "accounts",
     "update_account_app": "accounts",
     "delete_account_app": "accounts",
+    "add_account_alias_app": "accounts",
+    "delete_account_alias_app": "accounts",
     "list_groups_app": "accounts",
     "create_group_app": "accounts",
     "delete_group_app": "accounts",
