@@ -682,6 +682,80 @@ def cancel_oauth_flow(flow_id: str, principal: AuthPrincipal) -> dict[str, Any]:
     return {"ok": True, "status": "cancelled"}
 
 
+def _assert_create_flow_not_expired(
+    flow: dict[str, Any],
+    *,
+    store: CredentialStore,
+    principal: AuthPrincipal | None,
+    clean_id: str,
+) -> None:
+    """Reject an expired create flow without writing any flow state.
+
+    Only the active-flow pointer is cleared before raising. Stateful expiry
+    (rewriting ``status``/dropping staged secrets) is ``_expire_flow_if_needed``.
+    """
+    if time.time() < float(flow.get("expires_at") or 0):
+        return
+    if principal is not None:
+        _clear_matching_active_pointer(store, session_binding_key(principal), clean_id)
+    raise ValueError("OAuth 授权结果已过期，请重新发起授权")
+
+
+def _assert_create_flow_available(flow: dict[str, Any], provider: str) -> None:
+    if flow.get("consumed") or flow.get("status") != "authorized":
+        raise ValueError("OAuth 授权尚未完成或授权结果已被使用，请重新发起授权")
+    if flow.get("intent") != "create":
+        raise ValueError("该 OAuth 授权流程仅用于重新授权既有账户，不能用于新建账户")
+    if flow.get("account_provider") != (provider or "").lower():
+        raise ValueError("OAuth 授权协议与当前账户协议不匹配")
+
+
+def _create_flow_credentials(flow: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    verified_email = str(flow.get("verified_email") or "").strip().lower()
+    staged = dict(flow.get("staged_credentials") or {})
+    if not verified_email or not staged.get("refresh_token") or not staged.get("client_id"):
+        raise ValueError("OAuth 授权结果缺少已核实的邮箱或离线凭据")
+    return verified_email, staged
+
+
+def _merged_create_config(flow: dict[str, Any], config: dict[str, Any] | None) -> dict[str, Any]:
+    from mail_core.accounts.connection import normalize_account_config
+
+    provider_options: dict[str, Any] = {}
+    if flow.get("provider") == "microsoft":
+        provider_options = {
+            "oauth_tenant": flow["tenant"],
+            "microsoft_user_id": flow["microsoft_user_id"],
+        }
+    return normalize_account_config(
+        {
+            **(config or {}),
+            "provider_profile": str(flow.get("provider") or "microsoft"),
+            "oauth_client_type": str(flow.get("client_type") or "public"),
+            **provider_options,
+        }
+    )
+
+
+def _assert_create_email_available(session: Session, verified_email: str) -> None:
+    if session.scalar(select(Account.id).where(Account.email == verified_email)) is not None:
+        raise ValueError(
+            f"邮箱账户 {verified_email} 已存在，不能重复添加或覆盖现有账户"
+        )
+
+
+def _mark_create_flow_consumed(
+    flow: dict[str, Any], collected_aliases: list[str] | None
+) -> None:
+    flow["consumed"] = True
+    flow["status"] = "consumed"
+    flow.pop("staged_credentials", None)
+    if collected_aliases is not None:
+        collected_aliases.extend(
+            str(a) for a in (flow.pop("provider_aliases", None) or ()) if a
+        )
+
+
 def consume_oauth_flow_for_create(
     session: Session,
     *,
@@ -702,67 +776,21 @@ def consume_oauth_flow_for_create(
     )
     with credential_edit(store, ref, session=sess_arg) as flow:
         _verify_flow_owner(flow, principal)
-        if time.time() >= float(flow.get("expires_at") or 0):
-            if principal is not None:
-                _clear_matching_active_pointer(
-                    store, session_binding_key(principal), clean_id
-                )
-            raise ValueError("OAuth 授权结果已过期，请重新发起授权")
-        if flow.get("consumed") or flow.get("status") != "authorized":
-            raise ValueError("OAuth 授权尚未完成或授权结果已被使用，请重新发起授权")
-        if flow.get("intent") != "create":
-            raise ValueError(
-                "该 OAuth 授权流程仅用于重新授权既有账户，不能用于新建账户"
-            )
-        if flow.get("account_provider") != (provider or "").lower():
-            raise ValueError("OAuth 授权协议与当前账户协议不匹配")
+        _assert_create_flow_not_expired(
+            flow, store=store, principal=principal, clean_id=clean_id
+        )
+        _assert_create_flow_available(flow, provider)
         if group_id is not None and session.get(AccountGroup, group_id) is None:
             raise LookupError("group not found")
-        verified_email = str(flow.get("verified_email") or "").strip().lower()
-        staged = dict(flow.get("staged_credentials") or {})
-        if (
-            not verified_email
-            or not staged.get("refresh_token")
-            or (not staged.get("client_id"))
-        ):
-            raise ValueError("OAuth 授权结果缺少已核实的邮箱或离线凭据")
-        from mail_core.accounts.connection import (
-            normalize_account_config,
-            validate_connection,
-        )
+        verified_email, staged = _create_flow_credentials(flow)
+        merged_config = _merged_create_config(flow, config)
+        from mail_core.accounts.connection import validate_connection
 
-        merged_config = normalize_account_config(
-            {
-                **(config or {}),
-                "provider_profile": str(flow.get("provider") or "microsoft"),
-                "oauth_client_type": str(flow.get("client_type") or "public"),
-                **(
-                    {
-                        "oauth_tenant": flow["tenant"],
-                        "microsoft_user_id": flow["microsoft_user_id"],
-                    }
-                    if flow.get("provider") == "microsoft"
-                    else {}
-                ),
-            }
-        )
         validate_connection(
             verified_email, (provider or "").lower(), merged_config, staged
         )
-        if (
-            session.scalar(select(Account.id).where(Account.email == verified_email))
-            is not None
-        ):
-            raise ValueError(
-                f"邮箱账户 {verified_email} 已存在，不能重复添加或覆盖现有账户"
-            )
-        flow["consumed"] = True
-        flow["status"] = "consumed"
-        flow.pop("staged_credentials", None)
-        if collected_aliases is not None:
-            collected_aliases.extend(
-                str(a) for a in (flow.pop("provider_aliases", None) or ()) if a
-            )
+        _assert_create_email_available(session, verified_email)
+        _mark_create_flow_consumed(flow, collected_aliases)
     _delete_ref(store, ref, session=session)
     if principal is not None:
         _clear_matching_active_pointer(

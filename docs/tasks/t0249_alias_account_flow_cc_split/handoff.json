@@ -1,0 +1,16 @@
+{
+  "tid": "t0249",
+  "attempt": 1,
+  "execution_id": "e2df8fd03e11409bb12838024baf8ab6",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0249_alias_account_flow_cc_split",
+  "base_sha": "a7640db56f12dd755f8d434c1d7240b9bc771293",
+  "spec_source_sha": "a7640db56f12dd755f8d434c1d7240b9bc771293",
+  "tests": "定向别名/OAuth/锁序 97 passed；后端全量 PG 套件 2227 passed / 1 skipped；OpenAPI 无漂移。",
+  "blackbox": "纯内部重构，无用户可见行为变化；沿用 t0245 的 Playwright 33 项通过结果。",
+  "review": "Round 1 PASS（1 minor）→ Round 2 PASS（0 finding），`review_scope=ok`。",
+  "review_scope": "bec865b02cb9c659",
+  "follow_up_tasks": [],
+  "findings": []
+}

@@ -34,9 +34,9 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：OAuth 新建账户时，收件别名校验规则保持既有拒绝语义（控制字符、替换字符、空白、引号/括号/反斜杠/逗号/冒号/分号、域段 `/?#`、本地段与域段首尾点、连续点、超长地址均被拒绝），创建后账户 `recipient_addresses` 与拆分前一致；个人账号别名端点返回 400 时账户仍可创建。
-- [ ] AC-0002：Graph 全量/增量同步与手动重新授权路径的别名提取结果不变：`mail`、`userPrincipalName`、`otherMails`、`smtp:` proxyAddresses 仍被清洗去重并剔除主邮箱，非 `smtp:` 方案与损坏字段被忽略；重复同步不重复产生 `account.updated`。
-- [ ] AC-0003：`consume_oauth_flow_for_create`、`update_account_app`、`_clean_addr_spec`、`extract_provider_aliases` 拆分后对外 HTTP/OpenAPI 契约与既有调用签名不变，`t0244` 的别名/OAuth 单元与 PG 集成测试全部保持通过。
+- [x] AC-0001：OAuth 新建账户时，收件别名校验规则保持既有拒绝语义（控制字符、替换字符、空白、引号/括号/反斜杠/逗号/冒号/分号、域段 `/?#`、本地段与域段首尾点、连续点、超长地址均被拒绝），创建后账户 `recipient_addresses` 与拆分前一致；个人账号别名端点返回 400 时账户仍可创建。
+- [x] AC-0002：Graph 全量/增量同步与手动重新授权路径的别名提取结果不变：`mail`、`userPrincipalName`、`otherMails`、`smtp:` proxyAddresses 仍被清洗去重并剔除主邮箱，非 `smtp:` 方案与损坏字段被忽略；重复同步不重复产生 `account.updated`。
+- [x] AC-0003：`consume_oauth_flow_for_create`、`update_account_app`、`_clean_addr_spec`、`extract_provider_aliases` 拆分后对外 HTTP/OpenAPI 契约与既有调用签名不变，`t0244` 的别名/OAuth 单元与 PG 集成测试全部保持通过。
 
 ### 可测试性声明
 

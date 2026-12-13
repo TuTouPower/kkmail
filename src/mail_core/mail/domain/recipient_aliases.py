@@ -10,25 +10,49 @@ _GMAIL_FAMILY = frozenset({"gmail.com", "googlemail.com"})
 _SKIP_ROLES = frozenset({"sent", "drafts"})
 
 
-def _clean_addr_spec(raw: str) -> str | None:
-    addr = raw.strip().strip("<>").strip().strip('"').strip("'").lower()
-    if not addr or len(addr) > 320 or addr.count("@") != 1:
-        return None
+_FORBIDDEN_ADDR_CHARS = '<>()[]\\",:;'
+_DOMAIN_RESERVED_CHARS = "/?#"
+
+
+def _normalize_addr_token(raw: str) -> str:
+    return raw.strip().strip("<>").strip().strip('"').strip("'").lower()
+
+
+def _has_forbidden_addr_characters(addr: str) -> bool:
     if any(
         ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch == "\ufffd"
         for ch in addr
     ):
+        return True
+    return any(ch in addr for ch in _FORBIDDEN_ADDR_CHARS)
+
+
+def _is_valid_local_part(local: str) -> bool:
+    if not local:
+        return False
+    return not (
+        local.startswith(".") or local.endswith(".") or ".." in local
+    )
+
+
+def _is_valid_domain_part(domain: str) -> bool:
+    if not domain or "." not in domain:
+        return False
+    if any(ch in domain for ch in _DOMAIN_RESERVED_CHARS):
+        return False
+    return not (
+        domain.startswith(".") or domain.endswith(".") or ".." in domain
+    )
+
+
+def _clean_addr_spec(raw: str) -> str | None:
+    addr = _normalize_addr_token(raw)
+    if not addr or len(addr) > 320 or addr.count("@") != 1:
         return None
-    if any(ch in addr for ch in '<>()[]\\",:;'):
+    if _has_forbidden_addr_characters(addr):
         return None
     local, domain = addr.split("@", 1)
-    if not local or not domain or "." not in domain:
-        return None
-    if any(ch in domain for ch in "/?#"):
-        return None
-    if local.startswith(".") or local.endswith(".") or ".." in local:
-        return None
-    if domain.startswith(".") or domain.endswith(".") or ".." in domain:
+    if not _is_valid_local_part(local) or not _is_valid_domain_part(domain):
         return None
     return addr
 
@@ -129,11 +153,7 @@ def extract_message_aliases(
     return [a for a in dict.fromkeys(everyone) if _is_mass_mail_variant(a, primary)]
 
 
-def extract_provider_aliases(profile: Any, primary_email: str | None) -> list[str]:
-    """Extract static aliases from a Graph /me profile; missing fields degrade to []."""
-    if not isinstance(profile, dict):
-        return []
-    primary = normalize_addr_spec(primary_email) if primary_email else None
+def _collect_profile_direct_addresses(profile: dict[str, Any]) -> set[str]:
     found: set[str] = set()
     for field in ("mail", "userPrincipalName"):
         cleaned = normalize_addr_spec(profile.get(field))
@@ -143,6 +163,11 @@ def extract_provider_aliases(profile: Any, primary_email: str | None) -> list[st
         cleaned = normalize_addr_spec(entry)
         if cleaned is not None:
             found.add(cleaned)
+    return found
+
+
+def _collect_smtp_proxy_addresses(profile: dict[str, Any]) -> set[str]:
+    found: set[str] = set()
     for entry in profile.get("proxyAddresses") or ():
         if not isinstance(entry, str) or ":" not in entry:
             continue
@@ -152,6 +177,16 @@ def extract_provider_aliases(profile: Any, primary_email: str | None) -> list[st
         cleaned = normalize_addr_spec(rest)
         if cleaned is not None:
             found.add(cleaned)
+    return found
+
+
+def extract_provider_aliases(profile: Any, primary_email: str | None) -> list[str]:
+    """Extract static aliases from a Graph /me profile; missing fields degrade to []."""
+    if not isinstance(profile, dict):
+        return []
+    found = _collect_profile_direct_addresses(profile)
+    found.update(_collect_smtp_proxy_addresses(profile))
+    primary = normalize_addr_spec(primary_email) if primary_email else None
     if primary is not None:
         found.discard(primary)
     return sorted(found)
