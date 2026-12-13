@@ -77,6 +77,7 @@ def _make_fake_repo(tmp_path: Path) -> Path:
     (fake_repo / "scripts" / "lib").mkdir(parents=True)
     (fake_repo / "config").mkdir(parents=True)
     shutil.copy2(DEPLOY_EMBEDDED, fake_repo / "scripts" / "deploy_embedded.sh")
+    shutil.copy2(REPO_ROOT / "scripts" / "spa_verify.py", fake_repo / "scripts" / "spa_verify.py")
     shutil.copy2(
         REPO_ROOT / "scripts" / "lib" / "preflight_schema_gate.sh",
         fake_repo / "scripts" / "lib" / "preflight_schema_gate.sh",
@@ -162,8 +163,7 @@ if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "mail_core.backup.export" ]]; then
   printf 'sealed' > "$backup_dir/package/backup.kkbak"
   exit 0
 fi
-if [[ "${{1:-}}" == "-" && "$#" -eq 1 ]]; then
-  cat >/dev/null
+if [[ "${{1:-}}" == *"/scripts/spa_verify.py" ]]; then
   echo "verified app.js: 42 bytes"
   exit {spa_rc}
 fi
