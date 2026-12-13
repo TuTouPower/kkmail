@@ -6,6 +6,7 @@ verification, aborting before any switch when a gate fails.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import stat
@@ -87,24 +88,62 @@ def _make_fake_repo(tmp_path: Path) -> Path:
     return fake_repo
 
 
+def _compose_config_json() -> str:
+    return json.dumps(
+        {
+            "services": {
+                "postgres": {
+                    "environment": {"POSTGRES_PASSWORD": _DUMMY_ENV["POSTGRES_PASSWORD"]}
+                },
+                "app": {
+                    "environment": {
+                        "MAIL_CORE_SECRET_KEY": _DUMMY_ENV["MAIL_CORE_SECRET_KEY"],
+                        "MAIL_CORE_BLOB_KEY_V1": _DUMMY_ENV["MAIL_CORE_BLOB_KEY_V1"],
+                        "MAIL_CORE_BACKUP_KEY": _DUMMY_ENV["MAIL_CORE_BACKUP_KEY"],
+                    }
+                },
+            }
+        },
+        separators=(",", ":"),
+    )
+
+
 def _stubbed_env(tmp_path: Path, fake_repo: Path, *, pg_running: bool,
                  preflight_rc: int = 0, export_rc: int = 0, build_rc: int = 0,
-                 probe_tables: str = "1", probe_rc: int = 0, spa_rc: int = 0):
+                 probe_tables: str = "1", probe_rc: int = 0, spa_rc: int = 0,
+                 compose_config_rc: int = 0, real_compose_config: bool = False):
     stub_bin = tmp_path / "bin"
     stub_bin.mkdir(exist_ok=True)
     call_log = tmp_path / "calls.log"
     real_python = shutil.which("python3")
     assert real_python is not None
+    real_docker = shutil.which("docker")
     running_word = "true" if pg_running else "false"
     pg_inspect_rc = "0" if pg_running else "1"
+    delegate_config = ""
+    if real_compose_config:
+        assert real_docker is not None
+        delegate_config = f'''
+if [[ "$1" == "compose" && " $* " == *" config "* ]]; then
+  exec "{real_docker}" "$@"
+fi
+'''
+    compose_json = _compose_config_json()
 
     _write_executable(
         stub_bin / "docker",
         f"""
 echo "docker $*" >> "{call_log}"
+{delegate_config}
 if [[ "$1" == "compose" ]]; then
   case " $* " in
-    *" config --quiet "*) exit 0 ;;
+    *" config --format json "*)
+      if [[ "{compose_config_rc}" != "0" ]]; then
+        echo "required variable POSTGRES_PASSWORD is missing a value" >&2
+        exit {compose_config_rc}
+      fi
+      printf '%s' '{compose_json}'
+      exit 0 ;;
     *" config --services "*) printf 'postgres\\napp\\n'; exit 0 ;;
     *" config --images "*) printf 'kkmail_t0242-app:latest\\n'; exit 0 ;;
     *" run --build "*backup*) exit 0 ;;
@@ -149,6 +188,7 @@ exit 0
         f"""
 if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "mail_core" && "${{3:-}}" == "--check-migrations" ]]; then
   echo "preflight" >> "{call_log}"
+  echo "database-url ${{MAIL_CORE_DATABASE_URL:-}}" >> "{call_log}"
   exit {preflight_rc}
 fi
 if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "mail_core.backup.export" ]]; then
@@ -311,3 +351,74 @@ def test_spa_verification_mismatch_fails_deploy(tmp_path: Path):
     assert any(l.endswith("up -d") for l in lines)
     backups = list((fake_repo / ".scratch").glob("deploy_backup_*/package/backup.kkbak"))
     assert len(backups) == 1
+
+
+def _write_env_file(fake_repo: Path, password: str) -> None:
+    (fake_repo / ".env").write_text(
+        "\n".join(
+            [
+                f"POSTGRES_PASSWORD={password}",
+                "MAIL_CORE_SECRET_KEY=env_file_secret_key_0123456789",
+                "MAIL_CORE_BLOB_KEY_V1=ZW52X2ZpbGVfYmxvYl9rZXlfMDEyMzQ1Njc4OQ==",
+                "MAIL_CORE_BACKUP_KEY=ZW52X2ZpbGVfYmFja3VwX2tleV8wMTIzNDU2Nzg5",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+def _without_secret_exports(env: dict) -> dict:
+    return {key: value for key, value in env.items() if key not in _DUMMY_ENV}
+
+
+def test_deploy_reads_secrets_from_repo_env_file(tmp_path: Path):
+    # Regression: the documented single-command deploy failed with
+    # "POSTGRES_PASSWORD must be set" even though the repo-root .env held
+    # every secret. Compose resolves .env for the stack; the script must
+    # consume that same resolution instead of demanding shell exports.
+    if shutil.which("docker") is None:
+        pytest.skip("docker CLI not installed")
+    fake_repo = _make_fake_repo(tmp_path)
+    _write_env_file(fake_repo, "env_file_pw_123")
+    env, call_log = _stubbed_env(
+        tmp_path, fake_repo, pg_running=True, real_compose_config=True
+    )
+    proc = _run_deploy(fake_repo, _without_secret_exports(env))
+    assert proc.returncode == 0, proc.stderr
+    assert (
+        "database-url postgresql+psycopg://kkmail:env_file_pw_123"
+        "@127.0.0.1:5433/kkmail_mail"
+    ) in _lines(call_log)
+
+
+def test_exported_secrets_take_precedence_over_repo_env_file(tmp_path: Path):
+    # Compose precedence: an explicitly exported variable wins over .env.
+    # The script must not silently reload .env over the operator's export.
+    if shutil.which("docker") is None:
+        pytest.skip("docker CLI not installed")
+    fake_repo = _make_fake_repo(tmp_path)
+    _write_env_file(fake_repo, "env_file_pw_123")
+    env, call_log = _stubbed_env(
+        tmp_path, fake_repo, pg_running=True, real_compose_config=True
+    )
+    proc = _run_deploy(fake_repo, env)
+    assert proc.returncode == 0, proc.stderr
+    assert (
+        "database-url postgresql+psycopg://kkmail:valid-pw_123"
+        "@127.0.0.1:5433/kkmail_mail"
+    ) in _lines(call_log)
+
+
+def test_compose_resolution_failure_aborts_before_any_work(tmp_path: Path):
+    fake_repo = _make_fake_repo(tmp_path)
+    env, call_log = _stubbed_env(
+        tmp_path, fake_repo, pg_running=True, compose_config_rc=2
+    )
+    proc = _run_deploy(fake_repo, env)
+    assert proc.returncode != 0
+    assert "cannot resolve the stack configuration" in proc.stderr
+    lines = _lines(call_log)
+    assert "preflight" not in lines
+    assert not any("run --build" in line for line in lines)
+    assert not any("build app" in line for line in lines)

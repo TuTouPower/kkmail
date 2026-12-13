@@ -23,11 +23,20 @@ docker compose -f docker-compose.embedded.yml up --build -d
 scripts/deploy_embedded.sh
 ```
 
+- 密钥来源与优先级：`scripts/deploy_embedded.sh` 通过 Compose 解析整栈环境，进程环境里显式导出的变量优先，其次是仓库根 `.env`（Compose 默认 env 文件）。因此既有部署只要把密钥写进 `.env`，直接执行脚本即可，无需每次手动 `export`。
+
+- 首次安装生成的 `POSTGRES_PASSWORD`、`MAIL_CORE_SECRET_KEY`、`MAIL_CORE_BLOB_KEY_V1`、`MAIL_CORE_BACKUP_KEY` 必须持久化到 `.env` 并离线备份；升级时重新生成会使既有数据库、blob 与备份包无法解密。
+
 - 默认访问：`http://127.0.0.1:37281`。默认只把 API（主机 **37281**→容器 8000）和 PostgreSQL（主机 **5433**→容器 5432）发布到 `127.0.0.1`。若需通过本机 `.local` 主机名从局域网访问 API，设置 `MAIL_CORE_HOST_BIND=0.0.0.0` 后再启动 Compose，并访问 `http://<hostname>.local:37281`；这会监听主机 IPv4 接口。不要将端口直接暴露到公网，远程访问应放在 TLS 反向代理之后。
+
 - 仓库不提供任何默认值。`POSTGRES_PASSWORD`、`MAIL_CORE_SECRET_KEY`、`MAIL_CORE_BLOB_KEY_V1`、`MAIL_CORE_BACKUP_KEY` 缺失时 compose 直接报错；登录密码（`MAIL_CORE_LOGIN_PASSWORD_HASH` 或 `MAIL_CORE_LOGIN_PASSWORD`）缺失时 API 进程拒绝启动。
+
 - 可选：`MAIL_CORE_API_KEYS` 配置供脚本 / 集成使用的 Bearer Key（见 [docs/guides/security.md](security.md) 的「认证」与「授权模型」章节）。
+
 - `MAIL_CORE_BACKUP_KEY` 必须与 blob 密钥不同。密钥丢失 = 已归档邮件与凭据无法解密，请离线保存。
+
 - 局域网 HTTP 部署继续可用。会话 Cookie 的 Secure 属性按请求 scheme 自动推导（无配置项）：经 HTTP 访问时不带 Secure、会话可正常保持；经 HTTPS 访问时自动带 Secure。HTTP 不加密会话 Cookie；同一网络中能够监听流量的设备可能读取 Cookie。仅在可信局域网使用 HTTP；敏感远程访问应经过 TLS 反向代理，届时 Secure 自动生效。
+
 - `app` 进程自身先执行 `alembic upgrade head` 再对外服务（Compose 中硬编码 `MAIL_CORE_SKIP_MIGRATIONS=0` 与 `MAIL_CORE_EMBEDDED_WORKER=1`）；`/ready` 会在数据库不可达、schema 未到 head 或 LISTEN 未就绪时返回 503。维护 profile 的 `backup` 服务仅一次性运行密封备份，不常驻。
 
 ### 存活探针、`/tmp` tmpfs 与故障恢复责任

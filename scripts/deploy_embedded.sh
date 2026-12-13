@@ -43,7 +43,36 @@ for command_name in git docker curl python3; do
 done
 
 compose_file="docker-compose.embedded.yml"
-# Secrets are never defaulted; the process refuses to start without them.
+# Secrets are never defaulted. Resolve the stack environment through Compose
+# itself so exported variables and the repo-root .env (Compose's default env
+# file) follow exactly one precedence rule, and a missing required value
+# fails here -- before preflight, backup, build, or switch. A bespoke .env
+# parser would drift from Compose's semantics and can corrupt values that
+# contain shell metacharacters.
+if ! compose_config="$(docker compose -f "$compose_file" config --format json)"; then
+    fail "cannot resolve the stack configuration; fix the environment error above (see docs/guides/deployment.md)"
+fi
+if ! secret_exports="$("$python_bin" -c '
+import json
+import shlex
+import sys
+
+services = json.load(sys.stdin).get("services") or {}
+locations = {
+    "POSTGRES_PASSWORD": ("postgres", "POSTGRES_PASSWORD"),
+    "MAIL_CORE_SECRET_KEY": ("app", "MAIL_CORE_SECRET_KEY"),
+    "MAIL_CORE_BLOB_KEY_V1": ("app", "MAIL_CORE_BLOB_KEY_V1"),
+    "MAIL_CORE_BACKUP_KEY": ("app", "MAIL_CORE_BACKUP_KEY"),
+}
+for name, (service, key) in locations.items():
+    environment = (services.get(service) or {}).get("environment") or {}
+    value = environment.get(key) or ""
+    print(f"export {name}={shlex.quote(value)}")
+' <<<"$compose_config")"; then
+    fail "cannot read the resolved stack secrets from the compose configuration"
+fi
+eval "$secret_exports"
+unset compose_config secret_exports
 for var in POSTGRES_PASSWORD MAIL_CORE_SECRET_KEY MAIL_CORE_BLOB_KEY_V1 MAIL_CORE_BACKUP_KEY; do
     [[ -n "${!var:-}" ]] || fail "$var must be set (see docs/guides/deployment.md)"
 done
@@ -53,8 +82,7 @@ done
 
 # This file is the sole stack: exactly one postgres and one app service
 # by default (the maintenance-profile backup service never starts via a
-# bare `up`).
-docker compose -f "$compose_file" config --quiet
+# bare `up`). The JSON call above already validated the compose file.
 services="$(docker compose -f "$compose_file" config --services | sort | tr '\n' ' ')"
 [[ "$services" == "app postgres " ]] || fail "embedded stack must define exactly 'app' and 'postgres' services (got: $services)"
 
