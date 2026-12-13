@@ -19,8 +19,9 @@ import {
 import { motion } from 'motion/react'
 import { api } from '../api/client'
 import { fetchAccounts, fetchGroups, queryClient, queryKeys, resetGroupMailQueries } from '../api/queries'
-import { fetchGlobalStats } from '../api/mailCore'
+import { globalFolderStatsQueryOptions, selectSidebarStats } from '../api/globalStats'
 import { AnimatedChevron, RollingNumber } from '../design-system/motion'
+import { useDismissLayer } from '../design-system/useDismissLayer'
 import { EASE_OUT_QUINT, IS_TEST_ENV } from '../design-system/motionTokens'
 import { confirmAction, errorMessage } from '../lib/actions'
 import { buildSidebarMemberships, compareAccounts, isSidebarLayoutReady, orderedMembers } from '../lib/sidebar_layout'
@@ -32,7 +33,6 @@ import { AccountFolders } from './sidebar/AccountFolders'
 import { SidebarGroupSection } from './sidebar/SidebarGroupSection'
 import {
   CATEGORY_ITEMS,
-  fetchAccountFolders,
   matchesAccountSearch,
   moveBefore,
   sameMembership,
@@ -193,120 +193,30 @@ function Sidebar() {
     return () => document.removeEventListener('keydown', trapTab, true)
   }, [drawerOpen])
 
+  const enabledAccountIdList = enabledAccounts.map((account) => account.id)
   const statsQuery = useQuery({
-    queryKey: queryKeys.statsForAccounts(enabledAccounts.map((account) => account.id)),
-    queryFn: async ({ signal }) => {
-      try {
-        const response = await fetchGlobalStats(signal)
-        if (response.folder_stats_by_account) {
-          for (const [accId, folders] of Object.entries(response.folder_stats_by_account)) {
-            queryClient.setQueryData(['mail-core', 'account-folders', accId], folders)
-          }
-        }
-        const byAccount = new Map(
-          response.accounts
-            .filter((entry) => enabledAccountIds.has(entry.account_id))
-            .map((entry) => [entry.account_id, entry.unread_count] as const),
-        )
-        let complete = true
-        for (const account of enabledAccounts) {
-          if (!byAccount.has(account.id)) {
-            byAccount.set(account.id, null)
-            complete = false
-          }
-        }
-        return { totalUnread: complete ? response.total_unread : null, byAccount }
-      } catch (globalError) {
-        const byAccount = new Map<string, number | null>()
-        let total = 0
-        let failed = false
-        let succeeded = 0
-        await Promise.all(
-          enabledAccounts.map(async (account) => {
-            const isFaulty = account.credential_state === 'invalid' || account.connectivity_state === 'unreachable'
-            try {
-              const unread = await fetchAccountFolders(account.id, signal)
-              if (unread === null) {
-                if (!isFaulty) {
-                  failed = true
-                }
-                byAccount.set(account.id, null)
-                return
-              }
-              byAccount.set(account.id, unread)
-              total += unread
-              succeeded += 1
-            } catch {
-              if (!isFaulty) {
-                failed = true
-              }
-              byAccount.set(account.id, null)
-            }
-          }),
-        )
-        if (enabledAccounts.length && !succeeded) throw globalError
-        return { totalUnread: failed ? null : total, byAccount }
-      }
-    },
-    enabled: accounts.length > 0,
+    ...globalFolderStatsQueryOptions(enabledAccountIdList, 'inbox'),
+    select: (response) => selectSidebarStats(response, enabledAccountIdList),
   })
 
-  useEffect(() => {
-    if (!openMenuGroupId && !editingGroupId && !newGroupOpen) return
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target
-      const isNode = typeof Node !== 'undefined' && target instanceof Node
-      const nodeTarget = isNode ? (target as Node) : null
-      if (newGroupOpen) {
-        const formEl = newGroupFormRef.current
-        const triggerEl = newGroupTrigger.current
-        const insideForm = Boolean(
-          nodeTarget && ((formEl && formEl.contains(nodeTarget)) || (triggerEl && triggerEl.contains(nodeTarget))),
-        )
-        if (!insideForm) {
-          setNewGroupOpen(false)
-          setNewGroupName('')
-        }
-      }
-      if (openMenuGroupId) {
-        const menuEl = document.querySelector('.tree-group-menu')
-        const triggerEl = groupMenuTrigger.current
-        const insideMenu = Boolean(
-          nodeTarget && ((menuEl && menuEl.contains(nodeTarget)) || (triggerEl && triggerEl.contains(nodeTarget))),
-        )
-        if (!insideMenu) {
-          setOpenMenuGroupId(null)
-        }
-      }
-      if (editingGroupId) {
-        const editFormEl = document.querySelector('.tree-group-block .tree-inline-form')
-        const insideEdit = Boolean(nodeTarget && editFormEl && editFormEl.contains(nodeTarget))
-        if (!insideEdit) {
-          setEditingGroupId(null)
-          setEditingGroupName('')
-        }
-      }
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      setOpenMenuGroupId(null)
-      setEditingGroupId(null)
+  useDismissLayer({
+    open: newGroupOpen,
+    surfaceRef: newGroupFormRef,
+    anchorRefs: [newGroupTrigger],
+    onDismiss: () => {
       setNewGroupOpen(false)
-      requestAnimationFrame(() => {
-        if (editingGroupId || openMenuGroupId) groupMenuTrigger.current?.focus()
-        else newGroupTrigger.current?.focus()
-      })
-    }
-    window.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [editingGroupId, newGroupOpen, openMenuGroupId])
+      setNewGroupName('')
+    },
+    onEscape: () => cancelNewGroup(),
+  })
 
-  const unreadByAccount = statsQuery.data?.byAccount ?? new Map<string, number | null>()
+  const unreadByAccount = statsQuery.data?.byAccount ?? new Map<string, { unread: number | null; exempt: boolean }>()
+  const accountUnread = (accountId: string): number | null | undefined => {
+    const entry = unreadByAccount.get(accountId)
+    if (!entry) return statsQuery.data || statsQuery.isError ? null : undefined
+    if (entry.unread === null && entry.exempt) return undefined
+    return entry.unread
+  }
   const allInboxUnread = statsQuery.data ? statsQuery.data.totalUnread : statsQuery.isError ? null : 0
   const memberships = useMemo(() => buildSidebarMemberships(accounts, groups), [accounts, groups])
   const masterIds = useMemo(() => accounts.map((account) => account.id), [accounts])
@@ -736,7 +646,7 @@ function Sidebar() {
         : availableAccounts
 
     const accountRows = categoryAccounts.map((account) => {
-      const unread = unreadByAccount.get(account.id) ?? (statsQuery.data || statsQuery.isError ? null : undefined)
+      const unread = accountUnread(account.id)
       const activeAccount = view.type === 'favorite' && view.category === category && view.accountId === account.id
       return (
         <div key={account.id} className="tree-category-account-row">
@@ -829,7 +739,7 @@ function Sidebar() {
     dragDisabled = false,
   ) {
     const expanded = expandedAccounts.includes(account.id)
-    const unread = unreadByAccount.get(account.id) ?? (statsQuery.data || statsQuery.isError ? null : undefined)
+    const unread = accountUnread(account.id)
     const selected = view.type === 'account' && view.accountId === account.id
     const targetContext = sourceList === 'master' ? 'master' : `group:${ownerGroupId}`
     return (
@@ -913,10 +823,10 @@ function Sidebar() {
     const searchTerm = groupSearchTerms[group.id] || ''
     const searchActive = searchTerm.trim().length > 0
     const groupUnread = members.reduce<number | null>((total, account) => {
-      const isFaulty = account.credential_state === 'invalid' || account.connectivity_state === 'unreachable'
-      const count = unreadByAccount.get(account.id)
+      const entry = unreadByAccount.get(account.id)
+      const count = entry?.unread
       if (count == null) {
-        if (isFaulty) return total
+        if (entry?.exempt) return total
         return null
       }
       if (total === null) return null
@@ -940,7 +850,7 @@ function Sidebar() {
         searchActive={searchActive}
         onToggleSearch={() => toggleGroupSearch(group.id)}
         onSearchTermChange={(value) => setGroupSearchTerms((current) => ({ ...current, [group.id]: value }))}
-        onCloseSearch={() => closeGroupSearch(group.id)}
+        onCloseSearch={(restoreFocus) => closeGroupSearch(group.id, restoreFocus)}
         active={view.type === 'group' && view.groupId === group.id}
         menuOpen={openMenuGroupId === group.id}
         editing={editingGroupId === group.id}
@@ -958,6 +868,14 @@ function Sidebar() {
         onOpenMenu={(button) => {
           groupMenuTrigger.current = button
           setOpenMenuGroupId(openMenuGroupId === group.id ? null : group.id)
+        }}
+        onMenuClose={() => setOpenMenuGroupId(null)}
+        onCloseEditing={(restoreFocus) => {
+          setEditingGroupId(null)
+          setEditingGroupName('')
+          if (restoreFocus) {
+            requestAnimationFrame(() => groupMenuTrigger.current?.focus())
+          }
         }}
         onRenameStart={() => {
           setEditingGroupId(group.id)

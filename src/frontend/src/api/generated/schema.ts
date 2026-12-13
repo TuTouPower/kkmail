@@ -852,6 +852,11 @@ export interface components {
              * Format: uuid
              */
             account_id: string;
+            /**
+             * Fault Exempt
+             * @default false
+             */
+            fault_exempt: boolean;
             /** Total Count */
             total_count: number | null;
             /** Unread Count */
@@ -989,6 +994,8 @@ export interface components {
             folder_stats_by_account?: {
                 [key: string]: components["schemas"]["AccountFolderStatsItemOut"][];
             } | null;
+            /** Total Count */
+            total_count?: number | null;
             /** Total Unread */
             total_unread: number | null;
         };

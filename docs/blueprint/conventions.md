@@ -78,7 +78,7 @@
     - 快捷键（Windows/Linux `Ctrl + Shift + .`，macOS `⌘ + Shift + .`）唤出/关闭浮标；点击浮标执行 `preventDefault` 与 `stopPropagation` 并复制 `[UI:XXNN] 区域 · 描述`（不含运行时数据或凭据）；`Esc` 仅退出引用模式并阻断级联关闭。
 2. **自定义下拉与弹层原语纪律**：
     - 应用源码禁止原生 `<select>` / `<datalist>`（由 `check_native_select.mjs` 静态拦截源码与 design-system CSS 原生选择器），统一使用 `src/frontend/src/design-system/Select.tsx` 的 `Select` / `Combobox` 原语，仅引用 `--dropdown-*` 语义 token；
-    - `Select`、`Combobox` 与阅读页图片菜单共用 `src/frontend/src/design-system/usePopover.ts` 单一弹层状态机，并由 `PopoverSurface` portal 至最近打开的 `dialog` 或 `body`（`fixed` 定位规避滚动裁剪，首次 `Escape` 仅关闭弹层并恢复触发器焦点），禁止另写第二套弹层外部点击/键盘状态机。
+    - `Select`、`Combobox`、阅读页图片菜单、邮件列表右键菜单与侧栏分组操作菜单共用 `src/frontend/src/design-system/useDismissLayer.ts` 的同一外部点击/Escape 层级栈，并由 `PopoverSurface` portal 至最近打开的 `dialog`、侧栏容器或 `body`（`fixed` 定位规避滚动裁剪，`Escape` 只关闭栈顶浮层并恢复触发器焦点），禁止另写第二套弹层外部点击/键盘状态机。
 
 ## 七、 同步、统计、健康态与错误可见性不变量
 

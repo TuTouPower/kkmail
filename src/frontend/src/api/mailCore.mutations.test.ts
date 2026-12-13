@@ -32,6 +32,22 @@ const item = (over: Partial<MailItem> = {}): MailItem => ({
   ...over,
 })
 
+const statsCache = (entries: Record<string, number | null>) => {
+  const values = Object.values(entries)
+  return {
+    total_unread: values.some((value) => value === null)
+      ? null
+      : values.reduce<number>((sum, value) => sum + (value ?? 0), 0),
+    total_count: 10,
+    accounts: Object.entries(entries).map(([accountId, unread]) => ({
+      account_id: accountId,
+      unread_count: unread,
+      total_count: 10,
+      fault_exempt: false,
+    })),
+  }
+}
+
 afterEach(() => {
   vi.unstubAllGlobals()
   queryClient.clear()
@@ -109,10 +125,7 @@ describe('optimistic updates', () => {
       { id: 'acc-1', sync_enabled: true, group_id: 'group-1' },
       { id: 'acc-2', sync_enabled: true, group_id: 'group-2' },
     ])
-    queryClient.setQueryData(queryKeys.stats, {
-      totalUnread: 4,
-      byAccount: new Map([['acc-1', 3], ['acc-2', 1]]),
-    })
+    queryClient.setQueryData(queryKeys.stats, statsCache({ 'acc-1': 3, 'acc-2': 1 }))
     queryClient.setQueryData(['mail-core', 'folder-stats', 'all', 'inbox', ''], { total: 20, unread: 4 })
     queryClient.setQueryData(['mail-core', 'folder-stats', 'group:group-1', 'inbox', ''], { total: 12, unread: 3 })
     queryClient.setQueryData(['mail-core', 'folder-stats', 'group:group-2', 'inbox', ''], { total: 8, unread: 1 })
@@ -127,10 +140,10 @@ describe('optimistic updates', () => {
 
     await setReadOptimistic([message], true)
 
-    const stats = queryClient.getQueryData<{ totalUnread: number; byAccount: Map<string, number> }>(queryKeys.stats)!
-    expect(stats.totalUnread).toBe(2)
-    expect(stats.byAccount.get('acc-1')).toBe(1)
-    expect(stats.byAccount.get('acc-2')).toBe(1)
+    const stats = queryClient.getQueryData<ReturnType<typeof statsCache>>(queryKeys.stats)!
+    expect(stats.total_unread).toBe(2)
+    expect(stats.accounts.find((entry) => entry.account_id === 'acc-1')?.unread_count).toBe(1)
+    expect(stats.accounts.find((entry) => entry.account_id === 'acc-2')?.unread_count).toBe(1)
     expect(queryClient.getQueryData<MailItem[]>(queryKeys.inbox(ALL_ACCOUNTS))?.[0]).toMatchObject({ is_read: true })
     expect(queryClient.getQueryData(['mail-core', 'folder-stats', 'all', 'inbox', ''])).toEqual({ total: 20, unread: 2 })
     expect(queryClient.getQueryData(['mail-core', 'folder-stats', 'group:group-1', 'inbox', ''])).toEqual({ total: 12, unread: 1 })
@@ -143,13 +156,13 @@ describe('optimistic updates', () => {
   it('keeps unknown read statistics unknown and actively invalidates stats after the request', async () => {
     const unknownRead = item({ is_read: null, locations: [{ folder_id: 'inbox-1', role: 'inbox' }] })
     queryClient.setQueryData(queryKeys.inbox(ALL_ACCOUNTS), [unknownRead])
-    queryClient.setQueryData(queryKeys.stats, { totalUnread: null, byAccount: new Map([['acc-1', null]]) })
+    queryClient.setQueryData(queryKeys.stats, statsCache({ 'acc-1': null }))
     queryClient.setQueryData(['mail-core', 'folder-stats', 'all', 'inbox', ''], { total: 4, unread: null })
     stubFetch(() => json(200, { id: unknownRead.id, is_read: true }))
 
     await setReadOptimistic([unknownRead], true)
 
-    expect(queryClient.getQueryData<{ totalUnread: number | null }>(queryKeys.stats)?.totalUnread).toBeNull()
+    expect(queryClient.getQueryData<ReturnType<typeof statsCache>>(queryKeys.stats)?.total_unread).toBeNull()
     expect(queryClient.getQueryData(['mail-core', 'folder-stats', 'all', 'inbox', ''])).toEqual({ total: 4, unread: null })
     expect(queryClient.getQueryState(queryKeys.stats)?.isInvalidated).toBe(true)
     expect(queryClient.getQueryState(['mail-core', 'folder-stats', 'all', 'inbox', ''])?.isInvalidated).toBe(true)
@@ -159,14 +172,14 @@ describe('optimistic updates', () => {
     const message = item({ locations: [{ folder_id: 'inbox-1', role: 'inbox' }] })
     const inboxKey = queryKeys.inbox(ALL_ACCOUNTS)
     queryClient.setQueryData(inboxKey, [message])
-    queryClient.setQueryData(queryKeys.stats, { totalUnread: 1, byAccount: new Map([['acc-1', 1]]) })
+    queryClient.setQueryData(queryKeys.stats, statsCache({ 'acc-1': 1 }))
     let startedCount = 0
     let started!: () => void
     const bothStarted = new Promise<void>((resolve) => { started = resolve })
     let releaseList!: (items: MailItem[]) => void
-    let releaseStats!: (stats: { totalUnread: number; byAccount: Map<string, number> }) => void
+    let releaseStats!: (stats: ReturnType<typeof statsCache>) => void
     const staleList = new Promise<MailItem[]>((resolve) => { releaseList = resolve })
-    const staleStats = new Promise<{ totalUnread: number; byAccount: Map<string, number> }>((resolve) => { releaseStats = resolve })
+    const staleStats = new Promise<ReturnType<typeof statsCache>>((resolve) => { releaseStats = resolve })
     const listRefresh = queryClient.fetchQuery({
       queryKey: inboxKey,
       staleTime: 0,
@@ -183,18 +196,18 @@ describe('optimistic updates', () => {
     await setReadOptimistic([message], true)
 
     expect(queryClient.getQueryData<MailItem[]>(inboxKey)?.[0].is_read).toBe(true)
-    expect(queryClient.getQueryData<{ totalUnread: number }>(queryKeys.stats)?.totalUnread).toBe(0)
+    expect(queryClient.getQueryData<ReturnType<typeof statsCache>>(queryKeys.stats)?.total_unread).toBe(0)
     releaseList([item({ is_read: false, locations: message.locations })])
-    releaseStats({ totalUnread: 1, byAccount: new Map([['acc-1', 1]]) })
+    releaseStats(statsCache({ 'acc-1': 1 }))
     await Promise.all([listRefresh, statsRefresh])
     expect(queryClient.getQueryData<MailItem[]>(inboxKey)?.[0].is_read).toBe(true)
-    expect(queryClient.getQueryData<{ totalUnread: number }>(queryKeys.stats)?.totalUnread).toBe(0)
+    expect(queryClient.getQueryData<ReturnType<typeof statsCache>>(queryKeys.stats)?.total_unread).toBe(0)
   })
 
   it('serializes concurrent opposite read requests and preserves the latest intent on an older failure', async () => {
     const original = item({ locations: [{ folder_id: 'inbox-1', role: 'inbox' }] })
     queryClient.setQueryData(queryKeys.inbox(ALL_ACCOUNTS), [original])
-    queryClient.setQueryData(queryKeys.stats, { totalUnread: 1, byAccount: new Map([['acc-1', 1]]) })
+    queryClient.setQueryData(queryKeys.stats, statsCache({ 'acc-1': 1 }))
     let releaseFirst!: () => void
     let startedFirst!: () => void
     const firstStarted = new Promise<void>((resolve) => { startedFirst = resolve })
@@ -219,7 +232,7 @@ describe('optimistic updates', () => {
 
     expect(requests).toBe(2)
     expect(queryClient.getQueryData<MailItem[]>(queryKeys.inbox(ALL_ACCOUNTS))?.[0].is_read).toBe(false)
-    expect(queryClient.getQueryData<{ totalUnread: number }>(queryKeys.stats)?.totalUnread).toBe(1)
+    expect(queryClient.getQueryData<ReturnType<typeof statsCache>>(queryKeys.stats)?.total_unread).toBe(1)
   })
 
   it('serializes mark-all against single-message read requests in both directions', async () => {
@@ -270,7 +283,7 @@ describe('optimistic updates', () => {
   it('frees the single-read slot before draining its deferred refresh so a bulk mutation can acquire (A183)', async () => {
     const message = item({ locations: [{ folder_id: 'inbox-1', role: 'inbox' }] })
     queryClient.setQueryData(queryKeys.inbox(ALL_ACCOUNTS), [message])
-    queryClient.setQueryData(queryKeys.stats, { totalUnread: 1, byAccount: new Map([['acc-1', 1]]) })
+    queryClient.setQueryData(queryKeys.stats, statsCache({ 'acc-1': 1 }))
     stubFetch(() => json(200, { id: message.id, is_read: true }))
 
     let releaseRefresh!: () => void
@@ -308,7 +321,7 @@ describe('optimistic updates', () => {
   it('interleaves bulk, single-read, and flag mutations to a consistent final state (A183)', async () => {
     const message = item({ locations: [{ folder_id: 'inbox-1', role: 'inbox' }] })
     queryClient.setQueryData(queryKeys.inbox(ALL_ACCOUNTS), [message])
-    queryClient.setQueryData(queryKeys.stats, { totalUnread: 1, byAccount: new Map([['acc-1', 1]]) })
+    queryClient.setQueryData(queryKeys.stats, statsCache({ 'acc-1': 1 }))
     const mock = stubFetch(() => json(200, { id: message.id, is_read: true, is_flagged: true }))
     const readCalls = () => mock.mock.calls.filter(([url]) => String(url).endsWith('/read')).length
 
@@ -334,7 +347,7 @@ describe('optimistic updates', () => {
   it('holds the mark-all gate until its final stats refresh settles', async () => {
     const message = item({ locations: [{ folder_id: 'inbox-1', role: 'inbox' }] })
     queryClient.setQueryData(queryKeys.inbox(ALL_ACCOUNTS), [message])
-    queryClient.setQueryData(queryKeys.stats, { totalUnread: 1, byAccount: new Map([['acc-1', 1]]) })
+    queryClient.setQueryData(queryKeys.stats, statsCache({ 'acc-1': 1 }))
     const finishBulk = await beginReadMutation()
     setCachedReadState([mailKey(message)], true)
     await invalidateMailStatsQueries()
@@ -400,9 +413,9 @@ describe('optimistic updates', () => {
   it('does not cancel an external stats refresh for a same-state no-op', async () => {
     const message = item({ is_read: true })
     queryClient.setQueryData(queryKeys.inbox(ALL_ACCOUNTS), [message])
-    let releaseStats!: (stats: { totalUnread: number; byAccount: Map<string, number> }) => void
+    let releaseStats!: (stats: ReturnType<typeof statsCache>) => void
     let statsStarted!: () => void
-    const statsGate = new Promise<{ totalUnread: number; byAccount: Map<string, number> }>((resolve) => { releaseStats = resolve })
+    const statsGate = new Promise<ReturnType<typeof statsCache>>((resolve) => { releaseStats = resolve })
     const startedStats = new Promise<void>((resolve) => { statsStarted = resolve })
     const statsRefresh = queryClient.fetchQuery({
       queryKey: queryKeys.stats,
@@ -416,7 +429,7 @@ describe('optimistic updates', () => {
 
     expect(cancelSpy).not.toHaveBeenCalled()
     expect(queryClient.getQueryState(queryKeys.stats)?.fetchStatus).toBe('fetching')
-    releaseStats({ totalUnread: 0, byAccount: new Map([['acc-1', 0]]) })
+    releaseStats(statsCache({ 'acc-1': 0 }))
     await statsRefresh
   })
 
@@ -457,12 +470,12 @@ describe('optimistic updates', () => {
   it('markReadOptimistic reverts on failure', async () => {
     const message = item({ locations: [{ folder_id: 'inbox-1', role: 'inbox' }] })
     queryClient.setQueryData(queryKeys.inbox(ALL_ACCOUNTS), [message])
-    queryClient.setQueryData(queryKeys.stats, { totalUnread: 1, byAccount: new Map([['acc-1', 1]]) })
+    queryClient.setQueryData(queryKeys.stats, statsCache({ 'acc-1': 1 }))
     queryClient.setQueryData(['mail-core', 'folder-stats', 'all', 'inbox', ''], { total: 1, unread: 1 })
     stubFetch(() => json(500, { detail: 'boom' }))
     await expect(markReadOptimistic([message])).rejects.toThrow('boom')
     expect(queryClient.getQueryData<MailItem[]>(queryKeys.inbox(ALL_ACCOUNTS))?.[0].is_read).toBe(false)
-    expect(queryClient.getQueryData<{ totalUnread: number }>(queryKeys.stats)?.totalUnread).toBe(1)
+    expect(queryClient.getQueryData<ReturnType<typeof statsCache>>(queryKeys.stats)?.total_unread).toBe(1)
     expect(queryClient.getQueryData(['mail-core', 'folder-stats', 'all', 'inbox', ''])).toEqual({ total: 1, unread: 1 })
   })
 

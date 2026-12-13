@@ -648,7 +648,7 @@ describe('<SettingsModal />', () => {
       return json({ detail: 'unexpected' }, 404)
     }))
     queryClient.setQueryData(queryKeys.inbox(), ['old-mail'])
-    queryClient.setQueryData(queryKeys.stats, { totalUnread: 4, byAccount: new Map([['account-delete', 4]]) })
+    queryClient.setQueryData(queryKeys.stats, { total_unread: 4, total_count: 4, accounts: [{ account_id: 'account-delete', unread_count: 4, total_count: 4, fault_exempt: false }] })
 
     const { container } = await render(<><Sidebar /><SettingsPage /></>)
     const inbox = container.querySelector('button[aria-label="所有收件箱"]') as HTMLButtonElement
@@ -660,7 +660,7 @@ describe('<SettingsModal />', () => {
 
     await waitFor(() => expect(inbox.textContent).not.toContain('4'))
     expect(queryClient.getQueryData(queryKeys.inbox())).toBeUndefined()
-    expect(queryClient.getQueryData(queryKeys.stats)).toEqual({ totalUnread: 0, byAccount: new Map() })
+    expect(queryClient.getQueryData(queryKeys.stats)).toEqual({ total_unread: 0, total_count: 0, accounts: [], folder_stats_by_account: null })
   })
 
   it('refreshes global unread statistics after adding an account', async () => {
@@ -708,7 +708,7 @@ describe('<SettingsModal />', () => {
       if (url.pathname === '/api/settings') return json({ settings: {} })
       return json({ detail: 'unexpected' }, 404)
     }))
-    queryClient.setQueryData(queryKeys.stats, { totalUnread: 0, byAccount: new Map<string, number | null>() })
+    queryClient.setQueryData(queryKeys.stats, { total_unread: 0, total_count: 0, accounts: [], folder_stats_by_account: null })
 
     const { container } = await render(<><Sidebar /><SettingsPage /></>)
     const inbox = container.querySelector('button[aria-label="所有收件箱"]') as HTMLButtonElement
@@ -724,7 +724,8 @@ describe('<SettingsModal />', () => {
     await waitFor(() => expect(settings.textContent).toContain('账户已添加'))
     await waitFor(() => expect(inbox.textContent).toContain('2'))
     // A19: the live stats entry lives under the account-set digest key.
-    expect(queryClient.getQueryData<{ totalUnread: number }>(queryKeys.statsForAccounts(['account-added']))?.totalUnread).toBe(2)
+    const addedStats = queryClient.getQueryCache().findAll().filter((query) => query.queryKey[0] === 'mail-core' && query.queryKey[1] === 'stats' && query.queryKey[2] === 'account-added').at(-1)?.state.data as { total_unread?: number } | undefined
+expect(addedStats?.total_unread).toBe(2)
   })
 
   // Semantic replacement (2026-10-28): the button is renamed to 立即同步 and

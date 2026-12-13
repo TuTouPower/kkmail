@@ -333,6 +333,17 @@ describe('<Sidebar />', () => {
     expect([...groupOne.querySelectorAll('.tree-account-block')].map((row) => row.getAttribute('data-account-id'))).toEqual(['acc-alias'])
   })
 
+  it('closes every open sidebar search on a single outside pointerdown', async () => {
+    mockApi()
+    const { container } = await render(<Sidebar />)
+    await waitFor(() => expect(container.querySelector('[aria-label="搜索分组 税务归档"]')).not.toBeNull())
+    await click(container.querySelector('[aria-label="搜索分组 税务归档"]'))
+    await click(container.querySelector('[aria-label="搜索分组 归档项目"]'))
+    expect(container.querySelectorAll('.tree-account-search')).toHaveLength(2)
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    await waitFor(() => expect(container.querySelectorAll('.tree-account-search')).toHaveLength(0))
+  })
+
   it('shows no matches for disabled accounts and restores local expansion and focus when search closes', async () => {
     mockApi({ disabledAcc1: true, displayNameAcc1: 'Finance Operations' })
     useMailStore.setState({ sidebarSections: { allAccounts: true, accountList: false } })
@@ -595,12 +606,12 @@ describe('<Sidebar />', () => {
     expect(calls.some((call) => call.url === '/api/sidebar/layout' && call.method === 'PUT')).toBe(false)
   })
 
-  it('does not request disabled-account stats in the fallback path', async () => {
-    const calls = mockApi({ disabledAcc1: true, failStats: true, failAcc1Stats: true })
+  it('surfaces one failed statistics request as unknown counts without per-account fan-out', async () => {
+    const calls = mockApi({ disabledAcc1: true, failStats: true })
     const { container } = await render(<Sidebar />)
-    await waitFor(() => expect(container.querySelector('.tree-account-block[data-account-id="acc-2"] .unread-badge')?.textContent).toBe('1'))
-    expect(calls.some((call) => call.url === '/api/mail/accounts/acc-1/folder-stats')).toBe(false)
-    expect(calls.some((call) => call.url === '/api/mail/accounts/acc-2/folder-stats')).toBe(true)
+    await waitFor(() => expect(container.querySelector('.tree-account-block[data-account-id="acc-2"] .unread-badge-unknown')?.textContent).toBe('-'))
+    expect(calls.some((call) => call.url.includes('/folder-stats'))).toBe(false)
+    expect(calls.filter((call) => call.url.startsWith('/api/mail/stats'))).toHaveLength(1)
   })
 
   it('shows zero unread and no account rows when all accounts are disabled', async () => {
@@ -835,7 +846,7 @@ describe('<Sidebar />', () => {
     await act(async () => { dispatchDrag(source, 'dragstart', dataTransfer) })
     await act(async () => { dispatchDrag(target, 'drop', dataTransfer) })
     await waitFor(() => expect(container.querySelector('[data-group-id="group-1"] .unread-badge')?.textContent).toBe('3'))
-    expect(calls.filter((call) => call.url === '/api/mail/stats').length).toBeGreaterThanOrEqual(2)
+    expect(calls.filter((call) => call.url.startsWith('/api/mail/stats')).length).toBeGreaterThanOrEqual(2)
     expect(calls.some((call) => call.url.includes('group_id='))).toBe(false)
   })
 
@@ -879,7 +890,7 @@ describe('<Sidebar />', () => {
     const calls = mockApi()
     const { container } = await render(<Sidebar />)
     await waitFor(() => expect(container.querySelector('.tree-category-row[aria-label="所有收件箱"] .unread-badge')?.textContent).toBe('3'))
-    const statsCallsBefore = calls.filter((call) => call.url === '/api/mail/stats').length
+    const statsCallsBefore = calls.filter((call) => call.url.startsWith('/api/mail/stats')).length
 
     // acc-2 leaves the account set (e.g. deleted in Settings): the stats
     // query must run again for the remaining set instead of serving the
@@ -889,13 +900,15 @@ describe('<Sidebar />', () => {
       queryClient.setQueryData(queryKeys.accounts, cachedAccounts.filter((account) => account.id !== 'acc-2'))
     })
 
-    await waitFor(() => expect(calls.filter((call) => call.url === '/api/mail/stats').length).toBeGreaterThan(statsCallsBefore))
-    const statsData = queryClient.getQueryCache().findAll()
-      .filter((query) => query.queryKey[0] === 'mail-core' && query.queryKey[1] === 'stats' && query.state.data)
-      .map((query) => query.state.data as { byAccount: Map<string, number | null> })
-    expect(statsData.length).toBeGreaterThan(0)
-    expect(statsData[statsData.length - 1].byAccount.has('acc-2')).toBe(false)
-    expect(statsData[statsData.length - 1].byAccount.get('acc-1')).toBe(2)
+    await waitFor(() => expect(calls.filter((call) => call.url.startsWith('/api/mail/stats')).length).toBeGreaterThan(statsCallsBefore))
+    const statsQueries = queryClient.getQueryCache().findAll()
+      .filter((query) => query.queryKey[0] === 'mail-core' && query.queryKey[1] === 'stats' && query.queryKey[2])
+    expect(statsQueries.length).toBeGreaterThan(0)
+    const latestStats = statsQueries[statsQueries.length - 1].state.data as
+      | { accounts: Array<{ account_id: string; unread_count: number | null }> }
+      | undefined
+    expect(latestStats?.accounts.find((entry) => entry.account_id === 'acc-1')?.unread_count).toBe(2)
+    expect(statsQueries[statsQueries.length - 1].queryKey[2]).toBe('acc-1')
   })
 
   it('shows the backend account-load error and retries the account query', async () => {
@@ -916,6 +929,40 @@ describe('<Sidebar />', () => {
     expect(container.querySelector('.tree-folder-status .tree-retry')?.textContent).toBe('重试统计')
   })
 
+  it('preheats folder stats with one include_folders request and no per-account fan-out', async () => {
+    const calls = mockApi()
+    const { container } = await render(<Sidebar />)
+    await waitFor(() => expect(container.querySelector('.tree-category-row[aria-label="所有收件箱"] .unread-badge')?.textContent).toBe('3'))
+    const statsCalls = calls.filter((call) => call.url.startsWith('/api/mail/stats'))
+    expect(statsCalls).toHaveLength(1)
+    expect(statsCalls[0].url).toContain('include_folders=true')
+    expect(calls.some((call) => call.url.includes('/folder-stats'))).toBe(false)
+  })
+
+  it('uses the server fault_exempt flag for group and account badges', async () => {
+    const calls = mockApi()
+    const mockedFetch = vi.mocked(fetch)
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith('/api/mail/stats')) {
+        return json({
+          total_unread: 1,
+          total_count: 4,
+          accounts: [
+            { account_id: 'acc-1', unread_count: null, total_count: null, fault_exempt: true },
+            { account_id: 'acc-2', unread_count: 1, total_count: 4, fault_exempt: false },
+          ],
+          folder_stats_by_account: null,
+        })
+      }
+      return mockedFetch(url, init)
+    }))
+    const { container } = await render(<Sidebar />)
+    await waitFor(() => expect(container.querySelector('.tree-category-row[aria-label="所有收件箱"] .unread-badge')?.textContent).toBe('1'))
+    expect(container.querySelector('[data-group-id="group-1"] .unread-badge-unknown')).toBeNull()
+    expect(container.querySelector('.tree-account-block[data-account-id="acc-1"] .unread-badge-unknown')).toBeNull()
+    expect(calls.some((call) => call.url.includes('/folder-stats'))).toBe(false)
+  })
+
   it('shows unknown global, account, and group unread counts when one account stats source fails', async () => {
     mockApi({ failStats: true, failAcc1Stats: true })
     const result = await render(<Sidebar />)
@@ -933,15 +980,6 @@ describe('<Sidebar />', () => {
     expect(container.querySelector('.tree-account-block[data-account-id="acc-1"] .unread-badge-unknown')?.textContent).toBe('-')
   })
 
-  it('keeps inbox unread unknown when fallback folder stats have no inbox role', async () => {
-    mockApi({ failStats: true, missingInboxAcc1: true })
-    const { container } = await render(<Sidebar />)
-    const inboxCategory = container.querySelector('.tree-category-row[aria-label="所有收件箱"]')
-    await waitFor(() => expect(inboxCategory?.querySelector('.unread-badge')?.textContent).toBe('-'))
-    await click(container.querySelector('[aria-label="展开 所有收件箱"]'))
-    const financeAccount = container.querySelector('.tree-category-account[title="finance@z.example"]')
-    await waitFor(() => expect(financeAccount?.querySelector('.unread-badge')?.textContent).toBe('-'))
-  })
 
   it('retries a failed account folder-tree load', async () => {
     const calls = mockApi({ failAcc1Stats: true })

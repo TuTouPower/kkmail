@@ -516,6 +516,7 @@ def api_global_inbox_stats(
             }
         return GlobalInboxStatsResponseOut(
             total_unread=base.total_unread,
+            total_count=base.total_count,
             accounts=list(base.accounts),
             folder_stats_by_account=folder_map,
         )

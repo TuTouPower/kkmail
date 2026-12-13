@@ -114,6 +114,23 @@ describe('usePopover', () => {
     expect(surface?.parentElement).toBe(el)
   })
 
+  it('closes only the top-most layer on Escape and then the next one', async () => {
+    const first = await mount()
+    const second = await mount()
+    const firstBtn = trigger(first)
+    const secondBtn = trigger(second)
+    await act(async () => { firstBtn.click() })
+    await act(async () => { secondBtn.click() })
+    expect(document.querySelectorAll('[role=menu]')).toHaveLength(2)
+    const escape = () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    await act(async () => { window.dispatchEvent(escape()) })
+    expect(document.querySelectorAll('[role=menu]')).toHaveLength(1)
+    expect(document.activeElement).toBe(secondBtn)
+    await act(async () => { window.dispatchEvent(escape()) })
+    expect(document.querySelectorAll('[role=menu]')).toHaveLength(0)
+    expect(document.activeElement).toBe(firstBtn)
+  })
+
   it('computes fixed placement, flips above a bottom row and clamps horizontally', () => {
     expect(computePopoverPlacement(
       { top: 100, left: 20, width: 160, bottom: 136 },
@@ -131,5 +148,13 @@ describe('usePopover', () => {
     expect(flipped.top).toBe(296)
     expect(flipped.left).toBe(612)
     expect(flipped.width).toBeUndefined()
+
+    const endAligned = computePopoverPlacement(
+      { top: 100, left: 700, width: 36, bottom: 132 },
+      { width: 180, height: 120 },
+      { width: 800, height: 600 },
+      { align: 'end' },
+    )
+    expect(endAligned.left).toBe(556)
   })
 })

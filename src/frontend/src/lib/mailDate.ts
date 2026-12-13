@@ -7,10 +7,3 @@ export function parseMailDate(value?: string | null): number { if (!value) retur
     const offset = (Number(oh) * 60 + Number(om)) * (sign === '+' ? 1 : -1)
     return Date.UTC(Number(y), month, Number(d), Number(hh), Number(mm), Number(ss)) - offset * 60_000 }
   return Date.parse(value) }
-export function compareMailDates(a?: string | null, b?: string | null, newestFirst = true, idA?: string, idB?: string,): number { const ta = parseMailDate(a)
-  const tb = parseMailDate(b)
-  const na = Number.isNaN(ta)
-  const nb = Number.isNaN(tb)
-  if (na || nb) { if (na !== nb) return na ? 1 : -1 } else if (ta !== tb) { return newestFirst ? tb - ta : ta - tb }
-  if (idA !== undefined && idB !== undefined && idA !== idB) { return newestFirst ? (idB > idA ? 1 : -1) : (idA > idB ? 1 : -1) }
-  return 0 }

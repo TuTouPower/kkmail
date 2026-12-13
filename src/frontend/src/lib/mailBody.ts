@@ -86,28 +86,40 @@ export function hasRemoteImages(sanitizedHtml: string): boolean { if (!sanitized
   for (const el of Array.from(styledEls)) { const style = el.getAttribute('style') || ''
     if (/url\(\s*['"]?(?:https?:|\/\/)/i.test(style)) { return true } }
   return false }
-function parseColorBrightness(colorStr: string): 'light' | 'dark' | null { const s = colorStr.trim().toLowerCase()
-  if (['white', '#fff', '#ffffff', '#fafafa', '#f8f9fa', '#f5f5f5', '#eeeeee', '#e0e0e0'].includes(s)) { return 'light' }
-  if (['black', '#000', '#000000', '#111', '#1a1a1c', '#222729', '#222', '#333'].includes(s)) { return 'dark' }
+// Single brightness authority: mirrors src/mail_core/blobs/archive.py
+// (Rec.709 relative luminance, dark below 0.32).
+const REC709_RED = 0.2126
+const REC709_GREEN = 0.7152
+const REC709_BLUE = 0.0722
+const DARK_LUMINANCE_THRESHOLD = 0.32
+
+function classifyLuminance(r: number, g: number, b: number): 'light' | 'dark' {
+  const luminance = (REC709_RED * r + REC709_GREEN * g + REC709_BLUE * b) / 255
+  return luminance < DARK_LUMINANCE_THRESHOLD ? 'dark' : 'light'
+}
+
+function parseColorBrightness(colorStr: string): 'light' | 'dark' | null {
+  const s = colorStr.trim().toLowerCase()
+  if (s === 'white') return 'light'
+  if (s === 'black') return 'dark'
   const hex3 = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(s)
-  if (hex3) { const r = parseInt(hex3[1] + hex3[1], 16)
-    const g = parseInt(hex3[2] + hex3[2], 16)
-    const b = parseInt(hex3[3] + hex3[3], 16)
-    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
-    return lum > 0.6 ? 'light' : 'dark' }
+  if (hex3) {
+    return classifyLuminance(
+      parseInt(hex3[1] + hex3[1], 16),
+      parseInt(hex3[2] + hex3[2], 16),
+      parseInt(hex3[3] + hex3[3], 16),
+    )
+  }
   const hex6 = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(s)
-  if (hex6) { const r = parseInt(hex6[1], 16)
-    const g = parseInt(hex6[2], 16)
-    const b = parseInt(hex6[3], 16)
-    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
-    return lum > 0.6 ? 'light' : 'dark' }
+  if (hex6) {
+    return classifyLuminance(parseInt(hex6[1], 16), parseInt(hex6[2], 16), parseInt(hex6[3], 16))
+  }
   const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(s)
-  if (rgb) { const r = parseInt(rgb[1], 10)
-    const g = parseInt(rgb[2], 10)
-    const b = parseInt(rgb[3], 10)
-    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
-    return lum > 0.6 ? 'light' : 'dark' }
-  return null }
+  if (rgb) {
+    return classifyLuminance(parseInt(rgb[1], 10), parseInt(rgb[2], 10), parseInt(rgb[3], 10))
+  }
+  return null
+}
 function classifySanitizedMailHtml(sanitized: string): MailHtmlClassification { if (!sanitized) return 'plain'
   if (!/bgcolor|background|color/i.test(sanitized)) { return 'plain' }
   const doc = new DOMParser().parseFromString(sanitized, 'text/html')

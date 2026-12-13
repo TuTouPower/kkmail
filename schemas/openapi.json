@@ -197,6 +197,11 @@
             "title": "Account Id",
             "type": "string"
           },
+          "fault_exempt": {
+            "default": false,
+            "title": "Fault Exempt",
+            "type": "boolean"
+          },
           "total_count": {
             "anyOf": [
               {
@@ -703,6 +708,17 @@
               }
             ],
             "title": "Folder Stats By Account"
+          },
+          "total_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Count"
           },
           "total_unread": {
             "anyOf": [

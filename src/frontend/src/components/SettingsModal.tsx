@@ -327,7 +327,12 @@ export default function SettingsPage({
         }
         useMailStore.setState({ selectedKey: null, selectedIds: [] })
         if (accounts.length === 1) {
-          qc.setQueryData(queryKeys.stats, { totalUnread: 0, byAccount: new Map<string, number | null>() })
+          qc.setQueryData(queryKeys.stats, {
+            total_unread: 0,
+            total_count: 0,
+            accounts: [],
+            folder_stats_by_account: null,
+          })
         } else {
           await qc.resetQueries({ queryKey: queryKeys.stats })
         }

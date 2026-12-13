@@ -75,6 +75,14 @@ beforeEach(() => {
     const u = String(url)
     calls.push(u)
     if (u.startsWith('/api/accounts')) return json({ accounts: [{ id: 'acc-1', email: 'box@x.test', status: 'active', account_type: 'imap', provider: 'imap' }], total: 1, limit: 200, offset: 0, has_more: false })
+    if (u.startsWith('/api/mail/stats')) return json({
+      total_unread: 1,
+      total_count: 2,
+      accounts: [{ account_id: 'acc-1', unread_count: 1, total_count: 2, fault_exempt: false }],
+      folder_stats_by_account: {
+        'acc-1': [{ folder_id: 'f1', role: 'inbox', name: 'INBOX', total_count: 2, unread_count: 1 }],
+      },
+    })
     if (u.includes('/folder-stats')) return json({ folders: [{ role: 'inbox', unread_count: 1, total_count: 2 }] })
     if (u.startsWith('/api/mail/inbox')) return json({ items: [row('a'), row('b', { is_flagged: true, is_read: true })], next_cursor: null })
     if (u.startsWith('/api/mail/search')) {
@@ -83,9 +91,9 @@ beforeEach(() => {
       const offset = Number(urlObj.searchParams.get('offset') || '0')
       if (q === 'page-test') {
         if (offset === 0) {
-          return json({ query: q, items: [row('p1')], total: 2, offset: 0, next_offset: 1 })
+          return json({ query: q, items: [row('p1', { sort_time: '2026-01-01T08:00:00Z' })], total: 2, offset: 0, next_offset: 1 })
         }
-        return json({ query: q, items: [row('p2')], total: 2, offset: 1, next_offset: null })
+        return json({ query: q, items: [row('p2', { sort_time: '2026-12-01T08:00:00Z' })], total: 2, offset: 1, next_offset: null })
       }
       return json({ query: q, items: [row('s')], total: 1, offset: 0, next_offset: null })
     }
@@ -198,6 +206,31 @@ describe('<MessageList />', () => {
     expect(calls.some((u) => u.startsWith('/api/mail/search?q=zz'))).toBe(true)
   })
 
+  it('keeps server search relevance order when later pages contain newer mail (AC-0001)', async () => {
+    const { container } = await render(<MessageList />)
+    await waitFor(() => expect(subjects(container)).toEqual(['Subject a', 'Subject b']))
+    await typeInto(container.querySelector('input[name=search]'), 'page-test')
+    await waitFor(() => expect(subjects(container)).toEqual(['Subject p1']))
+
+    const { act } = await import('react')
+    await act(async () => {
+      intersectionCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+    await waitFor(() => expect(subjects(container)).toEqual(['Subject p1', 'Subject p2']))
+    expect(calls.some((url) => url.startsWith('/api/mail/search') && url.includes('offset=1'))).toBe(true)
+  })
+
+  it('keeps search relevance order when the query is cleared back to the normal inbox', async () => {
+    const { container } = await render(<MessageList />)
+    await waitFor(() => expect(subjects(container)).toEqual(['Subject a', 'Subject b']))
+    await typeInto(container.querySelector('input[name=search]'), 'page-test')
+    await waitFor(() => expect(subjects(container)).toEqual(['Subject p1']))
+    await typeInto(container.querySelector('input[name=search]'), '')
+    await waitFor(() => expect(subjects(container)).toEqual(['Subject a', 'Subject b']))
+    expect(calls.some((url) => url.includes('sort_order=desc'))).toBe(true)
+  })
+
+
   it('keeps server search scoped to the selected real folder', async () => {
     useMailStore.setState({
       view: { type: 'folder', accountId: 'acc-1', email: 'box@x.test', folderId: 'folder-1', folderName: 'INBOX', folderRole: 'inbox' },
@@ -292,16 +325,18 @@ describe('<MessageList />', () => {
   // 测试了已废弃的手动加载更多按钮 .load-more-btn 与点击交互，因 AC-003/AC-004 升级为触底自动加载而语义失效，
   // 予以移除并由下方 AC-001 ~ AC-005 测试替代。
 
-  it('displays authoritative total count from folder-stats and matches unread count in unread view (AC-001)', async () => {
+  it('displays authoritative total and unread counts from the single stats request (AC-001)', async () => {
     const originalFetch = vi.mocked(fetch)
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const u = String(url)
-      if (u.includes('/folder-stats')) {
+      if (u.startsWith('/api/mail/stats')) {
         return json({
-          account_id: 'acc-1',
-          folders: [
-            { folder_id: 'f1', role: 'inbox', name: 'INBOX', total_count: 7706, unread_count: 42 },
-          ],
+          total_unread: 42,
+          total_count: 7706,
+          accounts: [{ account_id: 'acc-1', unread_count: 42, total_count: 7706, fault_exempt: false }],
+          folder_stats_by_account: {
+            'acc-1': [{ folder_id: 'f1', role: 'inbox', name: 'INBOX', total_count: 7706, unread_count: 42 }],
+          },
         })
       }
       return originalFetch(url)
@@ -339,7 +374,7 @@ describe('<MessageList />', () => {
     })
   })
 
-  it('keeps all-account counts unknown until every stats response arrives', async () => {
+  it('shows unknown all-account counts until the single stats response arrives', async () => {
     let releaseStats: (() => void) | undefined
     const statsGate = new Promise<void>((resolve) => {
       releaseStats = resolve
@@ -354,31 +389,37 @@ describe('<MessageList />', () => {
         ], total: 2, limit: 200, offset: 0, has_more: false })
       }
       if (u.startsWith('/api/mail/inbox')) return json({ items: [row('a'), row('b')], next_cursor: null })
-      if (u.includes('/api/mail/accounts/acc-1/folder-stats')) {
+      if (u.startsWith('/api/mail/stats')) {
         await statsGate
-        return json({ folders: [{ folder_id: 'inbox-1', role: 'inbox', total_count: 100, unread_count: 10 }] })
-      }
-      if (u.includes('/api/mail/accounts/acc-2/folder-stats')) {
-        await statsGate
-        return json({ folders: [{ folder_id: 'inbox-2', role: 'inbox', total_count: 30, unread_count: 7 }] })
+        return json({
+          total_unread: 17,
+          total_count: 130,
+          accounts: [
+            { account_id: 'acc-1', unread_count: 10, total_count: 100, fault_exempt: false },
+            { account_id: 'acc-2', unread_count: 7, total_count: 30, fault_exempt: false },
+          ],
+          folder_stats_by_account: null,
+        })
       }
       return json({ detail: 'unexpected' }, 404)
     }))
 
     const { container } = await render(<MessageList />)
     await waitFor(() => expect(subjects(container)).toEqual(['Subject a', 'Subject b']))
-    await waitFor(() => expect(calls.filter((url) => url.includes('/folder-stats'))).toHaveLength(2))
+    await waitFor(() => expect(calls.filter((url) => url.startsWith('/api/mail/stats'))).toHaveLength(1))
     expect(container.querySelector('.list-count')?.textContent).toBe('— 封邮件 · — 封未读')
 
     releaseStats?.()
     await waitFor(() => {
       expect(container.querySelector('.list-count')?.textContent).toBe('130 封邮件 · 17 封未读')
     })
+    expect(calls.some((url) => url.includes('/folder-stats'))).toBe(false)
   })
 
-  it('does not present a partial all-account stats result as a complete total', async () => {
+  it('shows unknown counts when the global stats request fails without a per-account fallback', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const u = String(url)
+      calls.push(u)
       if (u.startsWith('/api/accounts')) {
         return json({ accounts: [
           { id: 'acc-1', email: 'a@x.test', status: 'active', account_type: 'imap', provider: 'imap' },
@@ -386,10 +427,7 @@ describe('<MessageList />', () => {
         ], total: 2, limit: 200, offset: 0, has_more: false })
       }
       if (u.startsWith('/api/mail/inbox')) return json({ items: [], next_cursor: null })
-      if (u.includes('/api/mail/accounts/acc-1/folder-stats')) {
-        return json({ folders: [{ folder_id: 'inbox-1', role: 'inbox', total_count: 100, unread_count: 10 }] })
-      }
-      if (u.includes('/api/mail/accounts/acc-2/folder-stats')) return json({ detail: 'stats unavailable' }, 500)
+      if (u.startsWith('/api/mail/stats')) return json({ detail: 'stats unavailable' }, 500)
       return json({ detail: 'unexpected' }, 404)
     }))
 
@@ -397,53 +435,46 @@ describe('<MessageList />', () => {
     await waitFor(() => {
       expect(container.querySelector('.list-count')?.textContent).toBe('— 封邮件 · — 封未读')
     })
+    expect(calls.some((url) => url.includes('/folder-stats'))).toBe(false)
   })
 
-  it('bounds concurrent folder-stats requests in the all-accounts view (A69)', async () => {
-    const accountIds = Array.from({ length: 20 }, (_, i) => `acc-${i + 1}`)
-    let started = 0
-    let active = 0
-    let maxActive = 0
-    let releaseStats!: () => void
-    const statsGate = new Promise<void>((resolve) => { releaseStats = resolve })
+  it('preheats every account folder cache from one include_folders stats request', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const u = String(url)
       calls.push(u)
       if (u.startsWith('/api/accounts')) {
-        return json({
-          accounts: accountIds.map((id) => ({ id, email: `${id}@x.test`, status: 'active', account_type: 'imap', provider: 'imap', sync_enabled: true })),
-          total: accountIds.length, limit: 200, offset: 0, has_more: false,
-        })
+        return json({ accounts: [
+          { id: 'acc-1', email: 'a@x.test', status: 'active', account_type: 'imap', provider: 'imap' },
+          { id: 'acc-2', email: 'b@x.test', status: 'active', account_type: 'imap', provider: 'imap' },
+        ], total: 2, limit: 200, offset: 0, has_more: false })
       }
       if (u.startsWith('/api/mail/inbox')) return json({ items: [], next_cursor: null })
-      if (u.includes('/folder-stats')) {
-        started += 1
-        active += 1
-        maxActive = Math.max(maxActive, active)
-        await statsGate
-        active -= 1
-        return json({ folders: [{ folder_id: 'f1', role: 'inbox', total_count: 1, unread_count: 1 }] })
+      if (u.startsWith('/api/mail/stats')) {
+        return json({
+          total_unread: 2,
+          total_count: 8,
+          accounts: [
+            { account_id: 'acc-1', unread_count: 1, total_count: 5, fault_exempt: false },
+            { account_id: 'acc-2', unread_count: 1, total_count: 3, fault_exempt: false },
+          ],
+          folder_stats_by_account: {
+            'acc-1': [{ folder_id: 'inbox-1', role: 'inbox', total_count: 5, unread_count: 1 }],
+            'acc-2': [{ folder_id: 'inbox-2', role: 'inbox', total_count: 3, unread_count: 1 }],
+          },
+        })
       }
       return json({ detail: 'unexpected' }, 404)
     }))
 
     const { container } = await render(<MessageList />)
-    await waitFor(() => expect(started).toBeGreaterThan(0))
-    const { act } = await import('react')
-    await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
-    // With a concurrency pool of 8, only the first wave may be in flight
-    // even though 20 enabled accounts need stats.
-    expect(started).toBe(8)
-    expect(maxActive).toBeLessThanOrEqual(8)
-
-    releaseStats()
-    await waitFor(() => {
-      expect(container.querySelector('.list-count')?.textContent).toBe('20 封邮件 · 20 封未读')
-    })
-    expect(maxActive).toBeLessThanOrEqual(8)
+    await waitFor(() => expect(container.querySelector('.list-count')?.textContent).toBe('8 封邮件 · 2 封未读'))
+    const statsCalls = calls.filter((url) => url.startsWith('/api/mail/stats'))
+    expect(statsCalls).toHaveLength(1)
+    expect(statsCalls[0]).toContain('include_folders=true')
+    expect(calls.some((url) => url.includes('/folder-stats'))).toBe(false)
   })
 
-  it('sums all-account stats when every account request succeeds', async () => {
+  it('consumes backend total and unread counts without client-side summation', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const u = String(url)
       if (u.startsWith('/api/accounts')) {
@@ -453,11 +484,16 @@ describe('<MessageList />', () => {
         ], total: 2, limit: 200, offset: 0, has_more: false })
       }
       if (u.startsWith('/api/mail/inbox')) return json({ items: [], next_cursor: null })
-      if (u.includes('/api/mail/accounts/acc-1/folder-stats')) {
-        return json({ folders: [{ folder_id: 'inbox-1', role: 'inbox', total_count: 100, unread_count: 10 }] })
-      }
-      if (u.includes('/api/mail/accounts/acc-2/folder-stats')) {
-        return json({ folders: [{ folder_id: 'inbox-2', role: 'inbox', total_count: 30, unread_count: 7 }] })
+      if (u.startsWith('/api/mail/stats')) {
+        return json({
+          total_unread: 17,
+          total_count: 130,
+          accounts: [
+            { account_id: 'acc-1', unread_count: 10, total_count: 100, fault_exempt: false },
+            { account_id: 'acc-2', unread_count: 7, total_count: 30, fault_exempt: false },
+          ],
+          folder_stats_by_account: null,
+        })
       }
       return json({ detail: 'unexpected' }, 404)
     }))
@@ -466,30 +502,6 @@ describe('<MessageList />', () => {
     await waitFor(() => {
       expect(container.querySelector('.list-count')?.textContent).toBe('130 封邮件 · 17 封未读')
     })
-  })
-
-  it('excludes disabled accounts from the aggregate folder-stats fallback', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      const u = String(url)
-      calls.push(u)
-      if (u.startsWith('/api/accounts')) {
-        return json({ accounts: [
-          { id: 'acc-1', email: 'paused@x.test', status: 'active', sync_enabled: false, account_type: 'imap', provider: 'imap' },
-          { id: 'acc-2', email: 'active@x.test', status: 'active', sync_enabled: true, account_type: 'imap', provider: 'imap' },
-        ], total: 2, limit: 200, offset: 0, has_more: false })
-      }
-      if (u.startsWith('/api/mail/inbox')) return json({ items: [], next_cursor: null })
-      if (u.includes('/api/mail/accounts/acc-1/folder-stats')) return json({ detail: 'disabled account must not be queried' }, 500)
-      if (u.includes('/api/mail/accounts/acc-2/folder-stats')) {
-        return json({ folders: [{ folder_id: 'inbox-2', role: 'inbox', total_count: 5, unread_count: 2 }] })
-      }
-      return json({ detail: 'unexpected' }, 404)
-    }))
-
-    const { container } = await render(<MessageList />)
-    await waitFor(() => expect(container.querySelector('.list-count')?.textContent).toBe('5 封邮件 · 2 封未读'))
-    expect(calls.some((url) => url.includes('/api/mail/accounts/acc-1/folder-stats'))).toBe(false)
-    expect(calls.filter((url) => url.includes('/folder-stats'))).toHaveLength(1)
   })
 
   it('returns zero aggregate counts when every account is disabled', async () => {
@@ -507,32 +519,7 @@ describe('<MessageList />', () => {
 
     const { container } = await render(<MessageList />)
     await waitFor(() => expect(container.querySelector('.list-count')?.textContent).toBe('0 封邮件 · 0 封未读'))
-    expect(calls.some((url) => url.includes('/folder-stats'))).toBe(false)
-  })
-
-  it('does not substitute other folders for a missing role in all-account stats', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      const u = String(url)
-      if (u.startsWith('/api/accounts')) {
-        return json({ accounts: [
-          { id: 'acc-1', email: 'a@x.test', status: 'active', account_type: 'imap', provider: 'imap' },
-          { id: 'acc-2', email: 'b@x.test', status: 'active', account_type: 'imap', provider: 'imap' },
-        ], total: 2, limit: 200, offset: 0, has_more: false })
-      }
-      if (u.startsWith('/api/mail/inbox')) return json({ items: [], next_cursor: null })
-      if (u.includes('/api/mail/accounts/acc-1/folder-stats')) {
-        return json({ folders: [{ folder_id: 'inbox-1', role: 'inbox', total_count: 100, unread_count: 10 }] })
-      }
-      if (u.includes('/api/mail/accounts/acc-2/folder-stats')) {
-        return json({ folders: [{ folder_id: 'sent-2', role: 'sent', total_count: 91, unread_count: 17 }] })
-      }
-      return json({ detail: 'unexpected' }, 404)
-    }))
-
-    const { container } = await render(<MessageList />)
-    await waitFor(() => {
-      expect(container.querySelector('.list-count')?.textContent).toBe('100 封邮件 · 10 封未读')
-    })
+    expect(calls.some((url) => url.includes('/folder-stats') || url.startsWith('/api/mail/stats'))).toBe(false)
   })
 
   it('displays authoritative matching total count in search mode (AC-002)', async () => {
@@ -646,6 +633,7 @@ describe('<MessageList />', () => {
     })
 
     await waitFor(() => expect(container.querySelector('.context-menu')).not.toBeNull())
+    await waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('menuitem'))
     const menu = container.querySelector('.context-menu')
     expect(menu?.textContent).toContain('打开')
     expect(menu?.textContent).toContain('标为已读')
@@ -658,6 +646,7 @@ describe('<MessageList />', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     await waitFor(() => expect(container.querySelector('.context-menu')).toBeNull())
+    expect(document.activeElement).toBe(firstRow)
 
     await act(async () => {
       firstRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 150 }))
@@ -666,6 +655,17 @@ describe('<MessageList />', () => {
     const flagItem = [...container.querySelectorAll('.context-menu-item')].find((el) => el.textContent?.includes('标记旗标'))
     expect(flagItem).toBeDefined()
     await click(flagItem as HTMLElement)
+    await waitFor(() => expect(container.querySelector('.context-menu')).toBeNull())
+    expect(document.activeElement).toBe(firstRow)
+
+    await act(async () => {
+      firstRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 150 }))
+    })
+    await waitFor(() => expect(container.querySelector('.context-menu')).not.toBeNull())
+    await act(async () => {
+      firstRow.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    })
+    await click(firstRow)
     await waitFor(() => expect(container.querySelector('.context-menu')).toBeNull())
   })
 
@@ -703,7 +703,7 @@ describe('<MessageList />', () => {
     })
   })
 
-  it('displays authoritative unread count from server folder-stats', async () => {
+  it('displays authoritative unread count from the global stats response', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const u = String(url)
       if (u.startsWith('/api/accounts')) {
@@ -712,8 +712,13 @@ describe('<MessageList />', () => {
       if (u.startsWith('/api/mail/inbox')) {
         return json({ items: [row('a', { is_read: true })], next_cursor: null })
       }
-      if (u.includes('/folder-stats')) {
-        return json({ folders: [{ role: 'inbox', unread_count: 42, total_count: 100 }] })
+      if (u.startsWith('/api/mail/stats')) {
+        return json({
+          total_unread: 42,
+          total_count: 100,
+          accounts: [{ account_id: 'acc-1', unread_count: 42, total_count: 100, fault_exempt: false }],
+          folder_stats_by_account: null,
+        })
       }
       return json({ detail: 'unexpected' }, 404)
     }))
@@ -858,8 +863,13 @@ describe('<MessageList />', () => {
       if (u.startsWith('/api/mail/inbox')) {
         return json({ items: [row('a', { is_read: serverCommittedOne }), row('b', { is_read: true })], next_cursor: null })
       }
-      if (u.includes('/folder-stats')) {
-        return json({ folders: [{ folder_id: 'f1', role: 'inbox', total_count: 2, unread_count: serverCommittedOne ? 0 : 1 }] })
+      if (u.startsWith('/api/mail/stats')) {
+        return json({
+          total_unread: serverCommittedOne ? 0 : 1,
+          total_count: 2,
+          accounts: [{ account_id: 'acc-1', unread_count: serverCommittedOne ? 0 : 1, total_count: 2, fault_exempt: false }],
+          folder_stats_by_account: null,
+        })
       }
       if (u === '/api/auth/me') return json({ csrf_token: 'fake-token' })
       if (u === '/api/mail/mark-all-read') {
