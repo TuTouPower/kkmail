@@ -4,12 +4,12 @@ slug: "container_pg_restore_coverage"
 title: "补主镜像内 pg_restore 跨库恢复直接覆盖"
 kind: "entry"
 created_at: "2026-12-13T00:19:51+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "single"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
@@ -29,7 +29,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-13T09:57:32+08:00 | promoted: draft -> todo (review_level=single)
 
 ## Review 处置
 
