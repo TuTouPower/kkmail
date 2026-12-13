@@ -287,47 +287,23 @@ def update_account_app(
         raise ValueError(
             "不能同时提交 OAuth 授权结果和手动凭据修改，请选择一种保存方式"
         )
-    prefetched_aliases = (
-        list(provider_aliases)
-        if provider_aliases is not None
-        else _prefetch_provider_aliases(
-            provider="graph", email=None, credentials=credentials
-        )
-        if not oauth_flow_id and credentials and credentials.get("access_token")
-        else []
+    prefetched_aliases = _resolve_prefetched_aliases(
+        provider_aliases, credentials, oauth_flow_id
     )
     with _run_in_session() as session:
-        group_arg: object = ...
-        if clear_group:
-            group_arg = None
-        elif group_id is not None:
-            group_arg = group_id
+        group_arg = _resolve_group_arg(group_id, clear_group)
         from mail_core.accounts.service import lock_sidebar_layout
 
         lock_sidebar_layout(session)
-        prior_sync_enabled = None
-        if sync_enabled is not None:
-            account_row = session.scalar(
-                select(Account).where(Account.id == account_id).with_for_update()
-            )
-            if account_row is None:
-                raise LookupError("account not found")
-            prior_sync_enabled = account_row.sync_enabled
+        prior_sync_enabled = _lock_prior_sync_enabled(session, account_id, sync_enabled)
         if oauth_flow_id:
-            from mail_core.accounts.oauth_flow import consume_oauth_flow_for_reauthorize
-
-            acc_row = session.scalar(
-                select(Account).where(Account.id == account_id).with_for_update()
-            )
-            if acc_row is None:
-                raise LookupError("account not found")
-            consume_oauth_flow_for_reauthorize(
+            _apply_reauthorization(
                 session,
-                account=acc_row,
+                account_id=account_id,
                 flow_id=oauth_flow_id,
                 principal=principal,
                 config_patch=config,
-                group_id=group_arg,
+                group_arg=group_arg,
             )
             config = None
         acc = update_account(
@@ -340,19 +316,13 @@ def update_account_app(
             credentials=credentials,
             clear_credentials=clear_credentials,
         )
-        if (acc.provider or "").lower() == "graph" and prefetched_aliases:
-            _save_provider_aliases(
-                session, acc, prefetched_aliases, emit_updated=True
-            )
-        if prior_sync_enabled is not None and prior_sync_enabled != acc.sync_enabled:
-            emit_event(
-                session,
-                event_type=OutboxEventType.ACCOUNT_UPDATED.value,
-                account_id=acc.id,
-                payload={"sync_enabled": acc.sync_enabled},
-            )
-        if oauth_flow_id and acc.sync_enabled:
-            _enqueue_initial_sync(session, acc.id)
+        _apply_update_side_effects(
+            session,
+            acc,
+            prefetched_aliases=prefetched_aliases,
+            prior_sync_enabled=prior_sync_enabled,
+            oauth_flow_id=oauth_flow_id,
+        )
         gmap = _groups_by_id(session)
         return _to_account_dto(acc, gmap)
 
@@ -360,6 +330,86 @@ def update_account_app(
 def delete_account_app(account_id: UUID) -> None:
     with _run_in_session() as session:
         delete_account(session, account_id)
+
+
+def _lock_prior_sync_enabled(
+    session: Any, account_id: UUID, sync_enabled: bool | None
+) -> bool | None:
+    if sync_enabled is None:
+        return None
+    account_row = session.scalar(
+        select(Account).where(Account.id == account_id).with_for_update()
+    )
+    if account_row is None:
+        raise LookupError("account not found")
+    return account_row.sync_enabled
+
+
+def _apply_update_side_effects(
+    session: Any,
+    acc: Any,
+    *,
+    prefetched_aliases: list[str],
+    prior_sync_enabled: bool | None,
+    oauth_flow_id: str | None,
+) -> None:
+    if (acc.provider or "").lower() == "graph" and prefetched_aliases:
+        _save_provider_aliases(session, acc, prefetched_aliases, emit_updated=True)
+    if prior_sync_enabled is not None and prior_sync_enabled != acc.sync_enabled:
+        emit_event(
+            session,
+            event_type=OutboxEventType.ACCOUNT_UPDATED.value,
+            account_id=acc.id,
+            payload={"sync_enabled": acc.sync_enabled},
+        )
+    if oauth_flow_id and acc.sync_enabled:
+        _enqueue_initial_sync(session, acc.id)
+
+
+def _resolve_prefetched_aliases(
+    provider_aliases: list[str] | None,
+    credentials: dict[str, Any] | None,
+    oauth_flow_id: str | None,
+) -> list[str]:
+    if provider_aliases is not None:
+        return list(provider_aliases)
+    if oauth_flow_id or not credentials or not credentials.get("access_token"):
+        return []
+    return _prefetch_provider_aliases(
+        provider="graph", email=None, credentials=credentials
+    )
+
+
+def _resolve_group_arg(group_id: UUID | None, clear_group: bool) -> object:
+    if clear_group:
+        return None
+    return group_id if group_id is not None else ...
+
+
+def _apply_reauthorization(
+    session: Any,
+    *,
+    account_id: UUID,
+    flow_id: str,
+    principal: Any,
+    config_patch: dict[str, Any] | None,
+    group_arg: object,
+) -> None:
+    from mail_core.accounts.oauth_flow import consume_oauth_flow_for_reauthorize
+
+    acc_row = session.scalar(
+        select(Account).where(Account.id == account_id).with_for_update()
+    )
+    if acc_row is None:
+        raise LookupError("account not found")
+    consume_oauth_flow_for_reauthorize(
+        session,
+        account=acc_row,
+        flow_id=flow_id,
+        principal=principal,
+        config_patch=config_patch,
+        group_id=group_arg,
+    )
 
 
 def _prefetch_provider_aliases(
