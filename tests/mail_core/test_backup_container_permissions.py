@@ -339,3 +339,184 @@ def test_owner_normalization_migrates_foreign_private_tree(backup_image):
         assert stat == "600 10001 999"
     finally:
         _docker("volume", "rm", "-f", volume, check=False)
+
+
+def test_backup_image_can_restore_postgres_dump_into_isolated_database(
+    tmp_path, monkeypatch, docker_stack
+):
+    """t0246: the sealed package can be restored by the app image's own pg_restore.
+
+    The host-side cross-database restore is already covered by t0242; this test
+    proves the production image (uid 10001) carries a working pg_restore and can
+    consume the sealed postgres.dump without any host PostgreSQL client.
+    """
+    stack = docker_stack
+    blob_key = base64.b64encode(os.urandom(32)).decode()
+    backup_key = base64.b64encode(os.urandom(32)).decode()
+    monkeypatch.setenv("MAIL_CORE_BACKUP_KEY", backup_key)
+    env = {
+        "MAIL_CORE_DATABASE_URL": (
+            f"postgresql+psycopg://kkmail:{stack['password']}"
+            "@postgres:5432/kkmail_mail"
+        ),
+        "MAIL_CORE_BLOB_KEY_V1": blob_key,
+        "MAIL_CORE_BACKUP_KEY": backup_key,
+        "MAIL_CORE_BLOB_ROOT": "/var/lib/kkmail/blobs",
+        "MAIL_CORE_BACKUP_DIR": "/backup",
+    }
+    env_args: list[str] = []
+    for key, value in env.items():
+        env_args.extend(["-e", f"{key}={value}"])
+
+    migrate = _docker(
+        "run",
+        "--rm",
+        "--network",
+        stack["network"],
+        *env_args,
+        "--entrypoint",
+        "python3",
+        BACKUP_IMAGE,
+        "-m",
+        "mail_core",
+        "--migrate-only",
+        check=False,
+    )
+    assert migrate.returncode == 0, migrate.stderr
+
+    account_id = str(uuid.uuid4())
+    folder_id = str(uuid.uuid4())
+    message_id = str(uuid.uuid4())
+    seed = _docker(
+        "exec",
+        stack["postgres"],
+        "psql",
+        "-U",
+        "kkmail",
+        "-d",
+        "kkmail_mail",
+        "-c",
+        f"INSERT INTO accounts (id, email, provider) "
+        f"VALUES ('{account_id}', 'restore-verify@example.test', 'imap'); "
+        f"INSERT INTO folders (id, account_id, remote_id, name, role) "
+        f"VALUES ('{folder_id}', '{account_id}', 'INBOX', 'INBOX', 'inbox'); "
+        f"INSERT INTO messages (id, account_id, remote_id, subject) "
+        f"VALUES ('{message_id}', '{account_id}', '1', 'restore verify')",
+    )
+    assert "INSERT 0 1" in seed.stdout
+
+    backup_command = """import json
+from mail_core.backup import run_backup
+result = run_backup(output_dir="/backup/package")
+print(json.dumps({"status": result.get("status")}))
+raise SystemExit(0 if result.get("status") == "ok" else 1)
+"""
+    run = _docker(
+        "run",
+        "--name",
+        stack["backup"],
+        "--network",
+        stack["network"],
+        "-v",
+        f"{stack['volume']}:/var/lib/kkmail/blobs:ro",
+        *env_args,
+        "--entrypoint",
+        "python3",
+        BACKUP_IMAGE,
+        "-c",
+        backup_command,
+        check=False,
+    )
+    assert run.returncode == 0, run.stderr
+
+    staging = tmp_path / "staging"
+    backup_dir = tmp_path / "backup"
+    staging.mkdir(mode=0o700)
+    backup_dir.mkdir(mode=0o700)
+    destination = export_container_package(
+        container=stack["backup"],
+        staging_dir=staging,
+        backup_dir=backup_dir,
+    )
+    assert verify_backup_package(destination).ok
+    assert (destination / "backup.kkbak").is_file()
+
+    def table_count(database: str, table: str) -> str:
+        return _docker(
+            "exec",
+            stack["postgres"],
+            "psql",
+            "-U",
+            "kkmail",
+            "-d",
+            database,
+            "-Atc",
+            f"SELECT count(*) FROM {table}",
+        ).stdout.strip()
+
+    source_counts = {
+        table: table_count("kkmail_mail", table)
+        for table in ("accounts", "folders", "messages", "account_aliases")
+    }
+    assert source_counts == {
+        "accounts": "1",
+        "folders": "1",
+        "messages": "1",
+        "account_aliases": "0",
+    }
+
+    _docker(
+        "exec",
+        stack["postgres"],
+        "psql",
+        "-U",
+        "kkmail",
+        "-d",
+        "kkmail_mail",
+        "-c",
+        "CREATE DATABASE kkmail_restore_verify",
+    )
+    restore_command = """import json
+import os
+from mail_core.backup import restore_backup_package
+result = restore_backup_package(
+    "/backup/package",
+    target_database_url=(
+        "postgresql+psycopg://kkmail:%s@postgres:5432/kkmail_restore_verify"
+    ),
+    target_blobs_dir="/tmp/restore-blobs",
+    source_database_url=(
+        "postgresql+psycopg://kkmail:%s@postgres:5432/kkmail_mail"
+    ),
+)
+print(json.dumps({"database_restored": bool(result.database_restored), "uid": os.getuid()}))
+raise SystemExit(0 if result.database_restored else 1)
+"""
+    password = stack["password"]
+    restore = _docker(
+        "run",
+        "--rm",
+        "--user",
+        "10001:999",
+        "--network",
+        stack["network"],
+        "-v",
+        f"{destination}:/backup/package:ro",
+        *env_args,
+        "--entrypoint",
+        "python3",
+        BACKUP_IMAGE,
+        "-c",
+        restore_command % (password, password),
+        check=False,
+    )
+    assert restore.returncode == 0, restore.stderr
+    assert '"database_restored": true' in restore.stdout
+    assert '"uid": 10001' in restore.stdout
+
+    for table in ("accounts", "folders", "messages", "account_aliases"):
+        assert table_count("kkmail_restore_verify", table) == source_counts[table]
+    # The restore must not mutate the source database.
+    assert table_count("kkmail_mail", "accounts") == "1"
+    assert table_count("kkmail_mail", "folders") == "1"
+    assert table_count("kkmail_mail", "messages") == "1"
