@@ -471,6 +471,29 @@ def _call_profile_endpoint(url: str, access_token: str) -> dict[str, Any]:
     return res if isinstance(res, dict) else {}
 
 
+def _call_optional_profile_endpoint(url: str, access_token: str) -> dict[str, Any]:
+    """Short-timeout, non-retrying Graph lookup for optional static aliases (t0244)."""
+    if _profile_http_get is not None:
+        return _profile_http_get(url, access_token)
+    from mail_core.providers.connection_slots import (
+        TrafficClass,
+        default_permit_factory,
+    )
+
+    res = urllib_json_request(
+        "GET",
+        url,
+        None,
+        {"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
+        timeout=8.0,
+        connect_timeout=5.0,
+        max_retries=0,
+        permit_factory=default_permit_factory(),
+        traffic_class=TrafficClass.FOREGROUND,
+    )
+    return res if isinstance(res, dict) else {}
+
+
 def _fail_flow(
     flow: dict[str, Any], message: str, *, status: str = "failed"
 ) -> tuple[bool, int, str]:
@@ -667,6 +690,7 @@ def consume_oauth_flow_for_create(
     provider: str,
     config: dict[str, Any] | None,
     group_id: uuid.UUID | None = None,
+    collected_aliases: list[str] | None = None,
 ) -> tuple[str, dict[str, Any], dict[str, Any]]:
     clean_id = (flow_id or "").strip()
     store = _flow_store()
@@ -735,12 +759,37 @@ def consume_oauth_flow_for_create(
         flow["consumed"] = True
         flow["status"] = "consumed"
         flow.pop("staged_credentials", None)
+        if collected_aliases is not None:
+            collected_aliases.extend(
+                str(a) for a in (flow.pop("provider_aliases", None) or ()) if a
+            )
     _delete_ref(store, ref, session=session)
     if principal is not None:
         _clear_matching_active_pointer(
             store, session_binding_key(principal), clean_id, session=session
         )
     return (verified_email, merged_config, staged)
+
+
+def _persist_flow_aliases(
+    session: Session, account: Account, aliases: list[Any]
+) -> None:
+    if not aliases:
+        return
+    from mail_core.mail.domain.enums import OutboxEventType
+    from mail_core.mail.storage.account_aliases import upsert_account_aliases
+    from mail_core.realtime.events import emit_event
+
+    outcome = upsert_account_aliases(
+        session, account_id=account.id, aliases=aliases, source="provider"
+    )
+    if outcome.inserted:
+        emit_event(
+            session,
+            event_type=OutboxEventType.ACCOUNT_UPDATED.value,
+            account_id=account.id,
+            payload={"aliases_added": outcome.inserted},
+        )
 
 
 def consume_oauth_flow_for_reauthorize(
@@ -859,8 +908,10 @@ def consume_oauth_flow_for_reauthorize(
         flow["consumed"] = True
         flow["status"] = "consumed"
         flow.pop("staged_credentials", None)
+        prefetched_aliases = list(flow.pop("provider_aliases", None) or ())
     account.credential_ref = cred_ref
     account.config = merged_config
+    _persist_flow_aliases(session, account, prefetched_aliases)
     if account.credential_state == CredentialState.INVALID.value:
         from mail_core.accounts.health import reset_credential
 

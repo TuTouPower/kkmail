@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { CircleHelp, X } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
 import { api, type AccountSummary, type ApiError, type OAuthFlowStatusOut, type OAuthMetadataOut } from '../api/client'
-import type { GroupItem } from '../api/queries'
+import { queryKeys, type GroupItem } from '../api/queries'
 import { errorMessage } from '../lib/actions'
 import { vendors, inferVendor, defaultProtocol, buildMicrosoftAuthorizeUrl, MICROSOFT_PUBLIC_CLIENT_ID, MICROSOFT_DEFAULT_REDIRECT_URI, type Vendor, type Protocol } from '../lib/account_providers'
 import { copyTextToClipboard } from '../lib/clipboard'
@@ -93,6 +94,44 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
     if (!connectionEdited.current) { setHost(vendors[next].host); setPort('993'); setSsl(true) }
   }
   const [groupId, setGroupId] = useState(account?.group_id || '')
+  const queryClient = useQueryClient()
+  const [aliases, setAliases] = useState<string[]>(() => [...new Set((account?.recipient_addresses || []).map((a) => a.trim().toLowerCase()).filter(Boolean))].sort())
+  const [aliasInput, setAliasInput] = useState('')
+  const [aliasError, setAliasError] = useState('')
+  const [aliasBusy, setAliasBusy] = useState(false)
+  const applyAliasUpdate = async (updated: AccountSummary) => {
+    setAliases([...new Set((updated.recipient_addresses || []).map((a) => a.trim().toLowerCase()).filter(Boolean))].sort())
+    await queryClient.invalidateQueries({ queryKey: queryKeys.accounts })
+  }
+  const addAlias = async () => {
+    if (!account || aliasBusy) return
+    const value = aliasInput.trim()
+    if (!value) { setAliasError('请输入别名邮箱地址'); return }
+    setAliasBusy(true)
+    setAliasError('')
+    try {
+      const updated = await api.addAccountAlias(account.id, value)
+      setAliasInput('')
+      await applyAliasUpdate(updated)
+    } catch (err) {
+      setAliasError(errorMessage(err, '新增别名失败'))
+    } finally {
+      setAliasBusy(false)
+    }
+  }
+  const removeAlias = async (alias: string) => {
+    if (!account || aliasBusy) return
+    setAliasBusy(true)
+    setAliasError('')
+    try {
+      const updated = await api.deleteAccountAlias(account.id, alias)
+      await applyAliasUpdate(updated)
+    } catch (err) {
+      setAliasError(errorMessage(err, '删除别名失败'))
+    } finally {
+      setAliasBusy(false)
+    }
+  }
   useEffect(() => {
     const dialog = dialogRef.current!
     const previousFocus = document.activeElement
@@ -451,6 +490,15 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
         </>}
         </SmoothHeight>
       </fieldset>
+      {account && <div className="settings-field">
+        <span>收件别名</span>
+        {aliases.length > 0 ? <ul className="settings-alias-list">{aliases.map(alias => <li key={alias}><span>{alias}</span><button type="button" className="settings-button" aria-label={`删除别名 ${alias}`} disabled={aliasBusy} onClick={() => void removeAlias(alias)}>删除</button></li>)}</ul> : <p className="settings-notice">暂无别名；同步收到投递到其他地址的邮件后会自动发现。</p>}
+        <div className="settings-dialog-actions">
+          <label className="settings-field" htmlFor="account-alias-input"><span>新增别名</span><input id="account-alias-input" value={aliasInput} onChange={event => setAliasInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void addAlias() } }} placeholder="name@example.com" maxLength={320} /></label>
+          <button type="button" className="settings-button" disabled={aliasBusy} onClick={() => void addAlias()}>新增别名</button>
+        </div>
+        {aliasError && <p className="settings-feedback is-error" role="alert">{aliasError}</p>}
+      </div>}
       <CollapseDisclosure open={Boolean(status)}>
         {status && <div className="settings-feedback is-error" role="alert">{status}</div>}
       </CollapseDisclosure>

@@ -588,6 +588,37 @@ def _has_gm_labels(c: Any) -> bool:
     return b"X-GM-EXT-1" in blob.upper()
 
 
+_ENVELOPE_HEADER_NAMES = (
+    "Delivered-To",
+    "X-Original-To",
+    "Envelope-To",
+    "X-Forwarded-To",
+)
+
+
+def _extract_header_addresses(headers: Any, hname: str) -> tuple[str, ...]:
+    raw = ", ".join((_decode_header(h) for h in headers.get_all(hname) or []))
+    if not raw:
+        return ()
+    return tuple(
+        a for _, a in email.utils.getaddresses([raw]) if a and "\ufffd" not in a
+    )
+
+
+def _extract_envelope_addresses(headers: Any) -> tuple[str, ...]:
+    found: list[str] = []
+    for hname in _ENVELOPE_HEADER_NAMES:
+        try:
+            for raw_h in headers.get_all(hname) or []:
+                decoded = _decode_header(raw_h)
+                for _, addr in email.utils.getaddresses([decoded]):
+                    if addr and "\ufffd" not in addr and addr not in found:
+                        found.append(addr)
+        except Exception:
+            continue
+    return tuple(found)
+
+
 def _parse_message_meta_from_fetch(
     flags_blob: tuple[Any, ...],
     uid_fallback: int,
@@ -612,14 +643,9 @@ def _parse_message_meta_from_fetch(
     )
     subject = _decode_header(headers.get("Subject"))
     addr, name = _parse_from(_decode_header(headers.get("From")))
-    to_raw = ", ".join((_decode_header(h) for h in headers.get_all("To") or []))
-    cc_raw = ", ".join((_decode_header(h) for h in headers.get_all("Cc") or []))
-    to_addrs = (
-        tuple((a for _, a in email.utils.getaddresses([to_raw]) if a)) if to_raw else ()
-    )
-    cc_addrs = (
-        tuple((a for _, a in email.utils.getaddresses([cc_raw]) if a)) if cc_raw else ()
-    )
+    to_addrs = _extract_header_addresses(headers, "To")
+    cc_addrs = _extract_header_addresses(headers, "Cc")
+    delivered_addrs = _extract_envelope_addresses(headers)
     internal_date = re.search(
         '\\bINTERNALDATE\\s+"([^"]+)"', meta_s, flags=re.IGNORECASE
     )
@@ -653,8 +679,7 @@ def _parse_message_meta_from_fetch(
         uid=uid,
         to_addresses=to_addrs,
         cc_addresses=cc_addrs,
-        in_reply_to=_hdr("In-Reply-To"),
-        references=_hdr("References"),
+        delivered_to_addresses=delivered_addrs,
         labels=labels,
     )
 
@@ -1076,9 +1101,9 @@ class ImapProvider:
                 uid_spec = ",".join((str(u) for u in batch))
                 include_labels = _has_gm_labels(c)
                 fetch_fields = (
-                    "(UID FLAGS INTERNALDATE X-GM-LABELS BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)])"
+                    "(UID FLAGS INTERNALDATE X-GM-LABELS BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT MESSAGE-ID DELIVERED-TO X-ORIGINAL-TO ENVELOPE-TO X-FORWARDED-TO)])"
                     if include_labels
-                    else "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)])"
+                    else "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT MESSAGE-ID DELIVERED-TO X-ORIGINAL-TO ENVELOPE-TO X-FORWARDED-TO)])"
                 )
                 typ, fetched = c.uid("FETCH", uid_spec, fetch_fields)
                 if typ != "OK":

@@ -53,6 +53,7 @@ def _meta_from_graph(item: dict[str, Any]) -> RemoteMessageMeta:
         "ccRecipients": ("cc_addresses",),
         "to_addresses": ("to_addresses",),
         "cc_addresses": ("cc_addresses",),
+        "delivered_to_addresses": ("delivered_to_addresses",),
     }
     supplied = frozenset(
         (
@@ -79,6 +80,9 @@ def _meta_from_graph(item: dict[str, Any]) -> RemoteMessageMeta:
         provider_thread_key=item.get("conversationId"),
         to_addresses=to_addrs,
         cc_addresses=cc_addrs,
+        delivered_to_addresses=tuple(
+            str(a) for a in (item.get("delivered_to_addresses") or ()) if a
+        ),
     )
 
 

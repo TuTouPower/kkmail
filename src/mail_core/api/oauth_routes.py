@@ -160,6 +160,7 @@ def _save_redirect_exchange_account(
     refresh_token: str,
     group_id: UUID | None,
     principal: AuthPrincipal,
+    provider_aliases: list[str] | None = None,
 ):
     credentials = {"client_id": client_id, "refresh_token": refresh_token}
     config = {"provider_profile": "microsoft", "oauth_client_type": "public"}
@@ -175,6 +176,7 @@ def _save_redirect_exchange_account(
                 config=config,
                 credentials=credentials,
                 principal=principal,
+                provider_aliases=provider_aliases,
             )
         except IntegrityError:
             existing_id = _find_graph_account_id(email)
@@ -187,6 +189,7 @@ def _save_redirect_exchange_account(
         credentials=credentials,
         clear_credentials=["client_secret"],
         principal=principal,
+        provider_aliases=provider_aliases,
     )
     if dto.sync_enabled:
         _enqueue_sync_best_effort(existing_id)
@@ -289,6 +292,7 @@ def api_exchange_redirect_url(
             refresh_token=str(tokens["refresh_token"]),
             group_id=group_uuid,
             principal=principal,
+            provider_aliases=list(tokens.get("provider_aliases") or ()),
         )
         return AccountOut(**asdict(dto))
     except PermissionError as exc:
