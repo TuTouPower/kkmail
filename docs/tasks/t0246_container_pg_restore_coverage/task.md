@@ -34,7 +34,7 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：在仅有主镜像 `Dockerfile.mail-core` 与真实 PostgreSQL 容器的环境中，以应用 uid 在镜像内运行 `pg_restore`，可将密封备份包的 `postgres.dump` 成功恢复到隔离目标库；恢复到源库之外的目标库后，`accounts`、`folders`、`messages` 表存在，且抽检行数与源库一致，恢复命令退出码为 0。
+- [x] AC-0001：在仅有主镜像 `Dockerfile.mail-core` 与真实 PostgreSQL 容器的环境中，以应用 uid 在镜像内运行 `pg_restore`，可将密封备份包的 `postgres.dump` 成功恢复到隔离目标库；恢复到源库之外的目标库后，`accounts`、`folders`、`messages` 表存在，且抽检行数与源库一致，恢复命令退出码为 0。
 
 ### 可测试性声明
 

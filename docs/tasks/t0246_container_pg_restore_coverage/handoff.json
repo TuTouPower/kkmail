@@ -1,0 +1,16 @@
+{
+  "tid": "t0246",
+  "attempt": 1,
+  "execution_id": "e3dcc291e23d41fdad9a01a82dfc52a5",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0246_container_pg_restore_coverage",
+  "base_sha": "c912fbbdac7bae391a27ab0a364f84c053551511",
+  "spec_source_sha": "c912fbbdac7bae391a27ab0a364f84c053551511",
+  "tests": "`scripts/run-mail-core-tests.sh run -k test_backup_container_permissions` 3 passed（含新增镜像内恢复用例）。",
+  "blackbox": "`npm --prefix src/frontend run test:e2e` 既有 33 项；本 task 未改前端，复用 t0245 已通过结果。",
+  "review": "Round 1 PASS（5 minor）→ Round 2 复核后 f0002 补修 → Round 3 PASS（0 finding），`review_scope=ok`。",
+  "review_scope": "a2fea0135dd04f53",
+  "follow_up_tasks": [],
+  "findings": []
+}
