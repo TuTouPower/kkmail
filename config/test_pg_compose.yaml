@@ -3,6 +3,14 @@ services:
   postgres:
     # Tested tag: postgres:16.15; pinned to its multi-platform index digest.
     image: postgres:16.15@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97
+    command:
+      - "postgres"
+      - "-c"
+      - "fsync=off"
+      - "-c"
+      - "synchronous_commit=off"
+      - "-c"
+      - "full_page_writes=off"
     labels:
       io.kkmail.test_pg: "v1"
     environment:
@@ -10,8 +18,9 @@ services:
     ports:
       # OS-assigned loopback port per worktree; read back via docker inspect.
       - "127.0.0.1::5432"
-    volumes:
-      - test_pg_data:/var/lib/postgresql/data
+    tmpfs:
+      # Ephemeral in-memory PGDATA: avoids heavy SSD wear and leftover volumes across test runs.
+      - /var/lib/postgresql/data:rw,size=2g
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
       interval: 1s
@@ -33,5 +42,3 @@ services:
       interval: 1s
       timeout: 3s
       retries: 30
-volumes:
-  test_pg_data:
