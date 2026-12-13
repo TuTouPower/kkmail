@@ -239,37 +239,7 @@ done
 [[ "$ready" == "1" ]] || fail "app did not become ready; keep the sealed backup and rollback image"
 curl --fail --silent http://127.0.0.1:37281/health >/dev/null || fail "app health check failed"
 
-"$python_bin" - <<'PY'
-from pathlib import PurePosixPath
-from subprocess import check_output
-from urllib.request import urlopen
-import re
-
-container = "kkmail-mail-core-app"
-base_url = "http://127.0.0.1:37281"
-container_index = check_output(
-    ["docker", "exec", container, "cat", "/app/frontend/dist/index.html"]
-)
-served_index = urlopen(base_url + "/", timeout=10).read()
-if container_index != served_index:
-    raise SystemExit("served index does not match the deployed image")
-
-assets = re.findall(rb'(?:src|href)="(/assets/[^\"]+)"', served_index)
-if not assets:
-    raise SystemExit("served index has no static asset references")
-for raw_path in assets:
-    asset_path = raw_path.decode("utf-8")
-    relative = PurePosixPath(asset_path.lstrip("/"))
-    if relative.is_absolute() or ".." in relative.parts:
-        raise SystemExit("unsafe asset path in served index")
-    image_asset = check_output(
-        ["docker", "exec", container, "cat", f"/app/frontend/dist/{relative.as_posix()}"]
-    )
-    served_asset = urlopen(base_url + asset_path, timeout=10).read()
-    if image_asset != served_asset:
-        raise SystemExit(f"served asset differs from image: {relative.name}")
-    print(f"verified {relative.name}: {len(served_asset)} bytes")
-PY
+"$python_bin" "$repo_root/scripts/spa_verify.py"
 
 docker compose -f "$compose_file" ps
 printf 'deployed_commit=%s\nbackup=%s\nrollback_tag=%s\n' \

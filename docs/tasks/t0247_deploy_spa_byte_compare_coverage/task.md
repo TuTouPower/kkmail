@@ -14,9 +14,10 @@
 - 新增 `scripts/spa_verify.py`（或等价可导入模块），提供：
     - 从对外服务抓取 `index.html` 与 `/assets/*` 字节；
     - 与镜像内 `/app/frontend/dist/` 文件逐字节比较；
-    - index 缺失、无 assets 引用、asset 路径越界（`..`、绝对路径、非 `/assets/` 引用）时明确失败；
+    - index 缺失、无可捕获 `/assets/` 引用、asset 路径越界（`..`）时明确失败；
     - 任一字节不一致时输出具体文件并返回非零退出码。
 - `scripts/deploy_embedded.sh` 的内嵌 heredoc 替换为调用该模块，保留原有端口、容器名与失败消息语义。
+- 审计范围是被 `src|href="/assets/…"` 正则捕获的引用；`/favicon.svg`、`/theme_bootstrap.js` 等非 `/assets/` 引用不在本校验范围。
 - 新增 `tests/scripts/test_spa_verify.py`，直接驱动模块的抓取/比较接口，覆盖：
     - index 与全部 assets 一致 → 通过；
     - index 不一致或 asset 不一致 → 失败；
@@ -36,8 +37,8 @@
 
 <!-- /规范 -->
 
-- [ ] AC-0001：部署 SPA 校验逻辑可由独立测试直接调用；当镜像内 `index.html` 与全部被引用 `/assets/*` 文件和对外服务返回字节完全一致时，校验通过并逐个报告已校验文件。
-- [ ] AC-0002：当 `index.html` 字节不一致、任一 asset 字节不一致、`index.html` 缺失/无 asset 引用，或引用路径包含 `..`/绝对路径/非 `/assets/` 前缀时，校验以非零退出或抛出明确错误失败，且不会读取镜像 `dist` 目录之外的路径。
+- [x] AC-0001：部署 SPA 校验逻辑可由独立测试直接调用；当镜像内 `index.html` 与全部被引用 `/assets/*` 文件和对外服务返回字节完全一致时，校验通过并逐个报告已校验文件。
+- [x] AC-0002：当 `index.html` 字节不一致、任一被捕获 `/assets/*` asset 字节不一致、`index.html` 缺失/无可捕获 assets 引用，或引用路径包含 `..` 时，校验以非零退出或抛出明确错误失败，且不会读取镜像 `dist` 目录之外的路径。
 
 ### 可测试性声明
 

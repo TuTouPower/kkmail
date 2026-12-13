@@ -1,0 +1,16 @@
+{
+  "tid": "t0247",
+  "attempt": 1,
+  "execution_id": "c475bac2c04e4eeb84fc75c14ed3e9ad",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0247_deploy_spa_byte_compare_coverage",
+  "base_sha": "c912fbbdac7bae391a27ab0a364f84c053551511",
+  "spec_source_sha": "c912fbbdac7bae391a27ab0a364f84c053551511",
+  "tests": "`pytest tests/scripts/test_spa_verify.py tests/scripts/test_deploy_embedded.py` 19 passed。",
+  "blackbox": "本 task 不改变运行时行为；沿用 t0245 已通过的 Playwright 33 项。",
+  "review": "Round 1 PASS（3 minor）→ Round 2 补修 AC 正文 → Round 3 PASS（0 finding），`review_scope=ok`。",
+  "review_scope": "844eedee7c75572c",
+  "follow_up_tasks": [],
+  "findings": []
+}
