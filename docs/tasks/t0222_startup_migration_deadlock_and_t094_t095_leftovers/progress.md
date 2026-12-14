@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t0096: 2026-11-28 实测核实死锁锁链与 t094/t095 遗留缺陷并转交 t096 修复验证"
 ---
 

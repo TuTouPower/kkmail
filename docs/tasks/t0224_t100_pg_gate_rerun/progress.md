@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "t102 链尾官方 PG 全量 2458 通过、0 失败、2 项环境条件跳过，退出码 0（运行 b184660c36c0465a95cf58bbe969327e）。IDLE 与执行血缘定向 49 项全过（运行 a279bbe99f91422a9d1c62bc9ade2be8）。（原 fix_ref: t0101）"
 ---
 

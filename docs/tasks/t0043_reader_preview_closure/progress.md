@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源 p022；原 main 修复 commit 4c28237、4c4dd7a 已合入，本 task 核验当前实现与回归后闭环文档。"
 ---
 

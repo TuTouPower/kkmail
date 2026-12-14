@@ -17,6 +17,7 @@ diff_anchor: "4fd1656be379191a3ba9531f8cbd2e94a8803816"
 spec_source_sha: "4fd1656be379191a3ba9531f8cbd2e94a8803816"
 depends_on: ""
 conflicts_with: ""
+spec: "account_connection,mail_sync_and_storage"
 note: "来源 p095；铁律重构统一出站 Dialer/代理/Pin-IP SSRF/两段超时/端点熔断"
 ---
 

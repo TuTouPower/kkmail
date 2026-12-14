@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: "inbox_ui_and_search,mail_sync_and_storage"
 note: "来源 p037；保留远端 folder_id，不按 role 合并目录"
 ---
 

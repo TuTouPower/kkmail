@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "在 main 拆分 validate_http_url 为 \\_parse_url_parts/\\_validate_url_scheme_and_auth/\\_validate_url_host_and_port/\\_enforce_public_host_syntax 并让 validate_remote_url 复用 validate_http_url 与 \\_STANDARD_SCHEME_PORTS（各函数 McCabe 复杂度 2~7）（原 fix_ref: main）"
 ---
 

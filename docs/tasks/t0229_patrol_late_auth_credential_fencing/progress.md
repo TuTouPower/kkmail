@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "裁决选 (b)。仅当租约世代接受冷却结算时，才在同一事务执行 mark_credential_invalid 并停用同步。半开租约保留到该账号本轮最后一个所选目录，迟到旧世代 AUTH 只记对应目录失败。三条 AUTH 交错先红后绿，含首探测成功后三世代交错。定向 51 项与官方全量均通过。（原 fix_ref: t0102）"
 ---
 

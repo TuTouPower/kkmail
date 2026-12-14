@@ -16,6 +16,7 @@ diff_anchor: "2afe15a4ef8f400e55de5a877917f917f8e85280"
 spec_source_sha: "2afe15a4ef8f400e55de5a877917f917f8e85280"
 depends_on: "t0243"
 conflicts_with: "t0245"
+spec: "account_connection,mail_account_navigation_and_read_state"
 note: ""
 ---
 

@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: "t0062"
 conflicts_with: ""
+spec: ""
 note: "来源 p063 根因 2；串行执行改为 total_slots 大小执行器，按 8/6 流量类别准入与同账号租约任务互斥"
 ---
 

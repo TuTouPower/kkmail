@@ -17,6 +17,7 @@ diff_anchor: "bc61fd8bcf40e82819f9769f0ef7467e562c7c5f"
 spec_source_sha: "e3e45afeb8bd82af83073ffdef14da90aad2ea4e"
 depends_on: "t0076"
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源 p076（t076 R3/R4 遗留）；按开发铁律从根因修正：夹具由当前 head 反推伪造旧库导致假绿，f006 豁免补丁属临时妥协"
 ---
 

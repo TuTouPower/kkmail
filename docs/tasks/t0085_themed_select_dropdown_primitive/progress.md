@@ -17,6 +17,7 @@ diff_anchor: "47e44e0b48219c696f9428e682de6b064cd6e6e8"
 spec_source_sha: "47e44e0b48219c696f9428e682de6b064cd6e6e8"
 depends_on: ""
 conflicts_with: ""
+spec: "inbox_ui_and_search"
 note: "来源 p085；原生 select/datalist 弹出层脱离 DESIGN.md，需设计系统原语 + 12 处迁移 + 静态/E2E 门禁"
 ---
 

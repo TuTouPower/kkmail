@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t0085: 已核实根因与全部同类位点（10 select + 2 datalist），转交 t085 建立下拉原语并迁移"
 ---
 

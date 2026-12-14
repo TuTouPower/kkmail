@@ -17,6 +17,7 @@ diff_anchor: "20b61520c0837db9cd4c44506886bae6a507a1a2"
 spec_source_sha: "20b61520c0837db9cd4c44506886bae6a507a1a2"
 depends_on: ""
 conflicts_with: ""
+spec: "account_connection"
 note: "来源 p075；按开发铁律彻底重构：废除单值 sync_status，正交解耦凭据/网络/执行态，重试回归 Worker 调度，前端精确呈现"
 ---
 

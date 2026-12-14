@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: "t0057"
 conflicts_with: ""
+spec: ""
 note: "依据配置规范建立集中式配置模型并抽离硬编码参数，容纳 t057 收件箱轮询配置，补全 env 示例"
 ---
 

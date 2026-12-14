@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t0092: 已按开发铁律核实目录正交状态模型、IMAP角色收口、系统目录同实体重绑定合并与历史清洗范围并转交 t092"
 ---
 

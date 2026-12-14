@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "新增临时库迁移专项测试：在 0002 注入 job_id=NULL 关联，升级到 head 后断言关联清除、目标 failed/sync_incomplete、请求 failed（原 fix_ref: main）"
 ---
 

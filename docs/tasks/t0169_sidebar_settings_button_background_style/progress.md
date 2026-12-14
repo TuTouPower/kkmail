@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "已在评审 review_20261026_005019 修复并验证（原 fix_ref: review_20261026_005019）"
 ---
 

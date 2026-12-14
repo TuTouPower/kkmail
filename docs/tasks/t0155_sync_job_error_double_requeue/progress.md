@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "已在 t049 修复并验证（原 fix_ref: t0049）"
 ---
 

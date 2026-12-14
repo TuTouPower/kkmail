@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: "account_connection,inbox_ui_and_search"
 note: "来源 p121；用户 2026-12-05 实报本地回环端点被 SSRF 策略拒绝、设置反馈重复、base URL 期望自动补全"
 ---
 

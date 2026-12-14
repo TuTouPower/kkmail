@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源：侧栏设计聊天与 v3 demo；文件夹加号、新建/重命名/删除分组、账号归属选择；复用设置与现有真实账号流程; dropped: 已合并至 t027：完整改造账号分组侧栏与邮件范围；原 AC-001–007 映射为 t027 AC-027–033，全部保留"
 ---
 

@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "已移除 engine.py:29 与 patrol.py:29 未用 CONTAINER/is_view_folder 导入并同步 account_connection.md 派生视图表述（原 fix_ref: main）"
 ---
 

@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t0093: 已核实 IMAP 写回/IDLE 与远端推送并发重构范围并转交 t093"
 ---
 

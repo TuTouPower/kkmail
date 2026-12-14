@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "新增 \\_DialedHTTPSConnection 并按 TLS 对齐 default_port=443，修复无显式端口 HTTPS 经代理错拨 80（原 fix_ref: main）"
 ---
 

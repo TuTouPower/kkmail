@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源 p074；备份进程被迫跨宿主/应用两个数据所有者，0600 blob 备份失败；保留私有权限并重设计备份导出的身份与权限边界; budget: review_limit: 5->6; md_format 在 Round 5 后仅插入空行；需重审最终格式化 scope"
 ---
 

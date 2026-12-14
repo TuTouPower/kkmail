@@ -17,6 +17,7 @@ diff_anchor: "70a7f843634b3de09b78323136efa3b4799e9514"
 spec_source_sha: "70a7f843634b3de09b78323136efa3b4799e9514"
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源 p089：t086 遗留的一次性标签回填，需幂等、可重复运行且不扰动常规同步 checkpoint"
 ---
 

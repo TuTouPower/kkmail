@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t0080: 已核实范围与根因链，转交 t080 建立工具栏布局契约、断点单一真相与共享 360px 几何门禁"
 ---
 

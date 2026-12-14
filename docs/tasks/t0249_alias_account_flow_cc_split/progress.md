@@ -16,6 +16,7 @@ diff_anchor: "a7640db56f12dd755f8d434c1d7240b9bc771293"
 spec_source_sha: "a7640db56f12dd755f8d434c1d7240b9bc771293"
 depends_on: ""
 conflicts_with: ""
+spec: "account_connection"
 note: ""
 ---
 

@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: "t0026"
+spec: ""
 note: "来源：侧栏设计聊天与 v3 demo；保留现有全部分类并贯通分组查询、搜索、统计和全部已读；空分组禁止退化为全账号；demo 不构成功能删减依据; dropped: 已合并至 t027：完整改造账号分组侧栏与邮件范围；原 AC-001–007 映射为 t027 AC-010–016，全部保留"
 ---
 

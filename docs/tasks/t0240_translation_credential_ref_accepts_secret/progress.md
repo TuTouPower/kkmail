@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t0115: 用户拍板只支持界面密码输入并移除凭据引用，转交 t115 实施"
 ---
 

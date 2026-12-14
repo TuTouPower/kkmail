@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "修复 stop() 对仅 reader 残留的关闭资源：\\_ClosingResource.join(deadline) 先 abort provider，再在剩余 deadline 内 join 执行线程与 reader（原 fix_ref: main）"
 ---
 

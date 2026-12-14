@@ -17,6 +17,7 @@ diff_anchor: "730382c9a3c9d8e27b59c546aee727697e84a307"
 spec_source_sha: "730382c9a3c9d8e27b59c546aee727697e84a307"
 depends_on: ""
 conflicts_with: "t0105"
+spec: "inbox_ui_and_search"
 note: "来源 p112、p113；箭头 toggle 收起、移除问号、统一菜单原语、修订 conventions.md:286"
 ---
 

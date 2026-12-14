@@ -17,6 +17,7 @@ diff_anchor: "452dc8f3d7308f2651a05aa16b2132508f6927dd"
 spec_source_sha: "88d0e377f0abf0b063bd05424904cc83748b1fd0"
 depends_on: "t0089"
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源 p095；WorkerJob 一等公民列与 Alembic 迁移、强制显式血缘与续跑继承"
 ---
 

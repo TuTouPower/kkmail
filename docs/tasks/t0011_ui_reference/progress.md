@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "用户批准：仅稳定编号、复制引用、按编号搜索源码；快捷键 Ctrl/Cmd+Shift+."
 ---
 

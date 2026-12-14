@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: "account_connection"
 note: "来源：用户确认；供应商定制新增/编辑表单、获取凭据帮助图标与弹窗、下线 Microsoft IMAP；当前运行 DB 25 Graph/9 IMAP，未发现 Microsoft IMAP；Google/Microsoft 跳转回调分别由 t054/t055 交付; 2026-10-25T02:00:57+08:00 用户明确授权补归档；直接 main 执行提交 4ef9bf7ada1aaa9b67ea67dfccc1dfcd9b98d10a；历史双路 Review 指纹 4072f20530f238a5 已核实；无 attempt，不伪造 ledger/handoff"
 ---
 

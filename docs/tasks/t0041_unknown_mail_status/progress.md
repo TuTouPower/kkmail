@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源 p024；用户授权直接 main 修复。未知 provider 状态保存 NULL，不清洗历史数据。"
 ---
 

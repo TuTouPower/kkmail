@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源 p016；修复续跑丢失、旧同步覆盖本地意图与计数落库顺序；不提交"
 ---
 

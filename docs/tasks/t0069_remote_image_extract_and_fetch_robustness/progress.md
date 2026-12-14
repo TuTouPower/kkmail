@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源 p069；修复无引号 src/实体/协议相对漏提取，统一服务端 HTML5 解析语义，区分 DNS/网络/上游/安全错误码，SVG 安全放行与多 IP 回退"
 ---
 

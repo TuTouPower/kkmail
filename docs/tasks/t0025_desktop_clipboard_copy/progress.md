@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源 p019；真实 Electron 点击触发 clipboard-sanitized-write 被拒；覆盖两个复制入口及权限边界"
 ---
 

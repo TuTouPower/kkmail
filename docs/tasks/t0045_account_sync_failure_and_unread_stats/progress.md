@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源 p027；用户确认全局/分组未读汇总排除禁用或同步失败无目录账号，含 worker 跟进任务 payload 修复。"
 ---
 

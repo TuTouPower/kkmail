@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源 p071；修复 frozen config setattr、detached ORM 与禁用账号用例同步点竞态"
 ---
 

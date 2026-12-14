@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "t108 新增 reconcile_unknown_remote_operations，在推送租约内按本地权威同步状态消费 remote_outcome_unknown/滞留 move/trash，不再有无人消费的未知行（原 fix_ref: t0108）"
 ---
 

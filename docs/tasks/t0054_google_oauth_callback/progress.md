@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: "t0053"
 conflicts_with: ""
+spec: "account_connection"
 note: "来源：用户补充；Google 保留 IMAP 应用密码并新增 OAuth 授权码跳转回调，覆盖网页与 Electron；依赖 t053; 2026-10-25T02:00:57+08:00 用户明确授权补归档；直接 main 执行提交 e1dee2549e35486fbb36172579bf0d6564f2dedc；历史双路 Review 指纹 82374890bf0a9881 已核实；无 attempt，不伪造 ledger/handoff"
 ---
 

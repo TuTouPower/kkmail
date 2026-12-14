@@ -17,6 +17,7 @@ diff_anchor: "bb05825c9de416f92af090b8a258597456ee87f0"
 spec_source_sha: "81b6a255979bbd771f16c59e177da1378e04683f"
 depends_on: "t0080"
 conflicts_with: ""
+spec: "inbox_ui_and_search"
 note: "来源 p081；在 buildMailSrcdoc 唯一收口处确立渲染契约；依赖 t080 落地的共享 360px 几何 E2E 模板"
 ---
 

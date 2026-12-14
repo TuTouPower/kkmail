@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t0087: 已核实非连续累计与非网络错误误判两条根因及全部同类位点，转交 t087 根治状态机与错误分类"
 ---
 

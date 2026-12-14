@@ -17,6 +17,7 @@ diff_anchor: "4846e00d7d77a0b09a0c6122b0fdaceb457760e8"
 spec_source_sha: "4846e00d7d77a0b09a0c6122b0fdaceb457760e8"
 depends_on: "t0110"
 conflicts_with: "t0108"
+spec: "mail_sync_and_storage"
 note: "来源：2026-11-30 十天累计改动审阅；OAuth 永久认证失败未入 AUTH、半开恢复破坏后台隔离、暂停账号与 IDLE 关停残留"
 ---
 

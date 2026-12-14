@@ -1,7 +1,6 @@
 ---
 slug: mail_sync_and_storage
 status: active
-tasks: [t0001, t0026, t0035, t0036, t0037, t0041, t0042, t0043, t0051, t0052, t0056, t0074, t0075, t0077, t0082, t0086, t0087, t0088, t0089, t0090, t0091, t0092, t0094, t0095, t0096, t0097, t0098, t0099, t0100, t0102, t0107, t0108, t0109, t0113, t0243]
 ---
 # 邮件增量同步、MIME解析与分块加密存储技术规范 (Mail Sync, Parsing & Storage Specification)
 

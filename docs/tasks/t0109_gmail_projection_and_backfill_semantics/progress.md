@@ -17,6 +17,7 @@ diff_anchor: "4846e00d7d77a0b09a0c6122b0fdaceb457760e8"
 spec_source_sha: "4846e00d7d77a0b09a0c6122b0fdaceb457760e8"
 depends_on: "t0110"
 conflicts_with: "t0108"
+spec: "mail_sync_and_storage"
 note: "来源：2026-11-30 十天累计改动审阅；Important 成员只增不减、host 配置漏判 Gmail、回填全失败仍写完成标记"
 ---
 

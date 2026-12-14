@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: "inbox_ui_and_search"
 note: "基于 d003 确立的架构决策，建立服务端安全图片代理（Image Proxy）彻底消解 CSP 继承死锁；主站与正文 CSP 统一定格为 'self' data: 零外部出网，实现工业级防追踪与真实外链图片解码渲染"
 ---
 

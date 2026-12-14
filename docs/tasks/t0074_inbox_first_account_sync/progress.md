@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源 p073；手动刷新收件箱排在全部文件夹 delta 之后串行执行；inbox 优先入队并在 delta 重排时保持优先级; review 修订：metadata 重排路径纳入优先级保持；测试改为断言 priority 数值严格小于同账号其他文件夹；明确不抢占在途任务、无 inbox 时回退、优先级全局副作用"
 ---
 

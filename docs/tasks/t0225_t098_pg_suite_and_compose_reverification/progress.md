@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "t102 链尾官方 PG 全量 2458 通过、0 失败、2 项环境条件跳过，退出码 0（运行 b184660c36c0465a95cf58bbe969327e）。定向 91 项全过（运行 2bbf5c5cdcb64808b14e50667592af60），含原失败的四条 t095 就绪回归。嵌入式和 distributed 两套 Compose 配置检查通过。（原 fix_ref: t0101）"
 ---
 

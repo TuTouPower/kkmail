@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "已验证闭环：t077 从根因修正 LEGACY 夹具忠实重放 0001 历史 DDL、删除 f006 豁免补丁并把全量校验归位到升级后（原 fix_ref: t0077）"
 ---
 

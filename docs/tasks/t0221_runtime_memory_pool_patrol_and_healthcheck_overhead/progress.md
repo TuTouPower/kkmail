@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t0095: 2026-11-28 核实熔断状态机被局部 dict 旁路、阻塞 IDLE 与 ORM 探针仍在，按开发铁律以根因重构方案转交 t095"
 ---
 

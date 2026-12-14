@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "按用户要求关闭，保持当前 200ms 轮询间隔不变"
 ---
 

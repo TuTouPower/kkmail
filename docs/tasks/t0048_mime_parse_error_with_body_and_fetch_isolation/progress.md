@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源 p031；用户确认严格提示解析错误但同时展示可读正文，剥离 fetch_mime 拉取错误并复用同批 IMAP 连接。"
 ---
 

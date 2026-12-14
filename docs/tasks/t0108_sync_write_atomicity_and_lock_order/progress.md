@@ -17,6 +17,7 @@ diff_anchor: "a924104d231ff48cb818147d29afc14e7e71ea2a"
 spec_source_sha: "a924104d231ff48cb818147d29afc14e7e71ea2a"
 depends_on: "t0110"
 conflicts_with: "t0107,t0109"
+spec: "mail_sync_and_storage"
 note: "来源：2026-11-30 十天累计改动审阅；分片异常覆盖前序成功、complete_job 锁序、无入口 full-scan 状态机与收尾租约泄漏"
 ---
 

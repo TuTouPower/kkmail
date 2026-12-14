@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "\\_fingerprint 移除可变 updated_at，改用稳定凭据身份（原 fix_ref: main）"
 ---
 

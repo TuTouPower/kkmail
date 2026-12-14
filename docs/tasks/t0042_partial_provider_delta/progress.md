@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源 p025；用户授权直接 main 修复。区分字段缺省与显式清空，拒绝不完整 Gmail hydration。"
 ---
 

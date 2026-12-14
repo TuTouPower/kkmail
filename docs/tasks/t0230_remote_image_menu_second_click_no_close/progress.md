@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t0104: 已核实范围与根因，转交 t104 建立统一菜单原语、箭头 toggle 收起与移除问号"
 ---
 

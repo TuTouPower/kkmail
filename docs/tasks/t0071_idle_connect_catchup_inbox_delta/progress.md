@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源 p070；IDLE 断线/重启窗口内到达的邮件无事件也无轮询，需在建连后入队补偿 delta"
 ---
 

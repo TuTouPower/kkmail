@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: "t0114"
 conflicts_with: ""
+spec: "inbox_ui_and_search"
 note: "来源 p122；用户拍板只支持界面密码输入、加密入库不回显，彻底移除凭据引用间接层"
 ---
 

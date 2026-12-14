@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: "t0026"
+spec: ""
 note: "来源：侧栏设计聊天最终要求与 v3 demo；所有账号/自定义分组/账号列表，24px 缩进，真实文件夹与未读导航; dropped: 已合并至 t027：完整改造账号分组侧栏与邮件范围；原 AC-001–010 映射为 t027 AC-017–026，全部保留"
 ---
 

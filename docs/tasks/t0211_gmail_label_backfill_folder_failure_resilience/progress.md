@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "单目录失败隔离并继续其它目录，瞬态 FETCH 最多重试 3 次（原 fix_ref: main）"
 ---
 

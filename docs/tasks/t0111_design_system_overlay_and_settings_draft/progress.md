@@ -17,6 +17,7 @@ diff_anchor: "4846e00d7d77a0b09a0c6122b0fdaceb457760e8"
 spec_source_sha: "4846e00d7d77a0b09a0c6122b0fdaceb457760e8"
 depends_on: "t0110"
 conflicts_with: "t0110"
+spec: "inbox_ui_and_search"
 note: "来源：2026-11-30 十天累计改动审阅；原生 select 遗留选择器、弹层裁剪、菜单双状态机、设置共享草稿与进度丢失"
 ---
 

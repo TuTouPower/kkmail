@@ -17,6 +17,7 @@ diff_anchor: "2638ab942bc2c40604b0ec08fbae7b21f6a1717c"
 spec_source_sha: "2638ab942bc2c40604b0ec08fbae7b21f6a1717c"
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源 p106-p109；先验证降级与 t095 /ready 的同轮回归"
 ---
 

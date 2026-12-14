@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源 p021；用户点击未同步邮件时按需置为最高优先级即时拉取正文，修复增量轮询导致的归档饥饿"
 ---
 

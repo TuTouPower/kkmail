@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t0081: 已核实范围与根因链，转交 t081 在 srcdoc 唯一收口处确立邮件文档渲染契约并复用 t080 共享门禁"
 ---
 

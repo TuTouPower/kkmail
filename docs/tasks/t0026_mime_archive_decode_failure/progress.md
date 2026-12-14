@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源 p020；用户确认不处理历史乱码；正文/报头/附件名解析失败持久记录并在前端报错；保留原文，无产品契约阻塞"
 ---
 

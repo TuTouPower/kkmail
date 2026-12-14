@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: "t0036"
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源：审查确认旧库迁移补造主题发件人和时间、误判正文类型并伪造 UID。; 依赖 t036 的 sort_time nullable/API 语义后确定旧库时间映射，避免两个迁移语义并行变化。; 已扩展 AC-005：缺少 MessageArchiveState 时 is_archived 必须保持未知。"
 ---
 

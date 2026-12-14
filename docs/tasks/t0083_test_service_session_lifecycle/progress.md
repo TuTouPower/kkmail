@@ -17,6 +17,7 @@ diff_anchor: "c8b74dd776cda47525e9cc2ef3ef8972c5bb9fd2"
 spec_source_sha: "c8b74dd776cda47525e9cc2ef3ef8972c5bb9fd2"
 depends_on: ""
 conflicts_with: ""
+spec: "testing_quality"
 note: "废除 start 后永久保留 + 手动 stop 模型；引入 test session 一等抽象，会话内复用容器、会话结束先清库再销毁；空闲超时自动回收，注册表驱动中断恢复"
 ---
 

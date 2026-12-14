@@ -1,7 +1,6 @@
 ---
 slug: auth_and_session
 status: active
-tasks: [baseline]
 ---
 # 用户认证与会话生命周期技术规范 (Auth and Session Specification)
 

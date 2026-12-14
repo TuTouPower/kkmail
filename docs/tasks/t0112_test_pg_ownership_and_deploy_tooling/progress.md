@@ -17,6 +17,7 @@ diff_anchor: "4846e00d7d77a0b09a0c6122b0fdaceb457760e8"
 spec_source_sha: "4846e00d7d77a0b09a0c6122b0fdaceb457760e8"
 depends_on: "t0110"
 conflicts_with: ""
+spec: "testing_quality"
 note: "来源：2026-11-30 十天累计改动审阅；共享测试 PG 被跨 worktree 关闭、超 2h 运行被回收、amd64 镜像引导 arch 错误、翻译测试未入门禁矩阵"
 ---
 

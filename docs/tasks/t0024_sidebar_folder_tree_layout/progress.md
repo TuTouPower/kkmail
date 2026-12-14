@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: "inbox_ui_and_search"
 note: "来源 p018；固定高度横向 flex 容器导致文件夹树错位；鼠标焦点缺陷未复现，保留键盘焦点可见性"
 ---
 

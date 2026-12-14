@@ -17,6 +17,7 @@ diff_anchor: "b2050e33b7aa30ec21616936659002a4c77331f6"
 spec_source_sha: "b2050e33b7aa30ec21616936659002a4c77331f6"
 depends_on: ""
 conflicts_with: ""
+spec: "testing_quality"
 note: "来源 p077；按开发铁律修正门禁失效而非白名单补丁"
 ---
 

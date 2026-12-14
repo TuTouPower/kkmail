@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "已在 t088 修复 2 条失败分类回归（原 fix_ref: t0088）"
 ---
 

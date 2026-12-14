@@ -17,6 +17,7 @@ diff_anchor: "917504e4e88bc804c133cac90481f1266fb82f7d"
 spec_source_sha: "b78e0e7724517dc1e101bbabb10ebe135dc75680"
 depends_on: "t0090"
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源 p095；StructuredFailure 贯通传输/Worker/健康态，消除正则误脱敏与二次剥离"
 ---
 

@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "已从根因重构：扫描器统一值形态模型+归档分流、lock 改离线自洽校验、补负向 true-positive 测试、同步 testing.md 基线（原 fix_ref: t0078）"
 ---
 

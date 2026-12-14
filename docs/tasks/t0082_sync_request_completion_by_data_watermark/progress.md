@@ -17,6 +17,7 @@ diff_anchor: "1998e95ff67999ac896b9e118b47902ebfefdfc8"
 spec_source_sha: "1998e95ff67999ac896b9e118b47902ebfefdfc8"
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "p083：手动同步误报 execution_lost，预分配后继代际绑定机制抽象错位，需彻底解耦请求完成与任务调度状态"
 ---
 

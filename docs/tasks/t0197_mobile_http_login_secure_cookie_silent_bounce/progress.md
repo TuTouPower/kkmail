@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t0079: 已立项 t079（cookie_secure_scheme_derived）取代本条建议修复方向：用户 2026-11-13 拍板不用 HTTPS、接受局域网 http 明文，正解为 Secure 属性改为由连接协议推导、删除 MAIL_CORE_COOKIE_SECURE 配置项并补登录回验闭环"
 ---
 

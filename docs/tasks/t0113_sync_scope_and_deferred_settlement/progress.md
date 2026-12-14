@@ -17,6 +17,7 @@ diff_anchor: "3582a3e0e9096b6a16eaa8aa15e9f3e174e37cd0"
 spec_source_sha: "3582a3e0e9096b6a16eaa8aa15e9f3e174e37cd0"
 depends_on: ""
 conflicts_with: "t0107,t0108"
+spec: "mail_sync_and_storage"
 note: "来源 p116、p117；按开发铁律将症状级修复重写为同步控制面重构：统一视图/API SyncIntent、SyncPlan/SyncTarget 调度与数据驱动完成判定，删除父子后台请求与 needs_successor 结算权威。"
 ---
 

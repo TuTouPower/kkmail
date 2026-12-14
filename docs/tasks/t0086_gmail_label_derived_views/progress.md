@@ -17,6 +17,7 @@ diff_anchor: "82b86fb716e34a0fe71bbc317bad75ac212f21e5"
 spec_source_sha: "82b86fb716e34a0fe71bbc317bad75ac212f21e5"
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源 p086（supersede t084）：标签成员关系由常规 FETCH 摄取并投影为视图，废除 paused 虚拟同步单元"
 ---
 

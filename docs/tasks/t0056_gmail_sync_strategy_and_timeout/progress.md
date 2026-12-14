@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "排除 Gmail 虚拟文件夹重复拉取，放宽 IMAP 超时与分批粒度，完善 RFC 6154 标志映射，瞬时网络超时防抖"
 ---
 

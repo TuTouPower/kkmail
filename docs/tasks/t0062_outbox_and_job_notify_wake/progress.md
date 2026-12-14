@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源 p063 根因 1 及核实新增的 Worker 空闲退避延迟；事务提交即唤醒 API 推送与 Worker 认领"
 ---
 

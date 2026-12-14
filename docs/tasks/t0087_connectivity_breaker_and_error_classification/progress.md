@@ -17,6 +17,7 @@ diff_anchor: "82b86fb716e34a0fe71bbc317bad75ac212f21e5"
 spec_source_sha: "82b86fb716e34a0fe71bbc317bad75ac212f21e5"
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源 p088；非连续失败累计 + 非网络错误误判导致 unreachable 假阳性，含 UI 盲区与陈旧性"
 ---
 

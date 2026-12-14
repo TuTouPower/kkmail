@@ -16,6 +16,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "2026-12-13 t0243 合入后部署实测：deploy_embedded.sh 在密封备份容器创建阶段失败（exec: -c not found in PATH）。根因：docker-compose.embedded.yml backup 服务 command 为 [-c, ...]（意图以 python3 -c 执行），但 Dockerfile.mail-core 无 ENTRYPOINT（仅 CMD uvicorn），compose command 覆盖 CMD 后容器直接 exec -c。现网旧容器未切换仍 healthy。"
 ---
 
@@ -64,6 +65,6 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 ### 长期文档闭环
 
-在 active spec 的 front matter `tasks` 清单中登记当前 tid（`task.py specs --json`）；无长期 spec 变更时写 `- specs_index: not_applicable: 具体原因`。正式 spike 须有 report、现存 finding、采纳结论、后续 tid 或无需后续理由；finish 会检查这些引用。
+涉及长期需求规格时，在 front matter `spec` 字段填写对应 active spec 的 `<slug>`（多个以逗号分隔，见 `task.py specs --json`）并按需更新对应 spec 正文；不触及长期规格的修复或重构留空 `spec: ""` 即可。正式 spike 须有 report、现存 finding、采纳结论、后续 tid 或无需后续理由；finish 会检查这些引用。
 
 - specs_index: not_applicable: 仅修正 compose 服务入口点配置与部署拓扑测试断言，未改变长期规格行为（部署手册原已要求密封备份闭环，本修复使其可达）。

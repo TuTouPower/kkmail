@@ -17,6 +17,7 @@ diff_anchor: "0c56f76ea4076f7ac2ebf7446bc33e6ade03e09d"
 spec_source_sha: "2638ab942bc2c40604b0ec08fbae7b21f6a1717c"
 depends_on: "t0101"
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源 p111；用户裁决 (b)，全量门禁通过后闭环 p106-p109 及 p111"
 ---
 

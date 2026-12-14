@@ -17,6 +17,7 @@ diff_anchor: "9f7566857e1a767cedf74debf6ec6843f8109101"
 spec_source_sha: "9f7566857e1a767cedf74debf6ec6843f8109101"
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源 p098（t091 遗留）：拆解 apply_remote_operations (CC=90)、open_idle_session (CC=17) 与 push_remote_operations (CC=97) 高复杂度分支及重复逻辑并保持协议与并发契约完整"
 ---
 

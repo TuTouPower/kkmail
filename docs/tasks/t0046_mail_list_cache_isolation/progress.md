@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源 p028；防止 account-folders 等非列表查询被当成 MailItem 数组触发 mailKey 抛错。"
 ---
 

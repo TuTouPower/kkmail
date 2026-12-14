@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "已改用公开 push_remote_operations 驱动移动未知目标目录发现，补齐 sync_folder_metadata/sync_account_folders/push_remote_operations 后台重试续跑及四入口显式 ExecutionOrigin 枚举断言（原 fix_ref: main）"
 ---
 

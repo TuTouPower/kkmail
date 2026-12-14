@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t0116: 已核实 49 项界面解释性文案清理清单并转交 t116 实施"
 ---
 

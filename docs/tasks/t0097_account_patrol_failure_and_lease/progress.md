@@ -17,6 +17,7 @@ diff_anchor: "7746212f8d96870d0b7e75fd1868c159993d1a27"
 spec_source_sha: "7746212f8d96870d0b7e75fd1868c159993d1a27"
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "p105: Provider 构建失败隔离、目录探测记账、账号巡检运行状态"
 ---
 

@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: "inbox_ui_and_search"
 note: "邮件正文在深色模式下智能反转浅色背景为深色底，保持图片原色并提供单信原色切换按钮"
 ---
 

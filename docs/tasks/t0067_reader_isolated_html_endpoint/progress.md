@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "消除 srcdoc 强制继承父页面 CSP 导致的放行图片被拦截问题；正文改为独立 URL 端点并独立设置 CSP，守住主站零出网基线，补齐真实全栈外链图片解码测试; dropped: 原独立正文端点方案存在XFO阻断、Electron强制覆盖及双重净化mXSS技术债，按Opus 5.5审查结论废弃，改走服务端图片代理路线"
 ---
 

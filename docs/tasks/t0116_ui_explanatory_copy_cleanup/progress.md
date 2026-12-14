@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: "t0115"
 conflicts_with: ""
+spec: "inbox_ui_and_search"
 note: "来源 p123；落地已审批的 49 项界面解释性文案清理并同步 conventions 与测试断言"
 ---
 

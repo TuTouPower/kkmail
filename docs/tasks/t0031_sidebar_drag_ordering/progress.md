@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源：侧栏设计聊天最终要求与 v3 demo；无拖动手柄、跨组/总列表双向移动、组与账号排序、恢复默认; dropped: 已合并至 t027：完整改造账号分组侧栏与邮件范围；原 AC-001–007 映射为 t027 AC-034–040，全部保留"
 ---
 

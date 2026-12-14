@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: "t0001"
 conflicts_with: ""
+spec: "inbox_ui_and_search,mail_account_navigation_and_read_state"
 note: ""
 ---
 

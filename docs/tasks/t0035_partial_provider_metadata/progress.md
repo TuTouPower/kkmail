@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源：审查复现；Graph delta 缺字段生成 false，IMAP/Gmail 未提供附件标记却覆盖已归档值。"
 ---
 

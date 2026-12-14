@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "根因修复：pin_base_images.sh 改为宿主侧校验和固定的 skopeo 按 digest 直导 docker-daemon，移除 alpine:latest 引导容器与 daemon 侧 registry 拉取（原 fix_ref: main）"
 ---
 

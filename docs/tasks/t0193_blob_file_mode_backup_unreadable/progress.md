@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t0075: 已核实范围并转交 t075：保留 blob 私有权限，重设计备份/宿主导出/恢复身份与权限边界"
 ---
 

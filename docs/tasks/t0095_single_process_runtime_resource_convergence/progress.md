@@ -17,6 +17,7 @@ diff_anchor: "982235be027f84cf3fb88039d80348c53f7e01b5"
 spec_source_sha: "982235be027f84cf3fb88039d80348c53f7e01b5"
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: ""
 ---
 

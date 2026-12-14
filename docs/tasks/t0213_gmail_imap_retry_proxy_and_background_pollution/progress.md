@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t089,t090,t091: 已核实根因与铁律重构范围，拆分为 t089/t090/t091 三连 task 实施"
 ---
 

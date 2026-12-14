@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t0105: 已核实 availability 死锁根因与用户裁决，转交 t105 修死锁、移除假绿、加设置入口与工具栏统一"
 ---
 

@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: "inbox_ui_and_search,mail_sync_and_storage"
 note: "来源 p038；保留不可选择父目录与子目录关系，不删除历史邮件位置"
 ---
 

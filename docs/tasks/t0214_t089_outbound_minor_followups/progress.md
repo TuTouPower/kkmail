@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "已将 normalize_account_config 接入 create_account/api_create_account/consume_oauth_flow_for_create/reauthorize，\\_resolve_proxy_port 注解收敛为 SplitResult 并确认 testing.md:82 已包含 test_net_resilience.py（原 fix_ref: main）"
 ---
 

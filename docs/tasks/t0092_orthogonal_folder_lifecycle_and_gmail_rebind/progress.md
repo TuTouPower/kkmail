@@ -17,6 +17,7 @@ diff_anchor: "71585e7b130e65f9d00fa5f5948692b0b52901ef"
 spec_source_sha: "71585e7b130e65f9d00fa5f5948692b0b52901ef"
 depends_on: ""
 conflicts_with: ""
+spec: "mail_sync_and_storage"
 note: "来源 p100；按开发铁律彻底废除 folders.sync_status，拆分 selectable/remote_state，修复 IMAP \\Important 角色与中英系统目录同实体合并及迁移洗净"
 ---
 

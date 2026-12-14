@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "\\_important_view_id 改为按 kind=view 且 role=important 或精确 remote_id 识别，新增 role=other 生产形态 PG 用例（原 fix_ref: main）"
 ---
 

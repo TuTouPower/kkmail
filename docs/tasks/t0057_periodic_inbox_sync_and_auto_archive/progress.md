@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "实现20分钟收件箱独立错峰轮询，废除尾递归自调度，增量新邮件自动入库正文"
 ---
 

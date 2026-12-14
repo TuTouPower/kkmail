@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源 p072；建连补偿入队失败后重试，持续失败释放 IDLE 席位让 t057 轮询兜底"
 ---
 

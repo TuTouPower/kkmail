@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源 p029、p030；统一三栏深冷青灰递进色阶、缺失发件人/收件人留白与未同步正文文案。"
 ---
 

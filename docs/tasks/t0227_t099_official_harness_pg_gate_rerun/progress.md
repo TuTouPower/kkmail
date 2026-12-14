@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "t102 链尾官方 PG 全量 2458 通过、0 失败、2 项环境条件跳过，退出码 0（运行 b184660c36c0465a95cf58bbe969327e）。复验集成 Alembic head 20261129_0009。t099 迁移执行器 7 项全过，原两条迁移和四条 t095 就绪失败在全量中均通过。（原 fix_ref: t0101）"
 ---
 

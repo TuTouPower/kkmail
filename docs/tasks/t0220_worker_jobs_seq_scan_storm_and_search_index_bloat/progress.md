@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t0094: 2026-11-28 核实生产索引/水位双源/保留期事实仍成立，按开发铁律以删除反推路径方案转交 t094"
 ---
 

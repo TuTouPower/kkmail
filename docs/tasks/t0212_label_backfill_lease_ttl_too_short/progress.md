@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "回填维护租约 TTL 提升为 30 分钟，新增分钟级断言（原 fix_ref: main）"
 ---
 

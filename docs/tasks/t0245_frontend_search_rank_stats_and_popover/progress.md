@@ -16,6 +16,7 @@ diff_anchor: "24c1723f1e93d10d7ed2388396259da56ac3e431"
 spec_source_sha: "ba69fead46354f0444273a013c00463443af6dcd"
 depends_on: "t0243"
 conflicts_with: "t0244"
+spec: "inbox_ui_and_search"
 note: ""
 ---
 

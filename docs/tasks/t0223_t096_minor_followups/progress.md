@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "transferred to t097,t098,t099,t100: 已按当前主干核实并转办：t097 巡检账号失败与半开租约，t098 Worker 启动与就绪，t099 迁移执行器，t100 IDLE 生命周期。四项均通过创建检查。"
 ---
 

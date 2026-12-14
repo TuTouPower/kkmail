@@ -17,6 +17,7 @@ diff_anchor: "50ece14af584ef42d6e361d80149cdb223d8545b"
 spec_source_sha: "730382c9a3c9d8e27b59c546aee727697e84a307"
 depends_on: ""
 conflicts_with: "t0104"
+spec: "inbox_ui_and_search"
 note: "来源 p114、p115；修 availability 死锁、移除测试假绿、设置入口、按钮迁移工具栏、统一动作原语"
 ---
 

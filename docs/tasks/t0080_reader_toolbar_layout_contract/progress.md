@@ -17,6 +17,7 @@ diff_anchor: "81b6a255979bbd771f16c59e177da1378e04683f"
 spec_source_sha: "81b6a255979bbd771f16c59e177da1378e04683f"
 depends_on: ""
 conflicts_with: ""
+spec: "inbox_ui_and_search"
 note: "来源 p080；按开发铁律建立设计系统级工具栏布局契约、断点单一真相与 360px 几何门禁；共享门禁由本 task 先落地供 t081 复用"
 ---
 

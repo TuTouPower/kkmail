@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源 p063 根因 3；单连接按文件夹/操作/目标分组发 UID 集合命令，Graph 用 $batch，逐条 revision CAS 结算"
 ---
 

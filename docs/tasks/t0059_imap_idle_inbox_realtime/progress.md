@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源：用户确认的同步策略对比结论；仅 IMAP provider、仅收件箱，IDLE 只作唤醒信号，增量仍走既有 delta；与 t060 互为姊妹 task，无硬依赖; dropped: 按用户指令与 t060 一并合并入 t061（task-merge），范围与 AC 已并入 t061 spec"
 ---
 

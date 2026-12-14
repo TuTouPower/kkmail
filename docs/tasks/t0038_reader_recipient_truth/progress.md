@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
+spec: ""
 note: "来源：审查确认 To 为空时阅读器回退为账号邮箱。"
 ---
 

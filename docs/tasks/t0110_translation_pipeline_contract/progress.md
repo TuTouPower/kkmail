@@ -17,6 +17,7 @@ diff_anchor: "ae32fae082a3912ae1a34d32e22e6c57feee1dcd"
 spec_source_sha: "ae32fae082a3912ae1a34d32e22e6c57feee1dcd"
 depends_on: ""
 conflicts_with: "t0106,t0111"
+spec: "inbox_ui_and_search"
 note: "来源：2026-11-30 十天累计改动审阅；前后端片段契约分叉、目标语言配置不生效、拉丁语误判、超时未透传、t103 API 测试失效"
 ---
 

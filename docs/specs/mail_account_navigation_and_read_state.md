@@ -1,7 +1,6 @@
 ---
 slug: mail_account_navigation_and_read_state
 status: active
-tasks: [t0002, t0005, t0006, t0022, t0244]
 ---
 # 账号导航控制、读状态同步与地址交互技术规范 (Account Navigation & Read State Specification)
 

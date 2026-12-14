@@ -17,6 +17,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: "t0035,t0036,t0037,t0038,t0039"
 conflicts_with: ""
+spec: ""
 note: "依赖 t035–t039 已合入结果，统一更新架构、数据来源、展示兜底与统计范围文档。"
 ---
 
