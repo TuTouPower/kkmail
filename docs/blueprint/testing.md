@@ -1,16 +1,6 @@
 # 测试 (Testing & Verification)
 
-项目质量门禁与验证命令。章节名 `doctor_cmd` / `test_cmd` / `blackbox_verify` 是 preflight 与 skill 的机械锚点，不可更改。
-
-## doctor_cmd
-
-环境前置检查：工具链契约测试可成功收集；Markdown 格式化器存在；敏感文档门禁扫描通过。
-
-```bash
-pytest .repo_template/tests -q --collect-only -m contract
-command -v md_kx || true
-python3 scripts/check_doc_sensitive.py docs --check
-```
+项目质量门禁与验证命令。章节名 `verification_policy` / `verification_notes` / `full_gate_cmd` / `live_verify_guide` 是 preflight、sync 与 skill 的机械锚点，不得改名。环境前置检查（工具链契约测试可成功收集、Markdown 格式化器 `md_kx` 存在、敏感文档门禁扫描通过）仍为开工前置项，对应命令 `pytest .repo_template/tests -q --collect-only -m contract`、`command -v md_kx || true`、`python3 scripts/check_doc_sensitive.py docs --check`，其中敏感扫描同时纳入下方 `full_gate_cmd`。
 
 ## verification_policy
 
@@ -18,15 +8,15 @@ project_configured
 
 ## verification_notes
 
-模板同步与日常快速门禁只覆盖模板契约、不依赖外部服务的构建/单测和浏览器冒烟：`test_cmd` 运行模板 contract、前端单测/类型检查/生产构建；`blackbox_verify` 运行前端 stubApi 快速 E2E。后端完整 PostgreSQL 套件、真实 IMAP、全栈 E2E 与性能基准依赖外部服务或长时运行，按下方「本地分层门禁与 CI 流水线映射」在 task/release 阶段单独执行，未纳入同步门禁。
+模板同步与日常快速门禁只覆盖模板契约、不依赖外部服务的构建/单测和浏览器冒烟：`full_gate_cmd` 运行模板 contract、前端单测/类型检查/生产构建；`live_verify_guide` 运行前端 stubApi 快速 E2E。后端完整 PostgreSQL 套件、真实 IMAP、全栈 E2E 与性能基准依赖外部服务或长时运行，按下方「本地分层门禁与 CI 流水线映射」在 task/release 阶段单独执行，未纳入同步门禁。
 
-当前验证预期：`test_cmd` 三项、`scripts/check_dep_locks.py --check` 离线自洽校验（含运行时依赖锁与基础镜像锁漂移校验）均应零失败通过，`python3 scripts/check_doc_sensitive.py docs --check` 应报 0 违规。下方「历史门禁验证快照」表仅保留早期审阅时点的历史记录，不代表当前代码基线。
+当前验证预期：`full_gate_cmd` 三项、`scripts/check_dep_locks.py --check` 离线自洽校验（含运行时依赖锁与基础镜像锁漂移校验）均应零失败通过，`python3 scripts/check_doc_sensitive.py docs --check` 应报 0 违规。下方「历史门禁验证快照」表仅保留早期审阅时点的历史记录，不代表当前代码基线。
 
 ## gate_timeout_seconds
 
 1800
 
-## test_cmd
+## full_gate_cmd
 
 同步与日常快速门禁（模板契约、前端构建链、敏感文档扫描）：
 
@@ -36,9 +26,9 @@ pytest .repo_template/tests -q -m contract
 python3 scripts/check_doc_sensitive.py docs --check
 ```
 
-## blackbox_verify
+## live_verify_guide
 
-浏览器端到端轻量冒烟验证：
+浏览器端到端轻量冒烟验证（快速档）：先用下方 stubApi 快速 E2E 确认界面路径；触及运行时代码、界面、API 或配置的改动须按本文下方「全栈端到端真实测试」章节拉起真实 FastAPI + Worker + PostgreSQL + SPA（隔离测试数据库与动态端口，不连接业务 Compose 或生产数据）执行 `python3 scripts/run_full_stack_e2e.py` 做端到端实景验效，证据（截图、日志、trace）留存 `.scratch/e2e_{tid}/`（任务场景）或相应 `.scratch/` 运行目录；纯文档变更声明「无运行时变更（纯文档）」即可，不以 mock/jsdom 单测冒充实景验效。
 
 ```bash
 # 快速 UI 冒烟测试（基于 stubApi，无外部服务依赖）
@@ -304,7 +294,7 @@ python3 scripts/benchmark_mailbox.py --compare .scratch/base.json .scratch/candi
 
 ### 3. 历史门禁验证快照（过时记录，仅供审计追溯）
 
-> **状态声明（过时历史快照）**：下表仅保留 2026-10-27 至 2026-11-11 外部审阅阶段的门禁复跑快照，不代表当前 `main` 基线的测试数量或状态；当前有效门禁要求与预期结果以本文上方 `## verification_notes`、`## test_cmd` 及本地门禁矩阵为准。表中引用的审阅证据见 [A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)。
+> **状态声明（过时历史快照）**：下表仅保留 2026-10-27 至 2026-11-11 外部审阅阶段的门禁复跑快照，不代表当前 `main` 基线的测试数量或状态；当前有效门禁要求与预期结果以本文上方 `## verification_notes`、`## full_gate_cmd` 及本地门禁矩阵为准。表中引用的审阅证据见 [A13 门禁复跑证据](../reviews/review_20261110_135843/a13_gate_rerun.md)。
 
 |证据时间|门禁|结果|可追溯证据|
 |---|---|---|---|
