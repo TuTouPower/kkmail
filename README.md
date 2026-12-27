@@ -12,7 +12,7 @@
 ```bash
 # 1. 准备后端环境与依赖
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements-mail-core.txt -r requirements-dev.txt
+uv pip sync requirements-dev.lock
 
 # 2. 构建前端单页应用
 cd src/frontend && npm ci && npm run build && cd ../..
