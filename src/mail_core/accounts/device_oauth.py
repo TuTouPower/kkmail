@@ -26,7 +26,7 @@ def begin_device_authorization(flow: dict) -> None:
     try:
         response = lifecycle._call_token_endpoint(
             authority(flow["tenant"]) + "/devicecode",
-            {"client_id": flow["client_id"], "scope": MICROSOFT_SCOPE},
+            {"client_id": flow["client_id"], "scope": flow.get("requested_scope", MICROSOFT_SCOPE)},
         )
     except ProviderHttpError as exc:
         raise ValueError(friendly_error(*http_error(exc))) from None

@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 import re
+from mail_core.blobs.crypto import BlobCryptoError
+from mail_core.blobs.archive import blob_root
+from mail_core.blobs.store import BlobStore
+from mail_core.mail.application.browser_files import verified_type
+from mail_core.blobs.access import is_valid_image_magic as _is_valid_image_magic
 import time
 import uuid
 from datetime import datetime
@@ -36,7 +41,9 @@ from mail_core.mail.application.mutations import (
     set_message_read,
     trash_message,
 )
+from mail_core.mail.application.verification_codes import Verification, for_ids, recent
 from mail_core.mail.application.queries import (
+    messages_by_ids,
     AccountInboxStatsOut,
     GlobalStatsOut,
     InvalidCursor,
@@ -62,6 +69,7 @@ from mail_core.mail.application.search import (
     SearchPage,
     search_message_ids,
     search_messages_page,
+    match_contexts,
 )
 from mail_core.mail.application.sync_plans import (
     SyncPlanOut,
@@ -69,7 +77,7 @@ from mail_core.mail.application.sync_plans import (
     create_sync_plan,
     get_sync_plan_report,
 )
-from mail_core.mail.storage.models import Attachment, Message
+from mail_core.mail.storage.models import Attachment, Message, MessageBlob
 from mail_core.security.inline_preview import (
     build_inline_image_preview_url,
     is_supported_inline_image_mime,
@@ -120,6 +128,7 @@ class MessageFolderLocationOut(BaseModel):
 
 
 class MessageOut(BaseModel):
+    verification: Verification | None = None
     id: str
     account_id: str
     account_email: str | None = None
@@ -146,6 +155,7 @@ class PageOut(BaseModel):
 
 
 class SearchPageOut(BaseModel):
+    contexts: dict[UUID, str] = Field(default_factory=dict)
     query: str
     items: list[MessageOut]
     total: int
@@ -205,6 +215,7 @@ class RemoteImageMappingOut(BaseModel):
 
 
 class MessageDetailOut(BaseModel):
+    verification: Verification | None = None
     id: str
     account_id: str
     subject: str
@@ -453,10 +464,11 @@ def _detail_out(
     )
 
 
-def _rows(items: list[MessageListItem], emails: dict) -> list[MessageOut]:
+def _rows(items: list[MessageListItem], emails: dict, hints=None) -> list[MessageOut]:
     return [
         MessageOut(
             id=str(i.id),
+            verification=hints.get(i.id) if hints else None,
             account_id=str(i.account_id),
             account_email=emails.get(i.account_id),
             subject=i.subject,
@@ -575,7 +587,7 @@ def api_unified_inbox(
         except InvalidCursor as exc:
             raise HTTPException(400, str(exc)) from exc
         emails = account_emails_by_id(session, [i.account_id for i in page.items])
-        return PageOut(items=_rows(page.items, emails), next_cursor=page.next_cursor)
+        return PageOut(items=_rows(page.items, emails, for_ids(session, [i.id for i in page.items])), next_cursor=page.next_cursor)
 
 
 @router.get("/accounts/{account_id}/folder-stats", response_model=AccountFolderStatsOut)
@@ -591,6 +603,7 @@ def api_folder_stats(account_id: UUID) -> AccountFolderStatsOut:
 @router.get("/search", response_model=SearchPageOut)
 def api_search(
     q: str = Query(..., min_length=1, max_length=256),
+    exact_sender: bool = False,
     account_id: UUID | None = None,
     group_id: UUID | None = None,
     folder_id: UUID | None = None,
@@ -620,6 +633,8 @@ def api_search(
             else:
                 account_ids = None
             extra_kwargs: dict[str, Any] = {}
+            if exact_sender:
+                extra_kwargs["exact_sender"] = True
             if folder_role is not None:
                 extra_kwargs["folder_role"] = folder_role
             if is_read is not None:
@@ -644,13 +659,54 @@ def api_search(
         emails = account_emails_by_id(session, [i.account_id for i in page.items])
         return SearchPageOut(
             query=page.query,
-            items=_rows(page.items, emails),
+            contexts=match_contexts(session, [i.id for i in page.items], q),
+            items=_rows(page.items, emails, for_ids(session, [i.id for i in page.items])),
             total=page.total,
             offset=page.offset,
             next_offset=page.next_offset,
             next_cursor=getattr(page, "next_cursor", None),
             unread_total=int(getattr(page, "unread_total", 0) or 0),
         )
+
+
+@router.get("/messages/{message_id}/locate", response_model=MessageOut)
+def locate_message(message_id: UUID):
+    with get_session_factory()() as session:
+        items = messages_by_ids(session, [message_id])
+        if not items:
+            raise HTTPException(404, "邮件不存在或已移除")
+        emails = account_emails_by_id(session, [items[0].account_id])
+        return _rows(items, emails, for_ids(session, [message_id]))[0]
+
+
+@router.get("/messages/{message_id}/source", response_model=str)
+def api_original_source(message_id: UUID, response: Response):
+    with get_session_factory()() as session:
+        message = session.get(Message, message_id)
+        if not message:
+            raise HTTPException(404, "邮件不存在或已移除")
+        blob = session.get(MessageBlob, message.raw_blob_id) if message.raw_blob_id else None
+        if not blob:
+            raise HTTPException(409, "原文尚未归档")
+        digest = blob.content_sha256
+    try:
+        source = b"".join(BlobStore(blob_root()).iter_plaintext_verified(digest))
+    except (OSError, ValueError, BlobCryptoError, RuntimeError):
+        raise HTTPException(404, "原文缺失或校验失败") from None
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return source.decode("utf-8")
+    except UnicodeDecodeError:
+        return source.decode("latin-1")
+
+
+@router.get("/verification-codes", response_model=list[MessageOut])
+def verification_codes(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    with get_session_factory()() as session:
+        hints = dict(recent(session))
+        items = messages_by_ids(session, list(hints))
+        return _rows(items, account_emails_by_id(session, [i.account_id for i in items]), hints)
 
 
 @router.get(
@@ -674,7 +730,7 @@ def api_get_message(message_id: UUID) -> MessageDetailOut:
             can_allow = True
         except InvalidSenderEmailError:
             can_allow = False
-        return _detail_out(
+        response = _detail_out(
             detail,
             is_archived,
             archive_state=archive_state_value,
@@ -682,6 +738,8 @@ def api_get_message(message_id: UUID) -> MessageDetailOut:
             remote_images_allowed=allowed,
             can_allow_sender=can_allow,
         )
+        response.verification = for_ids(session, [message_id]).get(message_id)
+        return response
 
 
 @router.post(
@@ -872,6 +930,34 @@ def api_trash_message(message_id: UUID) -> MutationOut:
         return _mutation_out(result)
 
 
+@router.get("/attachments/{attachment_id}/open", response_class=StreamingResponse)
+def open_attachment(attachment_id: str):
+    with get_session_factory()() as session:
+        try:
+            payload = load_attachment(session, attachment_id)
+        except (AttachmentAccessError, PathTraversalRejected):
+            raise HTTPException(404, "附件不可用") from None
+    try:
+        file = payload.open_file()
+        kind = verified_type(payload.filename, payload.content_type, file, payload.is_inline)
+        file.seek(0)
+    except (OSError, ValueError, BlobCryptoError, RuntimeError):
+        raise HTTPException(404, "附件不可用") from None
+    def chunks():
+        with file:
+            yield from iter(lambda: file.read(64 * 1024), b"")
+
+    headers = {
+        "Content-Disposition": "inline" if kind else content_disposition_attachment(payload.filename),
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+        "Cross-Origin-Resource-Policy": "same-origin",
+    }
+    if kind == "text/plain":
+        headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return StreamingResponse(chunks(), media_type=kind or "application/octet-stream", headers=headers)
+
+
 @router.get(
     "/attachments/{attachment_id}",
     response_class=StreamingResponse,
@@ -951,25 +1037,6 @@ def api_allow_message_remote_images(message_id: UUID) -> RemoteImagesAllowedOut:
         except LookupError as exc:
             raise HTTPException(404, str(exc)) from exc
     return RemoteImagesAllowedOut(success=True, remote_images_allowed=True)
-
-
-def _is_valid_image_magic(first_chunk: bytes, mime: str | None) -> bool:
-    if not first_chunk or not mime:
-        return False
-    m = mime.strip().lower()
-    if m == "image/png":
-        return first_chunk.startswith(b"\x89PNG\r\n\x1a\n")
-    if m == "image/jpeg":
-        return first_chunk.startswith(b"\xff\xd8\xff")
-    if m == "image/gif":
-        return first_chunk.startswith(b"GIF87a") or first_chunk.startswith(b"GIF89a")
-    if m == "image/webp":
-        return (
-            len(first_chunk) >= 12
-            and first_chunk.startswith(b"RIFF")
-            and (first_chunk[8:12] == b"WEBP")
-        )
-    return False
 
 
 @router.post("/senders/allow-remote-images", response_model=RemoteImagesAllowedOut)

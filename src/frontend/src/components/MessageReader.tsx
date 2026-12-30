@@ -1,3 +1,7 @@
+import { AttachmentLinks, MessageTools } from './message_tools'
+import { maskCodes } from '../lib/mask_codes'
+import { CodeButtons } from './verification_codes'
+import Correspondence from './correspondence'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Mail, MailOpen, Trash2, Flag, ArrowLeft, RefreshCw, Sun, Moon, Languages } from 'lucide-react'
@@ -37,6 +41,11 @@ type SelectedMailSnapshot = { key: string | null
   version: number
   snap: string
   mail: MailItem | undefined }
+function updateLinked(id: string, patch: Partial<MailItem>) {
+  const mail = useMailStore.getState().linkedMail
+  if (mail?.id === id) useMailStore.setState({ linkedMail: { ...mail, ...patch } })
+}
+
 function useSelectedMail(selectedKey: string | null): MailItem | undefined { const versionRef = useRef(0)
   const memoRef = useRef<SelectedMailSnapshot | null>(null)
   const subscribe = useCallback((cb: () => void) => queryClient.getQueryCache().subscribe((event) => { if (!isMailListQueryKey(event?.query?.queryKey)) return
@@ -71,7 +80,9 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
   const viewModeOverrides = useMailStore((s) => s.viewModeOverrides)
   const setStoreViewModeOverride = useMailStore((s) => s.setViewModeOverride)
   useEffect(() => { allowImagesAbortRef.current?.abort() }, [selectedKey])
-  const selected = useSelectedMail(selectedKey)
+  const hideCodes = useMailStore(s => s.hideCodes)
+  const linked = useMailStore(s => s.linkedMail)
+  const selected = useSelectedMail(selectedKey) ?? (linked?.id === selectedKey ? linked : undefined)
   const detailQuery = useQuery({ queryKey: selected
       ? ['detail', 'mail-core', selected.id]
       : ['detail', 'none'], queryFn: async ({ signal }) => { const d = await fetchMailCoreMessage(selected!.id, signal)
@@ -253,9 +264,10 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
       </section>) }
   async function toggleReadCurrent() { if (!selected) return
     try { await setReadOptimistic([selected], !selected.is_read)
+      updateLinked(selected.id, { is_read: !selected.is_read })
       setActionStatus('') } catch (err) { setActionStatus(errorMessage(err, '标记失败')) } }
   async function trashCurrent() { if (!selected) return
-    if (!confirmAction(`将「${selected.subject}」移到废纸篓？`)) return
+    if (!confirmAction(`将「${maskCodes(selected.subject, detail?.codes ?? selected.codes, hideCodes)}」移到废纸篓？`)) return
     try { await postMailCoreMessageTrash(selected.id)
       setActionStatus('')
       removeCachedMail([mailKey(selected)])
@@ -263,6 +275,7 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
       await Promise.all([invalidateMailListQueries(), invalidateMailStatsQueries()]) } catch (err) { setActionStatus(errorMessage(err, '删除失败')) } }
   async function toggleFlagged() { if (!selected) return
     try { await flagOptimistic(selected, !selected.is_flagged)
+      updateLinked(selected.id, { is_flagged: !selected.is_flagged })
       setActionStatus('') } catch (err) { setActionStatus(errorMessage(err, '标记失败')) } }
   return (<section className="reader-pane" aria-label="邮件正文">
       <div data-ui="MR01" className="reader-toolbar app-toolbar">
@@ -318,7 +331,7 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
       </div>
       <div className="reader-scroll">
         <div data-ui="MR08" className="message-paper">
-          <div data-ui="MR05" className="detail-subject">{detail?.subject || selected.subject}</div>
+          <div data-ui="MR05" className="detail-subject">{maskCodes(detail?.subject || selected.subject, detail?.codes ?? selected.codes, hideCodes)}</div>
           <div className="detail-sender-line" style={{ fontSize: 12, marginBottom: 8, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
             <strong data-ui="MR06">{displayName(senderDisplay)}</strong>
             <span style={{ color: 'var(--muted)' }}> · {formatReaderDate(detail ? detail.date : selected.date)}</span>
@@ -330,13 +343,21 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
             {currentTranslation?.status === 'error' && (<div role="status" className="reader-translation-error">{currentTranslation.error}</div>)}
           </CollapseDisclosure>
           <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 4, overflowWrap: 'anywhere' }}>
-            {senderAddress ? <>发件人：<CopyAddress address={senderAddress}>{senderAddress}</CopyAddress></> : ''}
+            {senderAddress ? <>发件人：<CopyAddress address={senderAddress}>{senderAddress}</CopyAddress><button className="sort-btn" onClick={() => {
+              const state = useMailStore.getState()
+              const scroll = document.querySelector('.message-list')?.scrollTop ?? 0
+              useMailStore.setState({ quickSender: state.quickSender ?? { query: state.search, scroll, filter: state.listFilter, newest: state.sortNewest },
+                search: senderAddress, selectedIds: [], mobileView: 'list' })
+            }}>同发件人</button></> : ''}
           </div>
           {detail && (<div data-ui="MR07" style={{ color: 'var(--muted)', fontSize: 11, marginBottom: hasCc ? 4 : 16, overflowWrap: 'anywhere' }}>
               收件人：<RecipientList raw={detail.to} addresses={detail.toAddresses} />
             </div>)}
           {hasCc && detail && (
             <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 16, overflowWrap: 'anywhere' }}>抄送：<RecipientList raw={detail.cc} addresses={detail.ccAddresses} /></div>)}
+          <MessageTools key={"source-" + selected.id} id={selected.id} syncing={syncingBody || syncQueued || archiveProcessing || isPendingArchive} />
+          <CodeButtons key={selected.id} codes={detail ? detail.codes : selected.codes} />
+          {detail && !isPendingArchive && <Correspondence id={selected.id} key={selected.id} />}
           {actionStatus && <div role="status" style={{ color: 'var(--red)', fontSize: 12, marginBottom: 8 }}>{actionStatus}</div>}
           {detailQuery.isLoading ? (<div style={{ color: 'var(--muted)' }}>正在加载正文…</div>) : detailQuery.error ? (<div role="alert" style={{ color: 'var(--red)' }}>邮件正文加载失败，请稍后重试。</div>) : (<>
               {detail?.parse_error && (<div
@@ -421,10 +442,7 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
             </>)}
           {(detail?.attachments || []).length > 0 && (<div data-ui="MR09" className="attachment-list" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 18 }}>
               {detail!.attachments!.map((att, i) => { const href = att.id ? mailCoreAttachmentUrl(att.id) : undefined
-                return (<a key={att.id || i} href={href} download={att.name || true} target="_blank" rel="noopener noreferrer" className="attachment-chip" >
-                    <strong>{att.name || '附件'}</strong>
-                    {att.size ? <small style={{ display: 'block', color: 'var(--muted)' }}>{formatFileSize(att.size)}</small> : null}
-                  </a>) })}
+                return <AttachmentLinks key={att.id || i} href={href} name={att.name || '附件'} mime={att.is_inline ? undefined : att.contentType} size={att.size ? formatFileSize(att.size) : undefined} /> })}
             </div>)}
         </div>
       </div>

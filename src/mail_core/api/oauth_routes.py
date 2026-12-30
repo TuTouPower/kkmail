@@ -55,6 +55,7 @@ class OAuthMetadataOut(BaseModel):
 
 
 class OAuthStartIn(BaseModel):
+    enable_sending: bool = False
     provider: str = Field(default="microsoft", max_length=32)
     intent: Literal["create", "reauthorize"] = "create"
     account_id: UUID | None = None
@@ -248,6 +249,7 @@ def api_oauth_start(
             client_secret=body.client_secret,
             method=body.method,
             tenant=body.tenant,
+            enable_sending=body.enable_sending,
         )
         return OAuthStartOut(**res)
     except LookupError as exc:

@@ -1,6 +1,6 @@
 # kkmail
 
-kkmail 是基于 mail-core 的现代化自托管多账号邮件客户端（FastAPI + PostgreSQL + React SPA，唯一单机单进程容器部署并通过浏览器访问）。产品范围不含发信、联系人与系统通知，浏览器扩展与 Electron 桌面客户端永久 out of scope (wontfix)。
+kkmail 是基于 mail-core 的现代化自托管多账号邮件客户端（FastAPI + PostgreSQL + React SPA，唯一单机单进程容器部署并通过浏览器访问）。产品范围包括个人多账号收发邮件，不含联系人与系统通知，浏览器扩展与 Electron 桌面客户端永久 out of scope (wontfix)。
 
 本项目最初 fork 自上游开源项目 [`assast/outlookEmail`](https://github.com/assast/outlookEmail)，分叉基线为上游 3.0.20 版本（上游 Commit `498cd35358d687600b5dd7fd9cb79ff59cd18296`，本地历史对应 Commit `97184eba1d6eaf7087727a99eb01d54304ad14a0`：`release: prepare 3.0.20 — 邮件转发收件人与关键词筛选`）。自该基线之后，项目已彻底推倒重构为 mail-core + React SPA 架构（t0242 起收敛为唯一单机单进程容器 + 浏览器访问，桌面端与分布式多容器栈已永久移除），与原项目完全脱钩并独立演进。
 

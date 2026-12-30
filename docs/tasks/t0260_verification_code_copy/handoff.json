@@ -1,0 +1,16 @@
+{
+  "tid": "t0260",
+  "attempt": 3,
+  "execution_id": "bdb80660c31d4e05a1ba07988a0dc7a0",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0260_verification_code_copy",
+  "base_sha": "eee1c77475c66c1c13c9d5e02348b08338be76ca",
+  "spec_source_sha": "52fb1494124eced9db38ffc5abd14f606b14edf2",
+  "tests": "重开后复现样式变量未声明，替换为主题分隔线颜色。前端全量 734 项、lint、OpenAPI、样式检查、类型检查及生产构建通过。前轮 PostgreSQL 与接口 29 项通过。",
+  "blackbox": "使用 scripts/run_full_stack_e2e.py 的临时副本追加 Chromium 显示核对，隔离 IMAP、PostgreSQL、FastAPI 和 Worker 全栈 13 项通过。打开近期验证码，验证浅色主题分隔线为 1px 实线且颜色正确，显示明文并刷新，确认列表与近期记录恢复遮码。 证据见 `.scratch/e2e_t0260/reload.log`。",
+  "review": "重开后第 5 轮 PASS",
+  "review_scope": "a4b66eb6d9cefd31",
+  "follow_up_tasks": [],
+  "findings": []
+}

@@ -1,0 +1,16 @@
+{
+  "tid": "t0257",
+  "attempt": 1,
+  "execution_id": "d2a6ce5e9ac3408a97395a985dda2d0b",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0257_reply_forward",
+  "base_sha": "ca7e49a93ba00e6a13dab4e5b525b0a444b63503",
+  "spec_source_sha": "52fb1494124eced9db38ffc5abd14f606b14edf2",
+  "tests": "隔离 PostgreSQL 下回复、发件箱及迁移 29 项通过，修复并发回填后单独复跑回复 10 项通过。列表、回复、写信与阅读器 Vitest 122 项通过，前端 build、lint、OpenAPI 检查通过。",
+  "blackbox": "隔离数据库、Worker、FastAPI 与 Chromium 的 scripts/run_full_stack_e2e.py 共 11 项通过。选择邮件，切换会话再回单封，核对回复主题、引用和本地保存结果。 证据见 `.scratch/e2e_t0257/third_stack.log`。",
+  "review": "第 3 轮 PASS",
+  "review_scope": "b5d4303bb0ecf454",
+  "follow_up_tasks": [],
+  "findings": []
+}

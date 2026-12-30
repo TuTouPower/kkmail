@@ -1,6 +1,6 @@
 import type { AccountSummary } from '../../api/client'
 
-export type Section = 'accounts' | 'groups' | 'general'
+export type Section = 'accounts' | 'groups' | 'general' | 'storage'
 export type Scope = Section | 'translation' | 'allowedSenders' | 'password'
 export type Feedback = { message: string; error?: boolean }
 

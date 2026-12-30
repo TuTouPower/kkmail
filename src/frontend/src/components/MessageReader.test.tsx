@@ -193,6 +193,13 @@ beforeEach(() => {
       posts.push({ url: u, body: init.body ? JSON.parse(String(init.body)) : {} })
       return json({ success: true, remote_images_allowed: true })
     }
+    if (u === '/api/mail/messages/msg-catie') {
+      return json({
+        id: 'msg-catie', account_id: 'acc-1', subject: 'Public benchmarks', from: 'catie@example.com',
+        from_address: 'catie@example.com', to: [], cc: [], body_type: 'text', body: 'benchmark details',
+        attachments: [], is_read: false, is_flagged: false, is_archived: true,
+      })
+    }
     if (u === '/api/mail/messages/m-1') {
       return json({
         id: 'm-1', account_id: 'acc-1', subject: 'Quarterly report', from_address: 'ann@x.test', from_name: 'Ann',
@@ -658,6 +665,30 @@ describe('<MessageReader />', () => {
     const markReadBtn = container.querySelector('[aria-label=标为已读]') as HTMLButtonElement
     await click(markReadBtn)
     await waitFor(() => expect(posts).toContainEqual({ url: '/api/mail/messages/m-1/read', body: { is_read: true } }))
+  })
+
+  it('keeps flag actions on the selected message while expanding a related message', async () => {
+    const previous = globalThis.fetch
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
+      url.includes('/original/m-1?action=conversation') ? json([
+        { id: 'm-2', sender: 'other@example.org', subject: 'previous', text: 'older' },
+        { id: 'm-1', sender: 'current@example.org', subject: 'current', text: 'newer' },
+      ]) : previous(url, init))
+    const key = queryKeys.inbox(ALL_ACCOUNTS)
+    const rows = () => queryClient.getQueryData<MailItem[]>(key)!
+    const order = rows().map(r => [r.accountId, r.id])
+    const { container } = await render(<MessageReader />)
+    const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label)!
+    await waitFor(() => expect(button('查看会话')).toBeTruthy())
+    await click(button('查看会话'))
+    await waitFor(() => expect(container.textContent).toContain('previous'))
+    await click(container.querySelector('[aria-label=邮件会话] summary'))
+    await click(container.querySelector('[aria-label=标记邮件]'))
+    await waitFor(() => expect(posts).toEqual([{ url: '/api/mail/messages/m-1/flag', body: { is_flagged: true } }]))
+    await waitFor(() => expect(rows().filter(r => r.is_flagged).map(r => r.id)).toEqual(['m-1']))
+    await click(button('单封模式'))
+    expect(useMailStore.getState().selectedKey).toBe('m-1')
+    expect(rows().map(r => [r.accountId, r.id])).toEqual(order)
   })
 
   it('flag button posts is_flagged=true and updates the cached row', async () => {
@@ -1607,4 +1638,24 @@ describe('<MessageReader />', () => {
     await waitFor(() => expect(container.textContent).toContain('正文同步因存储配额暂停'))
     for (const text of bannedWorkerCopy) expect(container.textContent).not.toContain(text)
   })
+})
+
+it('opens an authenticated deep link outside the initial page without changing the inbox', async () => {
+  const { MailTarget } = await import('./message_tools')
+  const id = '17263510-8509-4301-902f-30011b03bdaa'
+  const previous = globalThis.fetch
+  const data = {id, account_id:'other', account_email:'other@example.org', subject:'deep link subject',
+    from_address:'sender@example.org', from:'sender@example.org', is_read:false, to:[], cc:[], attachments:[]}
+  vi.stubGlobal('fetch', (url:string, init:RequestInit) => {
+    if (url.endsWith(id + '/locate')) return json(data)
+    if (url.endsWith(id)) return json({...data, body_type:'text', body:'offscreen message body', is_archived:true})
+    return previous(url,init)
+  })
+  const inbox = queryClient.getQueryData<MailItem[]>(queryKeys.inbox(ALL_ACCOUNTS))!
+  expect(inbox.some(m => m.id === id)).toBe(false)
+  window.history.replaceState(null,'','/#message=' + id)
+  const { container } = await render(<><MailTarget /><MessageReader /></>)
+  await waitFor(() => expect(container.querySelector('.email-body-text')?.textContent).toBe('offscreen message body'))
+  expect(container.querySelector('.reader-location')?.textContent).toContain('other@example.org')
+  expect(queryClient.getQueryData(queryKeys.inbox(ALL_ACCOUNTS))).toBe(inbox)
 })

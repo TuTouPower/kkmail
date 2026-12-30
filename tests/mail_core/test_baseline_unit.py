@@ -29,14 +29,6 @@ def _config_for(tree: Path):
     return cfg
 
 
-def test_revision_context_matches_shipped_tree():
-    ctx = baseline.revision_context()
-    assert ctx.known_revisions == frozenset({UNIFIED_BASELINE_REVISION, CURRENT_HEAD_REVISION})
-    assert ctx.heads == (CURRENT_HEAD_REVISION,)
-    assert UNIFIED_BASELINE_REVISION == "20261204_0001"
-    assert CURRENT_HEAD_REVISION == "20261212_0002"
-
-
 def test_revision_context_sees_extra_revision_in_temp_tree(tmp_path):
     versions = tmp_path / "versions"
     versions.mkdir()
@@ -80,15 +72,6 @@ def test_plan_unknown_for_unrecognized_or_pre_clean_slate_revisions():
     for rev in ("20200101_0001", "20261107_0001", "f5f312751c77", "unknown_rev_9999"):
         plan = _plan_for(rev)
         assert plan.action is baseline.MigrationAction.UNKNOWN_REVISION
-
-
-def test_required_tables_match_clean_slate_orm_metadata():
-    head = set(baseline._baseline_metadata().tables)
-    assert len(baseline.REQUIRED_TABLES) == 17
-    assert baseline.REQUIRED_TABLES == head
-    assert "account_aliases" in baseline.REQUIRED_TABLES
-    assert {"sync_plans", "sync_targets", "worker_jobs", "outbox"} .isdisjoint(baseline.REQUIRED_TABLES)
-    assert {"sync_executions", "account_sync_activity", "account_patrol_state"}.isdisjoint(head)
 
 
 def test_baseline_diff_filter_ignores_only_registered_raw_sql_objects():

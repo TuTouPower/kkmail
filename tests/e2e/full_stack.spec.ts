@@ -1,4 +1,7 @@
-import { test, expect } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { chromium, test, expect } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { chooseDropdownOption } from './dropdown'
 
@@ -27,6 +30,41 @@ async function dragAndSaveLayout(page: import('@playwright/test').Page, source: 
   await expect(page.locator('.tree-drop-target')).toHaveCount(0)
   return body
 }
+
+test.beforeAll(async ({ browser }) => {
+  // Append a synthetic fixture directly to the disposable IMAP service, without SMTP.
+  if (IMAP_HOST !== '127.0.0.1' || !process.env.MAIL_CORE_IMAP_PORT || IMAP_USER !== 'alice@kkmail.test') {
+    throw new Error('Expected a disposable loopback IMAP fixture')
+  }
+  const blank = await browser.newPage()
+  await blank.setContent('<p>Local PDF preview test</p>')
+  const pdf = await blank.pdf()
+  await blank.close()
+  execFileSync('python3', ['-c', `
+import base64, imaplib, json, sys
+from datetime import datetime, timezone, timedelta
+from email.message import EmailMessage
+from email.utils import format_datetime
+from email.policy import SMTP
+port, user, password, pdf = json.load(sys.stdin)
+with imaplib.IMAP4('127.0.0.1', int(port), timeout=10) as mailbox:
+    mailbox.login(user, password)
+    mailbox.select('INBOX')
+    today = datetime.now(timezone.utc)
+    subject = 'Fixture verification code with files PDF ' + today.strftime('%a')
+    if not mailbox.search(None, 'SUBJECT', '"' + subject + '"')[1][0]:
+        message = EmailMessage(policy=SMTP)
+        message['Subject'] = subject
+        message['From'] = user
+        message['To'] = user
+        message['Date'] = format_datetime(today - timedelta(minutes=10))
+        message.set_content('Your verification code is 001234. Valid for 30 minutes.')
+        message.add_attachment(b'Preview fixture', maintype='text', subtype='plain', filename='preview.txt')
+        message.add_attachment(b'<script>bad()</script>', maintype='application', subtype='pdf', filename='fake.pdf')
+        message.add_attachment(base64.b64decode(pdf), maintype='application', subtype='pdf', filename='sample.pdf')
+        assert mailbox.append('INBOX', None, None, message.as_bytes())[0] == 'OK'
+`], { input: JSON.stringify([IMAP_PORT, IMAP_USER, IMAP_PASS, pdf.toString("base64")]) })
+})
 
 test.describe('全栈端到端真实测试 (Full Stack E2E)', () => {
   test('真实认证链路、CSRF防御与跨会话失效 (AC-002)', async ({ browser, baseURL }) => {
@@ -659,4 +697,233 @@ test.describe('全栈端到端真实测试 (Full Stack E2E)', () => {
     await expect(page.locator(`.tree-account-block[data-drop-list="master"][data-account-id="${secondId}"]`)).toBeVisible()
     expect(layoutWrites).toBe(1)
   })
+})
+
+test('收信账号的发信设置默认关闭，连接测试失败不修改账号', async ({ page }) => {
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  await expect(page.getByRole('button', { name: '所有收件箱', exact: true })).toBeVisible()
+  const email = 'sender-' + randomUUID().slice(0, 8) + '@kkmail.test'
+  const csrf = (await (await page.request.get('/api/auth/me')).json()).csrf_token
+  const response = await page.request.post('/api/accounts', {
+    headers: { 'x-csrf-token': csrf },
+    data: { provider: 'imap', email, config: {
+      imap_host: IMAP_HOST, imap_port: Number(IMAP_PORT), use_ssl: false, imap_user: IMAP_USER,
+    }, credentials: { password: IMAP_PASS } },
+  })
+  expect(response.status()).toBe(200)
+  await page.reload()
+  await page.getByRole('button', { name: '设置' }).click()
+  await page.getByRole('button', { name: '编辑账户 ' + email, exact: true }).click()
+  await expect(page.getByText('发信 · 未启用')).toBeVisible()
+  await page.getByLabel('SMTP 服务器').fill('127.0.0.1')
+  await page.getByLabel('SMTP 端口').fill('1')
+  await page.getByLabel('发信授权码').fill(randomUUID())
+  const result = page.waitForResponse(r => r.url().includes('/smtp?test_only=true'))
+  await page.getByRole('button', { name: '测试发信连接' }).click()
+  expect((await result).status()).toBe(400)
+  await expect(page.getByText('发信 · 未启用')).toBeVisible()
+  await expect(page.getByText(/无法连接发信服务器/)).toBeVisible()
+})
+
+test('本地草稿支持最小化、刷新续写和手机全屏', async ({ page }) => {
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  await page.getByRole('button', { name: '写信', exact: true }).click()
+  const editor = page.getByRole('dialog', { name: '写信' })
+  const subject = '浏览器续写 ' + randomUUID().slice(0,8)
+  await editor.getByLabel('主题').fill(subject)
+  await editor.getByLabel('收件人').fill('draft@example.org')
+  await editor.getByLabel('邮件内容').fill('第一段\n\n第二段')
+  await editor.getByLabel('添加附件').setInputFiles({ name: 'proof.txt', mimeType: 'text/plain', buffer: Buffer.from(subject) })
+  await expect(editor.getByRole('status')).toContainText('草稿已保存', { timeout: 15000 })
+  await editor.getByRole('button', { name: '最小化' }).click()
+  await page.getByRole('button', { name: '所有收件箱', exact: true }).click()
+  await page.getByRole('button', { name: '继续写信', exact: true }).click()
+  await expect(editor.getByLabel('邮件内容')).toHaveValue('第一段\n\n第二段')
+  await page.reload()
+  await page.getByRole('button', { name: '本地草稿', exact: true }).click()
+  await page.locator('article').filter({ hasText: subject }).getByRole('button', { name: '继续编辑' }).click()
+  await expect(editor.getByText(/proof.txt/)).toBeVisible()
+  await expect(editor.getByLabel('收件人')).toHaveValue('draft@example.org')
+  await page.setViewportSize({ width: 360, height: 720 })
+  await expect(editor.getByRole('button', { name: '发送', exact: true })).toBeInViewport()
+  await expect(editor.getByLabel('发件账号')).toBeInViewport()
+})
+
+test('实信会话切换和回复引用只创建本地草稿', async ({ page }) => {
+  page.on('dialog', d => d.accept())
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  await page.locator('.message-row').first().click()
+  await page.getByRole('button', { name: '查看会话', exact: true }).click()
+  await expect(page.getByLabel('邮件会话').locator('details').first()).toBeVisible()
+  await page.getByRole('button', { name: '单封模式' }).click()
+  await page.getByRole('button', { name: '回复', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '写信' })
+  await expect(dialog.getByLabel('主题')).toHaveValue(/^Re:/i)
+  await expect(dialog.getByLabel('邮件内容')).toHaveValue(/写道/)
+  await expect(dialog.getByRole('status')).toContainText('草稿已保存')
+  await dialog.getByRole('button', { name: '保存并关闭' }).click()
+})
+
+test('普通搜索、收藏、同发件人返回和已加载选择', async ({ page }) => {
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  const row = page.locator('.message-row').first()
+  const text = (await row.locator('.subject').innerText()).trim()
+  const input = page.getByLabel('搜索邮件', {exact:true})
+  await input.fill(text)
+  await expect(row.locator('.subject mark')).toHaveText(text)
+  await page.getByText('最近搜索与收藏', {exact:true}).click()
+  page.once('dialog', d => d.accept('测试收藏'))
+  await page.getByRole('button', {name:'收藏当前搜索'}).click()
+  await input.fill('')
+  await page.getByRole('button', {name:'测试收藏', exact:true}).click()
+  await expect(input).toHaveValue(text)
+  await row.click()
+  await page.getByRole('button', {name:'同发件人', exact:true}).click()
+  await expect(row).toBeVisible()
+  await page.getByRole('button', {name:'返回之前的列表'}).click()
+  await expect(input).toHaveValue(text)
+  await page.getByRole('button',{name:'全选',exact:true}).click()
+  await expect(page.getByRole('toolbar',{name:'多选操作'})).toBeVisible()
+  await page.getByRole('button',{name:'取消',exact:true}).click()
+  await expect(page.getByRole('toolbar',{name:'多选操作'})).toBeHidden()
+})
+
+test('隔离收件箱验证码在列表、近期和原信均可复制', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-write'])
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  const row = page.locator('.message-row').filter({ hasText: 'Fixture verification code' }).first()
+  const subject = await row.locator('.subject').innerText()
+  await expect(row.getByRole('button', { name:'复制验证码 1' })).toHaveText('复制码')
+  await page.getByText('近期验证码', { exact: true }).click()
+  const pane = page.locator('details').filter({hasText:'近期验证码'})
+  await pane.getByRole('checkbox').uncheck()
+  await expect(row.getByRole('button', { name:'复制验证码 1' })).toHaveText('001234')
+  await expect(pane.getByText(/预计过期/).first()).toBeVisible()
+  await pane.getByRole('button', {name:'复制验证码 1'}).first().click()
+  await expect(pane.getByText('已复制')).toBeVisible()
+  await pane.getByRole('button',{name:'打开原信'}).first().click()
+  await expect(page.locator('.reader-pane .detail-subject')).toHaveText(subject)
+  await expect(page.locator('.reader-pane .email-body-text')).toContainText('Your verification code is 001234.')
+  await expect(page.locator('.reader-pane').getByRole('button',{name:'复制验证码 1'})).toHaveText('001234')
+})
+
+test('复制邮件链接、隔离原文、浏览器预览及另一设备登录后直达', async ({ page, context, browser }) => {
+  test.setTimeout(90000)
+  await context.grantPermissions(['clipboard-read','clipboard-write'])
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  const row = page.locator('.message-row').filter({ hasText:'Fixture verification code with files' }).first()
+  await row.click()
+  const reader = page.locator('.reader-pane')
+  const subject = await reader.locator('.detail-subject').innerText()
+  await reader.getByText('复制邮件链接', {exact:true}).click()
+  await expect(reader.getByText('链接已复制')).toBeVisible()
+  const url = await page.evaluate(() => navigator.clipboard.readText())
+  expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#message=[\da-f-]{36}$/)
+  await reader.getByText('查看原始邮件').click()
+  await expect(reader.locator('pre')).toContainText('multipart/mixed', {timeout:15000})
+  await reader.getByText('关闭原文').click()
+  const file = reader.locator('.attachment-chip').filter({hasText:'preview.txt'})
+  const open = file.getByText('新标签页预览')
+  const popup = page.waitForEvent('popup')
+  await open.click()
+  const preview = await popup
+  await expect(preview.locator('body')).toContainText('Preview fixture')
+  await preview.close()
+  await expect(reader.locator('.detail-subject')).toHaveText(subject)
+  const download = page.waitForEvent('download')
+  await file.getByText('下载').click()
+  expect((await download).suggestedFilename()).toBe('preview.txt')
+  const other = await browser.newContext({ viewport:{width:360,height:740}, hasTouch:true })
+  const mobile = await other.newPage()
+  try {
+    const sourcePath = new URL('/api/mail/messages/' + url.split('=')[1] + '/source', url)
+    expect((await other.request.get(sourcePath.href)).status()).toBe(401)
+    expect((await other.request.get(new URL((await open.getAttribute('href'))!,url).href)).status()).toBe(401)
+    await mobile.goto(url)
+    await mobile.locator('#login-password').fill(E2E_PASSWORD)
+    await mobile.locator('button[type="submit"]').click()
+    await expect(mobile.locator('.reader-pane .detail-subject')).toHaveText(subject,{timeout:15000})
+    await mobile.getByRole('button',{name:'返回列表'}).click()
+    const first = mobile.locator('.message-row').first()
+    await expect(first).toBeVisible()
+    const box = (await first.boundingBox())!
+    const client = await other.newCDPSession(mobile)
+    const y = box.y + box.height / 2
+    await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:270,y}]})
+    await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:100,y}]})
+    await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    await expect(mobile.locator('.message-row-slot').getByRole('button',{name:'删除', exact:true})).toBeVisible()
+  } finally { await other.close() }
+})
+
+test('同一有效 PDF 由 Chromium 设置决定查看或下载，伪装文件只下载', async ({ page, context }) => {
+  test.setTimeout(210000)
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  await page.locator('.message-row').filter({ hasText:'Fixture verification code with files PDF' }).first().click()
+  const files = page.locator('.attachment-chip')
+  const pdf = files.filter({hasText:'sample.pdf'}).getByText('新标签页预览')
+  const url = new URL((await pdf.getAttribute('href'))!,page.url()).href
+  const fake = files.filter({hasText:'fake.pdf'}).locator('[download]')
+  const fallback = await page.request.get(new URL((await fake.getAttribute('href'))! + '/open',page.url()).href)
+  expect(fallback.headers()['content-disposition']).toContain('attachment')
+  const response = await page.request.get(url)
+  expect(response.headers()['content-type']).toBe('application/pdf')
+  expect(response.headers()['content-disposition']).toBe('inline')
+  expect((await response.body()).subarray(0,5).toString()).toBe('%PDF-')
+  for (const download of [false,true]) {
+    const profile = mkdtempSync(join(process.cwd(),'../../.scratch/pdf_profile_'))
+    mkdirSync(join(profile,'Default'))
+    writeFileSync(join(profile,'Default','Preferences'), JSON.stringify({plugins:{always_open_pdf_externally:download}}))
+    const client = await chromium.launchPersistentContext(profile, {channel:'chromium',headless:true,acceptDownloads:true,timeout:90000})
+    try {
+      await client.addCookies(await context.cookies())
+      const tab = await client.newPage()
+      if (download) {
+        const saved = tab.waitForEvent('download',{timeout:15000})
+        await tab.goto(url).catch(() => undefined)
+        const result = await saved
+        expect(await result.failure()).toBeNull()
+      } else {
+        await tab.goto(url)
+        await expect.poll(() => tab.frames().some(f =>
+          f.url() === url && f.parentFrame()?.url().startsWith('chrome-extension://')
+        ), {timeout:30000}).toBe(true)
+      }
+    } finally { await client.clearCookies(); await client.close() }
+  }
+})
+
+test('存储页分开显示磁盘和去重用量，刷新不写入邮件', async ({ page }) => {
+  test.setTimeout(60000)
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  await page.getByRole('button',{name:'设置', exact:true}).click()
+  await page.getByRole('button',{name:'存储', exact:true}).click()
+  const pane = page.locator('.settings-content-storage')
+  await expect(pane.getByText('磁盘总量')).toBeVisible({timeout:15000})
+  await expect(pane.getByText('去重后用量')).toBeVisible()
+  await expect(pane.getByText(IMAP_USER,{exact:true})).toBeVisible()
+  const writes: string[] = []
+  page.on('request',r => { if (r.method() !== 'GET' && r.url().includes('/api/')) writes.push(r.method()) })
+  const pending = page.waitForResponse(r => r.url().endsWith('/api/settings/storage'))
+  await pane.getByRole('button',{name:'刷新用量'}).click()
+  const totals = await (await pending).json()
+  expect(totals.logical).toBeGreaterThan(0)
+  expect(totals.unique + totals.saved).toBe(totals.logical)
+  expect(writes).toEqual([])
 })

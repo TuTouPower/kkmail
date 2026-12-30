@@ -151,7 +151,7 @@ class _SecurityRedirectHandler(urllib.request.HTTPRedirectHandler):
         max_redirects: int,
         redirect_validator: _RedirectValidator | None = None,
     ) -> None:
-        self.max_redirections = max(1, int(max_redirects))
+        self.max_redirections = max(0, int(max_redirects))
         self.max_repeats = self.max_redirections
         self._security_policy = security_policy
         self._redirect_validator = redirect_validator
@@ -159,6 +159,8 @@ class _SecurityRedirectHandler(urllib.request.HTTPRedirectHandler):
     def http_error_302(
         self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any
     ) -> Any:
+        if not self.max_redirections:
+            raise NetworkSecurityError("redirects disabled")
         location = headers.get("Location") or headers.get("URI")
         if location:
             absolute = urljoin(req.full_url, location)

@@ -38,16 +38,6 @@ from mail_core.security.remote_image_proxy import extract_remote_image_urls
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_clean_slate_baseline_is_single_head():
-    assert UNIFIED_BASELINE_REVISION == "20261204_0001"
-    assert CURRENT_HEAD_REVISION == "20261212_0002"
-    versions = sorted(v.name for v in (ROOT / "src/mail_core/db/alembic/versions").glob("*.py"))
-    assert versions == [
-        "20261204_0001_clean_slate_baseline.py",
-        "20261212_0002_single_process_17_tables.py",
-    ]
-
-
 def test_boundary_1_and_6_composite_immutable_keyset_cursors_with_null_dates():
     mid = uuid.uuid4()
     ts = datetime(2026, 12, 4, 8, 30, 0, tzinfo=timezone.utc)

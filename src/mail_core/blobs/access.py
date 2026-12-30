@@ -1,6 +1,7 @@
 from __future__ import annotations
 import re
 import uuid
+from typing import BinaryIO
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from sqlalchemy.orm import Session
@@ -50,6 +51,8 @@ class AttachmentPayload:
     content_type: str | None
     size_bytes: int | None
     content_sha256: str
+    is_inline: bool
+    open_file: Callable[[], BinaryIO]
     open_stream: Callable[[], Iterator[bytes]]
 
 
@@ -78,5 +81,26 @@ def resolve_attachment_bytes(
         content_type=att.content_type,
         size_bytes=att.size_bytes,
         content_sha256=digest,
+        is_inline=att.is_inline,
+        open_file=lambda: store.open_verified(digest),
         open_stream=lambda: store.iter_plaintext_verified(digest),
     )
+
+
+def is_valid_image_magic(first_chunk: bytes, mime: str | None) -> bool:
+    if not first_chunk or not mime:
+        return False
+    m = mime.strip().lower()
+    if m == "image/png":
+        return first_chunk.startswith(b"\x89PNG\r\n\x1a\n")
+    if m == "image/jpeg":
+        return first_chunk.startswith(b"\xff\xd8\xff")
+    if m == "image/gif":
+        return first_chunk.startswith(b"GIF87a") or first_chunk.startswith(b"GIF89a")
+    if m == "image/webp":
+        return (
+            len(first_chunk) >= 12
+            and first_chunk.startswith(b"RIFF")
+            and (first_chunk[8:12] == b"WEBP")
+        )
+    return False

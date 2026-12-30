@@ -277,7 +277,10 @@ def start_oauth_flow(
     client_secret: str | None = None,
     method: str = "authorization_code",
     tenant: str | None = None,
+    enable_sending: bool = False,
 ) -> dict[str, Any]:
+    if enable_sending and (intent != "reauthorize" or principal.via != "session"):
+        raise ValueError("请登录后为已有微软账号启用发信")
     norm_provider = (provider or "").strip().lower()
     if norm_provider != "microsoft":
         raise ValueError(f"不支持的 OAuth 供应商: {provider}")
@@ -361,7 +364,11 @@ def start_oauth_flow(
     flow_id = secrets.token_urlsafe(24)
     now = time.time()
     sess_key = session_binding_key(principal)
+    from mail_core.accounts.submission import oauth_scope
+
     flow: dict[str, Any] = {
+        "enable_sending": enable_sending,
+        "requested_scope": oauth_scope(enable_sending),
         "flow_id": flow_id,
         "provider": norm_provider,
         "account_provider": "graph",
@@ -399,7 +406,7 @@ def start_oauth_flow(
             .rstrip(b"=")
             .decode("ascii")
         )
-        from mail_core.accounts.microsoft_oauth import MICROSOFT_SCOPE, authority
+        from mail_core.accounts.microsoft_oauth import authority
 
         params = {
             "response_type": "code",
@@ -409,7 +416,7 @@ def start_oauth_flow(
             "code_challenge": challenge,
             "code_challenge_method": "S256",
             "prompt": "select_account",
-            "scope": MICROSOFT_SCOPE,
+            "scope": flow["requested_scope"],
         }
         auth_uri = authority(str(effective_tenant)) + "/authorize"
         if target_email:
@@ -933,6 +940,9 @@ def consume_oauth_flow_for_reauthorize(
             validate_connection(account.email, account.provider, merged_config, merged)
             saved.clear()
             saved.update(merged)
+        from mail_core.accounts.submission import set_sender
+
+        set_sender(session, account, enabled=bool(flow.get("enable_sending")))
         flow["consumed"] = True
         flow["status"] = "consumed"
         flow.pop("staged_credentials", None)

@@ -1,3 +1,5 @@
+import type { MailItem } from '../api/queries'
+import type { Editor } from '../lib/composer'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { AccountIconMode } from './accountIcon'
@@ -13,6 +15,11 @@ export type ViewState =
   | { type: 'folder'; accountId: string; email: string; folderId: string; folderName: string; folderRole?: string }
 
 interface MailUiState {
+  hideCodes: boolean
+  linkedMail?: MailItem
+  composeSeed?: Editor
+  composePanel?: 'edit' | 'box' | 'drafts' | 'mini' | null
+  senderId?: string
   theme: 'dark' | 'light' | 'system'
   setTheme: (theme: 'dark' | 'light' | 'system') => void
   mailBodyDarkMode: 'smart' | 'original'
@@ -40,6 +47,7 @@ interface MailUiState {
   openSmartView: (filter: 'all' | 'unread' | 'flagged') => void
   selectedKey: string | null
   setSelectedKey: (key: string | null) => void
+  quickSender?: { query: string; scroll: number; filter: MailUiState["listFilter"]; newest: boolean }
   search: string
   setSearch: (q: string) => void
   listFilter: 'all' | 'unread' | 'flagged'
@@ -71,10 +79,12 @@ interface MailUiState {
 const navigationReset = () => ({
   selectedKey: null,
   selectedIds: [] as string[],
+  linkedMail: undefined,
   mobileView: 'list' as const,
   mobileSidebarOpen: false,
   settingsOpen: false,
   search: '',
+  quickSender: undefined,
   listFilter: 'all' as const,
 })
 
@@ -108,11 +118,12 @@ export const useMailStore = create<MailUiState>()(
       setView: (view) => set({ view, ...navigationReset() }),
       openSmartView: (filter) => set({ ...navigationReset(), view: { type: 'allInbox' }, listFilter: filter }),
       selectedKey: null,
-      setSelectedKey: (key) => set({ selectedKey: key }),
+      hideCodes: true,
+      setSelectedKey: (key) => set({ selectedKey: key, linkedMail: undefined }),
       search: '',
-      setSearch: (q) => set({ search: q }),
+      setSearch: (q) => set({ search: q, quickSender: undefined, selectedIds: [] }),
       listFilter: 'all',
-      setListFilter: (f) => set({ listFilter: f }),
+      setListFilter: (f) => set({ listFilter: f, selectedIds: [] }),
       sortNewest: true,
       toggleSort: () => set((s) => ({ sortNewest: !s.sortNewest })),
       sidebarSections: { allAccounts: true, accountList: true },
@@ -154,7 +165,9 @@ export const useMailStore = create<MailUiState>()(
           viewModeOverrides: { ...s.viewModeOverrides, [messageId]: mode },
         })),
     }),
-    { name: 'mail-ui-storage', partialize: (s) => ({
+    { name: 'mail-ui-storage',
+      merge: (saved, current) => ({ ...current, ...(saved as Partial<MailUiState>), hideCodes: true }),
+      partialize: (s) => ({
       theme: s.theme,
       mailBodyDarkMode: s.mailBodyDarkMode,
       sidebarWidth: s.sidebarWidth,

@@ -368,6 +368,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mail/attachments/{attachment_id}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Open Attachment */
+        get: operations["open_attachment_api_mail_attachments__attachment_id__open_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mail/attachments/{attachment_id}/preview": {
         parameters: {
             query?: never;
@@ -470,6 +487,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mail/messages/{message_id}/locate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Locate Message */
+        get: operations["locate_message_api_mail_messages__message_id__locate_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mail/messages/{message_id}/read": {
         parameters: {
             query?: never;
@@ -496,6 +530,23 @@ export interface paths {
         };
         /** Api Proxy Remote Image */
         get: operations["api_proxy_remote_image_api_mail_messages__message_id__remote_images_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/messages/{message_id}/source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Api Original Source */
+        get: operations["api_original_source_api_mail_messages__message_id__source_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -691,6 +742,178 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mail/verification-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verification Codes */
+        get: operations["verification_codes_api_mail_verification_codes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/outgoing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Messages */
+        get: operations["messages_api_outgoing_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/outgoing/original/{uid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Original */
+        get: operations["original_api_outgoing_original__uid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/outgoing/{uid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detail */
+        get: operations["detail_api_outgoing__uid__get"];
+        /** Save */
+        put: operations["save_api_outgoing__uid__put"];
+        post?: never;
+        /** Discard */
+        delete: operations["discard_api_outgoing__uid__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/outgoing/{uid}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enqueue */
+        post: operations["enqueue_api_outgoing__uid__send_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/outgoing/{uid}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo */
+        post: operations["undo_api_outgoing__uid__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/senders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Senders */
+        get: operations["senders_api_senders_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/senders/{account_id}/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Default Sender */
+        post: operations["default_sender_api_senders__account_id__default_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/senders/{account_id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Disable Sending */
+        post: operations["disable_sending_api_senders__account_id__disable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/senders/{account_id}/smtp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Configure Smtp */
+        post: operations["configure_smtp_api_senders__account_id__smtp_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings": {
         parameters: {
             query?: never;
@@ -702,6 +925,23 @@ export interface paths {
         get: operations["api_get_settings_api_settings_get"];
         /** Api Update Settings */
         put: operations["api_update_settings_api_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Api Storage Overview */
+        get: operations["api_storage_overview_api_settings_storage_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -937,6 +1177,15 @@ export interface components {
             /** Sync Enabled */
             sync_enabled?: boolean | null;
         };
+        /** AccountUsage */
+        AccountUsage: {
+            /** Attachments */
+            attachments: number;
+            /** Email */
+            email: string;
+            /** Total */
+            total: number;
+        };
         /** AccountsPage */
         AccountsPage: {
             /** Accounts */
@@ -967,6 +1216,65 @@ export interface components {
             /** Size */
             size: number | null;
         };
+        /** ConversationEntry */
+        ConversationEntry: {
+            /** Date */
+            date: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Sender */
+            sender: string;
+            /** Subject */
+            subject: string;
+            /** Text */
+            text: string | null;
+        };
+        /** DiskUsage */
+        DiskUsage: {
+            /** Free */
+            free: number;
+            /** Total */
+            total: number;
+            /** Used */
+            used: number;
+        };
+        /** Draft */
+        Draft: {
+            /**
+             * Bcc
+             * @default
+             */
+            bcc: string;
+            /**
+             * Cc
+             * @default
+             */
+            cc: string;
+            /** Files */
+            files?: components["schemas"]["File"][];
+            /** Parent */
+            parent?: string | null;
+            /** Sender Id */
+            sender_id?: string | null;
+            /**
+             * Subject
+             * @default
+             */
+            subject: string;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /**
+             * To
+             * @default
+             */
+            to: string;
+        };
         /**
          * ExchangeRedirectUrlRequest
          * @description p056: pasted Microsoft redirect URL exchanged for a Graph account.
@@ -980,6 +1288,25 @@ export interface components {
             redirect_uri?: string | null;
             /** Redirected Url */
             redirected_url: string;
+        };
+        /** File */
+        File: {
+            /** Data */
+            data?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Inline
+             * @default false
+             */
+            inline: boolean;
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
         };
         /** FlagBody */
         FlagBody: {
@@ -1192,6 +1519,7 @@ export interface components {
             to: string;
             /** To Addresses */
             to_addresses: components["schemas"]["MessageEmailAddressOut"][];
+            verification?: components["schemas"]["Verification"] | null;
         };
         /** MessageEmailAddressOut */
         MessageEmailAddressOut: {
@@ -1243,6 +1571,7 @@ export interface components {
             sort_time: string | null;
             /** Subject */
             subject: string;
+            verification?: components["schemas"]["Verification"] | null;
         };
         /** MutationOut */
         MutationOut: {
@@ -1364,6 +1693,11 @@ export interface components {
             client_type?: ("public" | "confidential") | null;
             /** Email Hint */
             email_hint?: string | null;
+            /**
+             * Enable Sending
+             * @default false
+             */
+            enable_sending: boolean;
             /** Group Id */
             group_id?: string | null;
             /**
@@ -1430,6 +1764,20 @@ export interface components {
              * @default true
              */
             ok: boolean;
+        };
+        /** OriginalDraft */
+        OriginalDraft: {
+            /** Changed Target */
+            changed_target: boolean;
+            draft: components["schemas"]["Draft"];
+            /** Missing */
+            missing: string[];
+            /** Sender */
+            sender: string;
+            /** Unreadable */
+            unreadable: boolean;
+            /** Warn Identity */
+            warn_identity: boolean;
         };
         /** PageOut */
         PageOut: {
@@ -1504,8 +1852,32 @@ export interface components {
              */
             success: boolean;
         };
+        /** SMTPSettings */
+        SMTPSettings: {
+            /** Host */
+            host: string;
+            /** Password */
+            password?: string | null;
+            /**
+             * Port
+             * @default 465
+             */
+            port: number;
+            /**
+             * Tls
+             * @default implicit
+             * @enum {string}
+             */
+            tls: "implicit" | "starttls";
+            /** Username */
+            username: string;
+        };
         /** SearchPageOut */
         SearchPageOut: {
+            /** Contexts */
+            contexts?: {
+                [key: string]: string;
+            };
             /** Items */
             items: components["schemas"]["MessageOut"][];
             /** Next Cursor */
@@ -1539,6 +1911,32 @@ export interface components {
              * Format: uuid
              */
             message_id: string;
+        };
+        /** SenderOut */
+        SenderOut: {
+            /** Available */
+            available: boolean;
+            /** Email */
+            email: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Host */
+            host: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Port */
+            port: number;
+            /** Provider */
+            provider: string;
+            /** Starttls */
+            starttls: boolean;
+            /** Username */
+            username: string;
         };
         /** SenderRemoteImageAllowOut */
         SenderRemoteImageAllowOut: {
@@ -1625,6 +2023,22 @@ export interface components {
             detail: string;
             /** Max */
             max: number;
+        };
+        /** StorageOverview */
+        StorageOverview: {
+            /** Accounts */
+            accounts: components["schemas"]["AccountUsage"][];
+            disk: components["schemas"]["DiskUsage"] | null;
+            /** Drafts */
+            drafts: number;
+            /** Logical */
+            logical: number;
+            /** Outbox */
+            outbox: number;
+            /** Saved */
+            saved: number;
+            /** Unique */
+            unique: number;
         };
         /** SyncBodyAcceptedOut */
         SyncBodyAcceptedOut: {
@@ -1769,6 +2183,15 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** Verification */
+        Verification: {
+            /** Codes */
+            codes?: string[];
+            /** Expires At */
+            expires_at?: string | null;
+            /** Recipient */
+            recipient?: string | null;
         };
     };
     responses: never;
@@ -2551,6 +2974,35 @@ export interface operations {
             };
         };
     };
+    open_attachment_api_mail_attachments__attachment_id__open_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attachment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     api_preview_inline_attachment_api_mail_attachments__attachment_id__preview_get: {
         parameters: {
             query: {
@@ -2787,6 +3239,37 @@ export interface operations {
             };
         };
     };
+    locate_message_api_mail_messages__message_id__locate_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     api_set_message_read_api_mail_messages__message_id__read_post: {
         parameters: {
             query?: never;
@@ -2905,6 +3388,37 @@ export interface operations {
             };
         };
     };
+    api_original_source_api_mail_messages__message_id__source_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     api_sync_message_body_api_mail_messages__message_id__sync_body_post: {
         parameters: {
             query?: never;
@@ -3006,6 +3520,7 @@ export interface operations {
         parameters: {
             query: {
                 q: string;
+                exact_sender?: boolean;
                 account_id?: string | null;
                 group_id?: string | null;
                 folder_id?: string | null;
@@ -3243,6 +3758,365 @@ export interface operations {
             };
         };
     };
+    verification_codes_api_mail_verification_codes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageOut"][];
+                };
+            };
+        };
+    };
+    messages_api_outgoing_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    original_api_outgoing_original__uid__get: {
+        parameters: {
+            query: {
+                action: "reply" | "all" | "forward" | "conversation";
+            };
+            header?: never;
+            path: {
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OriginalDraft"] | components["schemas"]["ConversationEntry"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    detail_api_outgoing__uid__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_api_outgoing__uid__put: {
+        parameters: {
+            query: {
+                revision: number;
+            };
+            header?: never;
+            path: {
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Draft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_api_outgoing__uid__delete: {
+        parameters: {
+            query: {
+                revision: number;
+            };
+            header?: never;
+            path: {
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enqueue_api_outgoing__uid__send_post: {
+        parameters: {
+            query: {
+                revision: number;
+            };
+            header?: never;
+            path: {
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_api_outgoing__uid__undo_post: {
+        parameters: {
+            query: {
+                revision: number;
+            };
+            header?: never;
+            path: {
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    senders_api_senders_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SenderOut"][];
+                };
+            };
+        };
+    };
+    default_sender_api_senders__account_id__default_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": boolean;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disable_sending_api_senders__account_id__disable_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": boolean;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    configure_smtp_api_senders__account_id__smtp_post: {
+        parameters: {
+            query?: {
+                test_only?: boolean;
+            };
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SMTPSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": boolean;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     api_get_settings_api_settings_get: {
         parameters: {
             query?: never;
@@ -3292,6 +4166,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_storage_overview_api_settings_storage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageOverview"];
                 };
             };
         };

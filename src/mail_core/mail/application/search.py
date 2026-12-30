@@ -1,7 +1,7 @@
 from __future__ import annotations
 import uuid
 from dataclasses import dataclass
-from sqlalchemy import select
+from sqlalchemy import select, case, func
 from sqlalchemy.orm import Session
 from mail_core.mail.application.queries import (
     MessageListItem,
@@ -10,7 +10,7 @@ from mail_core.mail.application.queries import (
     view_scope_folder_ids,
 )
 from mail_core.mail.domain.folder_views import is_view_folder
-from mail_core.mail.storage.models import Folder, active_folder_clause
+from mail_core.mail.storage.models import Folder, MessageSearch, active_folder_clause
 from mail_core.search.index import (
     encode_search_cursor,
     search_messages as _search_messages,
@@ -107,6 +107,7 @@ def search_messages_page(
     is_read: bool | None = None,
     is_flagged: bool | None = None,
     cursor: str | None = None,
+    exact_sender: bool = False,
     limit: int = 50,
     offset: int = 0,
 ) -> SearchPage:
@@ -117,6 +118,8 @@ def search_messages_page(
     extra_kwargs: dict = {}
     if hasattr(session, "execute"):
         extra_kwargs["return_extended"] = True
+    if exact_sender:
+        extra_kwargs["exact_sender"] = True
     if resolved_folder_ids is not None:
         extra_kwargs["folder_ids"] = resolved_folder_ids
     if is_read is not None:
@@ -162,3 +165,17 @@ def search_messages_page(
         next_cursor=next_cursor,
         unread_total=unread_total,
     )
+
+
+def match_contexts(session, ids, query):
+    if not ids:
+        return {}
+    options = []
+    for label, field in (("主题", MessageSearch.subject), ("发件人", MessageSearch.from_text),
+                         ("收件人", MessageSearch.to_text), ("正文", MessageSearch.body_text)):
+        pos = func.strpos(func.lower(field), func.lower(query))
+        excerpt = func.substr(field, func.greatest(1, pos - 12), 60 + len(query))
+        options.append((pos > 0, func.concat(label, " · ", excerpt)))
+    rows = session.execute(select(MessageSearch.message_id, case(*options))
+                           .where(MessageSearch.message_id.in_(ids)))
+    return {uid: value for uid, value in rows if value}

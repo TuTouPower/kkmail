@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MessageList from './MessageList'
+import MessageReader from './MessageReader'
 import { useMailStore } from '../store/mailStore'
 import { __resetCsrfForTests } from '../api/client'
 import * as queryApi from '../api/queries'
@@ -204,6 +205,46 @@ describe('<MessageList />', () => {
     await typeInto(container.querySelector('input[name=search]'), 'zz')
     await waitFor(() => expect(subjects(container)).toEqual(['Subject s']))
     expect(calls.some((u) => u.startsWith('/api/mail/search?q=zz'))).toBe(true)
+  })
+
+  it('keeps account and server order across conversation, search paging and return', async () => {
+    const previous = globalThis.fetch
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      if (url.startsWith('/api/mail/messages/p')) {
+        const id = url.split('/')[4]
+        return json(row(id, { is_read: true, body: 'test', body_type: 'text', attachments: [] }))
+      }
+      if (url.includes('/original/p1?action=conversation')) return json([
+        { id: 'p1', sender: 'p1@sender.test', subject: 'focus', text: 'first' },
+        { id: 'other', sender: 'related@sender.test', subject: 'related', text: 'second' },
+      ])
+      if (url.startsWith('/api/mail/search')) {
+        const next = url.includes('offset=1')
+        return json({ items: [row(next ? 'p2' : 'p1', { is_read: true, sort_time: next ? '2026-12-01T08:00:00Z' : '2026-01-01T08:00:00Z' })],
+          total: 2, offset: Number(next), next_offset: next ? null : 1 })
+      }
+      return previous(url, init)
+    })
+    const { container } = await render(<><MessageList /><MessageReader /></>)
+    await typeInto(container.querySelector('input[name=search]'), 'page-test')
+    await waitFor(() => expect(subjects(container)).toEqual(['Subject p1']))
+    await click(container.querySelector('article.message-row'))
+    const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label)!
+    await waitFor(() => expect(button('查看会话')).toBeTruthy())
+    await click(button('查看会话'))
+    await waitFor(() => expect(container.textContent).toContain('related@sender.test'))
+    const { act } = await import('react')
+    await act(async () => {
+      intersectionCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+    await waitFor(() => expect(subjects(container)).toEqual(['Subject p1', 'Subject p2']))
+    await click(button('单封模式'))
+    await click(container.querySelectorAll('article.message-row')[1])
+    await waitFor(() => expect(useMailStore.getState().selectedKey).toBe('p2'))
+    await click(container.querySelector('article.message-row'))
+    await waitFor(() => expect(useMailStore.getState().selectedKey).toBe('p1'))
+    expect(subjects(container)).toEqual(['Subject p1', 'Subject p2'])
+    expect(container.textContent).toContain('box@x.test')
   })
 
   it('keeps server search relevance order when later pages contain newer mail (AC-0001)', async () => {
@@ -1267,4 +1308,135 @@ it('t116 AC-003: renders concise 暂无账户 empty state when no accounts exist
   await waitFor(() => expect(container.querySelector('[data-ui="ML13"]')?.textContent).toBe('暂无账户'))
   expect(container.textContent).not.toContain('还没有账户')
   expect(container.textContent).not.toContain('在设置中添加账户后，这里会显示邮件。')
+})
+
+it('freezes selected rows across pagination and allows cancelling without mutation', async () => {
+  const { container } = await render(<MessageList />)
+  await typeInto(container.querySelector('input[name=search]'), 'page-test')
+  await waitFor(() => expect(subjects(container)).toEqual(['Subject p1']))
+  await click(container.querySelector('[title=选择当前列表全部邮件]'))
+  for (const title of ['设为已读','设为未读','标星','取消标星']) expect(container.querySelector('[aria-label=' + title + ']')).toBeTruthy()
+  const { act } = await import('react')
+  await act(async () => { intersectionCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver) })
+  await waitFor(() => expect(subjects(container)).toHaveLength(2))
+  expect(useMailStore.getState().selectedIds).toEqual(['p1'])
+  await click(container.querySelector('[title=取消选择]'))
+  expect(useMailStore.getState().selectedIds).toEqual([])
+  expect(calls.some(u => /\/(read|flag|trash)$/.test(u))).toBe(false)
+})
+
+it('keeps only failed targets selected for retry across accounts', async () => {
+  const original = globalThis.fetch
+  const posted: string[] = []
+  let done = false
+  vi.stubGlobal('fetch', (u: string, init: RequestInit) => {
+    if (u.startsWith('/api/mail/inbox')) return json({ items: [row('a',{is_flagged:done}),row('b',{account_id:'acc-2', account_email:'second@x.test'})] })
+    if (u === '/api/auth/me') return json({csrf_token:'tok'})
+    if (u.endsWith('/flag')) {
+      posted.push(u)
+      if (u.includes('/b/')) return json({detail:'failed'}, 409)
+      done = true
+      return json({id:'a',success:true,is_flagged:true})
+    }
+    return original(u, init)
+  })
+  const { container } = await render(<MessageList />)
+  await waitFor(() => expect(subjects(container)).toHaveLength(2))
+  await click(container.querySelector('[title=选择当前列表全部邮件]'))
+  await click(container.querySelector('[aria-label=标星]'))
+  await waitFor(() => expect(useMailStore.getState().selectedIds).toEqual(['b']))
+  expect(posted.sort()).toEqual(['/api/mail/messages/a/flag','/api/mail/messages/b/flag'])
+  expect(container.querySelector('[role=alert]')?.textContent).toContain('Subject b')
+})
+
+it.each([
+  ['设为已读', 'read', true],
+  ['设为未读', 'read', false],
+  ['标星', 'flag', true],
+  ['取消标星', 'flag', false],
+] as const)('applies %s to checked messages only, even across accounts', async (title, path, value) => {
+  const original = globalThis.fetch
+  const field = path === 'read' ? 'is_read' : 'is_flagged'
+  const items = [row('one', { [field]: !value }), row('two', { [field]: !value, account_id: 'acc-2' }), row('skip')]
+  const posts: string[] = []
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+    if (url.startsWith('/api/mail/inbox')) return json({ items })
+    if (url === '/api/auth/me') return json({csrf_token:'tok'})
+    if (url.endsWith('/' + path)) {
+      const id = url.split('/')[4]
+      const changes = JSON.parse(String(init.body))
+      if (changes[field] !== value) return json({detail:'unexpected state'},400)
+      Object.assign(items.find(m => m.id === id)!, changes)
+      posts.push(id)
+      return json({id,success:true,...changes})
+    }
+    return original(url, init)
+  })
+  const { container } = await render(<MessageList />)
+  await waitFor(() => expect(subjects(container)).toHaveLength(3))
+  for (const id of ['one','two']) await click(container.querySelector('[aria-label="选择邮件：Subject ' + id + '"]'))
+  await click(container.querySelector('[aria-label="' + title + '"]'))
+  await waitFor(() => expect(useMailStore.getState().selectedIds).toHaveLength(0))
+  expect(posts.sort()).toEqual(['one','two'])
+})
+
+it('retains the original last selected row after a new arrival replaces it', async () => {
+  const original = globalThis.fetch
+  const posted: string[] = []
+  let incoming = false
+  vi.stubGlobal('fetch', (u: string, init: RequestInit) => {
+    if (u.startsWith('/api/mail/inbox')) return json({ items: [row('a'), row(incoming ? 'new' : 'b')] })
+    if (u === '/api/auth/me') return json({csrf_token:'tok'})
+    if (u.endsWith('/flag')) { posted.push(u); return json({success:true}) }
+    return original(u, init)
+  })
+  const { container } = await render(<MessageList />)
+  await waitFor(() => expect(subjects(container)).toHaveLength(2))
+  await click(container.querySelector('[title=选择当前列表全部邮件]'))
+  incoming = true
+  const { act } = await import('react')
+  await act(async () => { await queryApi.invalidateMailListQueries() })
+  await waitFor(() => expect(subjects(container)).toContain('Subject new'))
+  await click(container.querySelector('[aria-label=标星]'))
+  await waitFor(() => expect(posted.sort()).toEqual(['/api/mail/messages/a/flag','/api/mail/messages/b/flag']))
+})
+
+it('clears swipe on virtual scroll, targets the new row and reports rejected actions', async () => {
+  const { act } = await import('react')
+  const old = innerWidth
+  const original = globalThis.fetch
+  const writes: string[] = []
+  vi.stubGlobal('innerWidth',360)
+  vi.stubGlobal('fetch',(url:string,init:RequestInit) => {
+    if (url.startsWith('/api/mail/inbox')) return json({items:Array.from({length:200},(_,i)=>row('m'+i))})
+    if (url === '/api/auth/me') return json({csrf_token:'tok'})
+    if (url.endsWith('/read')) { writes.push(url); return json({detail:'offline'},409) }
+    return original(url,init)
+  })
+  const { container } = await render(<MessageList />)
+  await waitFor(() => expect(subjects(container)[0]).toBe('Subject m0'))
+  const swipe = async () => {
+    const el = container.querySelector('article')!
+    await act(async () => {
+      for (const [type,x] of [['touchstart',0],['touchend',120]] as const) {
+        const points = [{clientX:x,clientY:50}]
+        el.dispatchEvent(Object.assign(new Event(type,{bubbles:true}),{touches:points,changedTouches:points}))
+      }
+    })
+  }
+  await swipe()
+  expect(container.querySelector('.message-row-slot > button')).toBeTruthy()
+  const list = container.querySelector('.message-list')!
+  list.scrollTop = 4000
+  await act(async () => { list.dispatchEvent(new Event('scroll',{bubbles:true})) })
+  await waitFor(() => expect(subjects(container)[0]).toBe('Subject m32'))
+  expect(container.querySelector('.message-row-slot > button')).toBeNull()
+  await swipe()
+  await click(container.querySelector('.message-row-slot > button'))
+  await waitFor(() => expect(container.textContent).toContain('标记失败'))
+  expect(writes).toEqual(['/api/mail/messages/m32/read'])
+  await click(container.querySelector('.message-check'))
+  await swipe()
+  expect(container.querySelector('.message-row-slot > button')).toBeNull()
+  vi.stubGlobal('innerWidth',old)
 })
