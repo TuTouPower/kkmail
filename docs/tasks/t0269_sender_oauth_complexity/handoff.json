@@ -1,0 +1,18 @@
+{
+  "tid": "t0269",
+  "attempt": 1,
+  "execution_id": "2bac3e9f90f140d184df95d4920bbfe8",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0269_sender_oauth_complexity",
+  "base_sha": "a392fc05b1e51f07900d43ef798aea52ed3a7557",
+  "spec_source_sha": "a392fc05b1e51f07900d43ef798aea52ed3a7557",
+  "tests": "`scripts/run-mail-core-tests.sh run -k \"microsoft_oauth or provider_account or oauth_transport or account_credentials\"` 83 passed；`-k \"accounts_api or test_t0250\"` 19 passed；`-k sender` 6 passed；前端 `vitest run settings_account_form.countdown/settings_account_alias/settings_redesign/SettingsModal` 51 passed；`tsc -b` 与 `npm run lint` 通过",
+  "blackbox": "真实 FastAPI + Worker + PostgreSQL + 生产 SPA 全栈 E2E 16 passed（证据 `.scratch/e2e_t0269/full_stack.log`）；快速 E2E `provider_account_forms.spec.ts` 1 passed、2 failed（Client ID 标签不可见），主仓基线同命令同签名失败，非本次引入",
+  "review": "full 双轴 Round 1 均 PASS（code 0 finding；test 2 条 minor：f0001 补跑两份账号表单测试 36 passed 留证，f0002 基线失败遗留 t0273）；`review-status` overall=PASS，next_action=finalize",
+  "review_scope": "7e1ee516c046936e",
+  "follow_up_tasks": [
+    "t0273"
+  ],
+  "findings": []
+}

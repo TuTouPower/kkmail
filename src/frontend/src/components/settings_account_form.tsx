@@ -18,6 +18,38 @@ export function DeviceCodeCountdown({ expiresAt }: { expiresAt: number }) {
   }, [])
   return <RollingNumber value={Math.max(0, Math.ceil(expiresAt - now / 1000))} />
 }
+type OauthCredentialKey = 'client_id' | 'refresh_token' | 'client_secret'
+const OAUTH_CREDENTIAL_KEYS: OauthCredentialKey[] = ['client_id', 'refresh_token', 'client_secret']
+function OauthCredentialFields({ provider, oauthMethod, oauth, hasAccount, oauthAuthorized, clientType, onChange }: {
+  provider: string
+  oauthMethod: 'authorization_code' | 'device_code'
+  oauth: Record<OauthCredentialKey, string>
+  hasAccount: boolean
+  oauthAuthorized: boolean
+  clientType: string
+  onChange: (key: OauthCredentialKey, value: string) => void
+}) {
+  return <>{OAUTH_CREDENTIAL_KEYS.filter(key => !(provider === 'graph' && oauthMethod === 'device_code') || key === 'client_id').map(key => <label className="settings-field" key={key} htmlFor={`account-${key.replaceAll('_', '-')}`}><span>{key === 'client_id' ? 'Client ID' : key === 'refresh_token' ? 'Refresh Token' : 'Client Secret'}</span><input id={`account-${key.replaceAll('_', '-')}`} type={key === 'client_id' ? 'text' : 'password'} autoComplete="off" value={oauth[key]} required={!hasAccount && !oauthAuthorized && (key !== 'client_secret' || clientType === 'confidential')} onChange={event => onChange(key, event.target.value)} placeholder={hasAccount ? '留空保持不变' : key === 'client_secret' ? '公共客户端通常不需要；机密客户端填写 secret value' : ''} /></label>)}</>
+}
+function AccountAliasSection({ aliases, aliasBusy, aliasError, aliasInput, onInputChange, onAdd, onRemove }: {
+  aliases: string[]
+  aliasBusy: boolean
+  aliasError: string
+  aliasInput: string
+  onInputChange: (value: string) => void
+  onAdd: () => void
+  onRemove: (alias: string) => void
+}) {
+  return <div className="settings-field">
+    <span>收件别名</span>
+    {aliases.length > 0 ? <ul className="settings-alias-list">{aliases.map(alias => <li key={alias}><span>{alias}</span><button type="button" className="settings-button" aria-label={`删除别名 ${alias}`} disabled={aliasBusy} onClick={() => onRemove(alias)}>删除</button></li>)}</ul> : <p className="settings-notice">暂无别名；同步收到投递到其他地址的邮件后会自动发现。</p>}
+    <div className="settings-dialog-actions">
+      <label className="settings-field" htmlFor="account-alias-input"><span>新增别名</span><input id="account-alias-input" value={aliasInput} onChange={event => onInputChange(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); onAdd() } }} placeholder="name@example.com" maxLength={320} /></label>
+      <button type="button" className="settings-button" disabled={aliasBusy} onClick={onAdd}>新增别名</button>
+    </div>
+    {aliasError && <p className="settings-feedback is-error" role="alert">{aliasError}</p>}
+  </div>
+}
 export default function AccountDialog({ account, groups, groupsAvailable, onClose, onSaved }: {
   account?: AccountSummary
   groups: GroupItem[]
@@ -330,6 +362,7 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
     }
   }
   const oauthAuthorized = provider !== 'imap' && oauthFlow?.status === 'authorized'
+  const handleOauthFieldChange = (key: OauthCredentialKey, value: string) => { if (key !== 'refresh_token') clearActiveFlow(true); if (key === 'client_secret' && value) setClearClientSecret(false); setOauth(old => ({ ...old, [key]: value })) }
   const showMicrosoftSimplified = !account && vendor === 'microsoft' && provider === 'graph' && !oauthFlow
   const displayedRedirectUri = oauthFlow?.redirect_uri || oauthMeta?.redirect_uri || oauthMeta?.callback_path || `/api/accounts/oauth/callback/${oauthProvider}`
   const isGoogleImap = vendor === 'google' && provider === 'imap'
@@ -483,7 +516,7 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
             {oauthFlow?.status === 'pending' && <p className="settings-notice" role="status">正在等待 {oauthLabel} 授权完成…在浏览器完成同意后将自动同步状态。</p>}
             {oauthFlow?.status === 'authorized' && <p className="settings-feedback" role="status">已完成 {oauthLabel} 授权：{oauthFlow.verified_email}。请点击下方「{account ? '保存修改' : '添加'}」完成确认保存。</p>}
           </>}
-          {(['client_id', 'refresh_token', 'client_secret'] as const).filter(key => !(provider === 'graph' && oauthMethod === 'device_code') || key === 'client_id').map(key => <label className="settings-field" key={key} htmlFor={`account-${key.replaceAll('_', '-')}`}><span>{key === 'client_id' ? 'Client ID' : key === 'refresh_token' ? 'Refresh Token' : 'Client Secret'}</span><input id={`account-${key.replaceAll('_', '-')}`} type={key === 'client_id' ? 'text' : 'password'} autoComplete="off" value={oauth[key]} required={!account && !oauthAuthorized && (key !== 'client_secret' || clientType === 'confidential')} onChange={event => { if (key !== 'refresh_token') clearActiveFlow(true); if (key === 'client_secret' && event.target.value) setClearClientSecret(false); setOauth(old => ({ ...old, [key]: event.target.value })) }} placeholder={account ? '留空保持不变' : key === 'client_secret' ? '公共客户端通常不需要；机密客户端填写 secret value' : ''} /></label>)}
+          <OauthCredentialFields provider={provider} oauthMethod={oauthMethod} oauth={oauth} hasAccount={Boolean(account)} oauthAuthorized={oauthAuthorized} clientType={clientType} onChange={handleOauthFieldChange} />
           {account && <label className="settings-checkbox" htmlFor="account-clear-client-secret"><input id="account-clear-client-secret" type="checkbox" checked={clearClientSecret} disabled={!!oauthFlow} onChange={event => setClearClientSecret(event.target.checked)} />清除已保存的 Client Secret</label>}
           {clearClientSecret && clientType === 'confidential' && <p className="settings-notice">机密客户端必须保留 Client Secret；清除前请切换为公共客户端。</p>}
           <details className="settings-advanced"><summary>高级 OAuth 配置</summary>
@@ -494,15 +527,7 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
         </SmoothHeight>
       </fieldset>
       {account && (account.provider === 'imap' || account.provider === 'graph') && <SenderSettings key={account.id} id={account.id} graph={account.provider === 'graph'} requestSend={requestSend} onRequest={value => { clearActiveFlow(true); setRequestSend(value) }} />}
-      {account && <div className="settings-field">
-        <span>收件别名</span>
-        {aliases.length > 0 ? <ul className="settings-alias-list">{aliases.map(alias => <li key={alias}><span>{alias}</span><button type="button" className="settings-button" aria-label={`删除别名 ${alias}`} disabled={aliasBusy} onClick={() => void removeAlias(alias)}>删除</button></li>)}</ul> : <p className="settings-notice">暂无别名；同步收到投递到其他地址的邮件后会自动发现。</p>}
-        <div className="settings-dialog-actions">
-          <label className="settings-field" htmlFor="account-alias-input"><span>新增别名</span><input id="account-alias-input" value={aliasInput} onChange={event => setAliasInput(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void addAlias() } }} placeholder="name@example.com" maxLength={320} /></label>
-          <button type="button" className="settings-button" disabled={aliasBusy} onClick={() => void addAlias()}>新增别名</button>
-        </div>
-        {aliasError && <p className="settings-feedback is-error" role="alert">{aliasError}</p>}
-      </div>}
+      {account && <AccountAliasSection aliases={aliases} aliasBusy={aliasBusy} aliasError={aliasError} aliasInput={aliasInput} onInputChange={setAliasInput} onAdd={() => void addAlias()} onRemove={alias => void removeAlias(alias)} />}
       <CollapseDisclosure open={Boolean(status)}>
         {status && <div className="settings-feedback is-error" role="alert">{status}</div>}
       </CollapseDisclosure>

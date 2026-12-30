@@ -137,6 +137,46 @@ def list_accounts(
     return (list(session.scalars(stmt).all()), int(total))
 
 
+def _apply_account_credential_changes(
+    session: Session,
+    acc: Account,
+    effective_config: dict,
+    *,
+    credentials: dict | None,
+    clear_credentials: list[str] | None,
+    auth_config_changed: bool,
+) -> None:
+    from mail_core.accounts.connection import merge_credentials, validate_connection
+    from mail_core.security.credentials import credential_edit
+
+    ref = acc.credential_ref or f"account:{acc.id}"
+    with credential_edit(get_credential_store(), ref, session=session) as saved:
+        merged_credentials = merge_credentials(
+            acc.provider,
+            saved,
+            credentials or {},
+            clear_fields=set(clear_credentials or ()),
+        )
+        validate_connection(
+            acc.email, acc.provider, effective_config, merged_credentials
+        )
+        if auth_config_changed:
+            merged_credentials.pop("access_token", None)
+            merged_credentials.pop("expires_at", None)
+        saved.clear()
+        saved.update(merged_credentials)
+    acc.credential_ref = ref
+    if acc.provider == "graph":
+        # Manually replaced credentials have not gone through sender identity checks.
+        from mail_core.accounts.submission import set_sender
+
+        set_sender(session, acc, enabled=False)
+    if credentials and acc.credential_state == CredentialState.INVALID.value:
+        from mail_core.accounts.health import reset_credential
+
+        reset_credential(session, acc.id)
+
+
 def update_account(
     session: Session,
     account_id: uuid.UUID,
@@ -155,13 +195,11 @@ def update_account(
     if acc is None:
         raise LookupError("account not found")
     from mail_core.accounts.connection import (
-        merge_credentials,
         normalize_account_config,
         validate_connection,
         validate_outbound_proxy_config,
     )
     from mail_core.providers.host_security import reject_microsoft_imap
-    from mail_core.security.credentials import credential_edit
 
     effective_config = normalize_account_config(
         {**(acc.config or {}), **(config_patch or {})}
@@ -182,32 +220,14 @@ def update_account(
         )
     )
     if credentials or clear_credentials or auth_config_changed:
-        ref = acc.credential_ref or f"account:{acc.id}"
-        with credential_edit(get_credential_store(), ref, session=session) as saved:
-            merged_credentials = merge_credentials(
-                acc.provider,
-                saved,
-                credentials or {},
-                clear_fields=set(clear_credentials or ()),
-            )
-            validate_connection(
-                acc.email, acc.provider, effective_config, merged_credentials
-            )
-            if auth_config_changed:
-                merged_credentials.pop("access_token", None)
-                merged_credentials.pop("expires_at", None)
-            saved.clear()
-            saved.update(merged_credentials)
-        acc.credential_ref = ref
-        if acc.provider == "graph":
-            # Manually replaced credentials have not gone through sender identity checks.
-            from mail_core.accounts.submission import set_sender
-
-            set_sender(session, acc, enabled=False)
-        if credentials and acc.credential_state == CredentialState.INVALID.value:
-            from mail_core.accounts.health import reset_credential
-
-            reset_credential(session, acc.id)
+        _apply_account_credential_changes(
+            session,
+            acc,
+            effective_config,
+            credentials=credentials,
+            clear_credentials=clear_credentials,
+            auth_config_changed=auth_config_changed,
+        )
     if display_name is not None:
         acc.display_name = display_name
     if group_id is not ...:

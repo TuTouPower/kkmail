@@ -264,21 +264,13 @@ def _email_exists(email: str) -> bool:
         )
 
 
-def start_oauth_flow(
+def _validate_oauth_start_request(
     principal: AuthPrincipal,
-    *,
-    provider: str = "microsoft",
-    intent: str = "create",
-    account_id: uuid.UUID | None = None,
-    email_hint: str | None = None,
-    group_id: uuid.UUID | None = None,
-    client_type: str | None = None,
-    client_id: str | None = None,
-    client_secret: str | None = None,
-    method: str = "authorization_code",
-    tenant: str | None = None,
-    enable_sending: bool = False,
-) -> dict[str, Any]:
+    provider: str,
+    intent: str,
+    method: str,
+    enable_sending: bool,
+) -> str:
     if enable_sending and (intent != "reauthorize" or principal.via != "session"):
         raise ValueError("请登录后为已有微软账号启用发信")
     norm_provider = (provider or "").strip().lower()
@@ -288,12 +280,20 @@ def start_oauth_flow(
         raise ValueError("无效的 OAuth 授权用途")
     if method not in ("authorization_code", "device_code"):
         raise ValueError("当前供应商不支持此登录方式")
-    device = method == "device_code"
-    meta = get_oauth_metadata(norm_provider)
-    saved_config: dict[str, Any] = {}
-    saved_creds: dict[str, Any] = {}
+    return norm_provider
+
+
+def _resolve_oauth_target(
+    intent: str,
+    norm_provider: str,
+    account_id: uuid.UUID | None,
+    email_hint: str | None,
+    group_id: uuid.UUID | None,
+) -> tuple[str | None, str | None, dict[str, Any], dict[str, Any]]:
     target_email = (email_hint or "").strip().lower() or None
     effective_group_id = str(group_id) if group_id else None
+    saved_config: dict[str, Any] = {}
+    saved_creds: dict[str, Any] = {}
     if intent == "reauthorize":
         if account_id is None:
             raise ValueError("重新授权必须指定目标账户 ID")
@@ -303,6 +303,18 @@ def start_oauth_flow(
         effective_group_id = effective_group_id or existing_group
     elif account_id is not None:
         raise ValueError("新增账户流程不能指定已有账户 ID")
+    return target_email, effective_group_id, saved_config, saved_creds
+
+
+def _resolve_oauth_client(
+    device: bool,
+    client_type: str | None,
+    client_id: str | None,
+    client_secret: str | None,
+    meta: dict[str, Any],
+    saved_config: dict[str, Any],
+    saved_creds: dict[str, Any],
+) -> tuple[str, str, str]:
     effective_client_type = (
         "public"
         if device
@@ -352,6 +364,72 @@ def start_oauth_flow(
         raise ValueError(
             f"缺少 OAuth 配置项：{'、'.join(missing)}。请补齐配置或打开凭据帮助查看步骤。"
         )
+    return effective_client_type, cid, csecret
+
+
+def _begin_oauth_authorization(
+    flow: dict[str, Any],
+    device: bool,
+    effective_tenant: str,
+    target_email: str | None,
+) -> str:
+    if device:
+        from mail_core.accounts.device_oauth import begin_device_authorization
+
+        begin_device_authorization(flow)
+        return str(flow["verification_uri"])
+    state = secrets.token_urlsafe(32)
+    verifier = secrets.token_urlsafe(48)
+    flow.update(state=state, code_verifier=verifier)
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
+        .rstrip(b"=")
+        .decode("ascii")
+    )
+    from mail_core.accounts.microsoft_oauth import authority
+
+    params = {
+        "response_type": "code",
+        "client_id": flow["client_id"],
+        "redirect_uri": flow["redirect_uri"],
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "prompt": "select_account",
+        "scope": flow["requested_scope"],
+    }
+    auth_uri = authority(str(effective_tenant)) + "/authorize"
+    if target_email:
+        params["login_hint"] = target_email
+    return f"{auth_uri}?{urlencode(params)}"
+
+
+def start_oauth_flow(
+    principal: AuthPrincipal,
+    *,
+    provider: str = "microsoft",
+    intent: str = "create",
+    account_id: uuid.UUID | None = None,
+    email_hint: str | None = None,
+    group_id: uuid.UUID | None = None,
+    client_type: str | None = None,
+    client_id: str | None = None,
+    client_secret: str | None = None,
+    method: str = "authorization_code",
+    tenant: str | None = None,
+    enable_sending: bool = False,
+) -> dict[str, Any]:
+    norm_provider = _validate_oauth_start_request(
+        principal, provider, intent, method, enable_sending
+    )
+    device = method == "device_code"
+    meta = get_oauth_metadata(norm_provider)
+    target_email, effective_group_id, saved_config, saved_creds = _resolve_oauth_target(
+        intent, norm_provider, account_id, email_hint, group_id
+    )
+    effective_client_type, cid, csecret = _resolve_oauth_client(
+        device, client_type, client_id, client_secret, meta, saved_config, saved_creds
+    )
     from mail_core.accounts.microsoft_oauth import resolve_tenant
 
     effective_tenant = resolve_tenant(tenant, saved_config, saved_creds)
@@ -392,36 +470,7 @@ def start_oauth_flow(
         "created_at": now,
         "expires_at": now + FLOW_TTL_SECONDS,
     }
-    if device:
-        from mail_core.accounts.device_oauth import begin_device_authorization
-
-        begin_device_authorization(flow)
-        auth_url = str(flow["verification_uri"])
-    else:
-        state = secrets.token_urlsafe(32)
-        verifier = secrets.token_urlsafe(48)
-        flow.update(state=state, code_verifier=verifier)
-        challenge = (
-            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
-            .rstrip(b"=")
-            .decode("ascii")
-        )
-        from mail_core.accounts.microsoft_oauth import authority
-
-        params = {
-            "response_type": "code",
-            "client_id": cid,
-            "redirect_uri": flow["redirect_uri"],
-            "state": state,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-            "prompt": "select_account",
-            "scope": flow["requested_scope"],
-        }
-        auth_uri = authority(str(effective_tenant)) + "/authorize"
-        if target_email:
-            params["login_hint"] = target_email
-        auth_url = f"{auth_uri}?{urlencode(params)}"
+    auth_url = _begin_oauth_authorization(flow, device, effective_tenant, target_email)
     store = _flow_store()
     save_json_secret(store, f"oauth_flow:{flow_id}", flow)
     if not device:
