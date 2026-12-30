@@ -1,0 +1,11 @@
+{
+  "tid": "t0272",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "b3f83868188b1b183b165480c65f1b5544dd00d9",
+  "tests": "`npx vitest run swipe_row/MessageReader/MessageList/message_tools` 128 passed（修复后含恢复的原滑动用例共 62 passed 子集复跑通过）；`npx tsc -b`、`npm run lint`、`npm run build` 全通过；`git diff --check` 通过",
+  "blackbox": "真实 FastAPI + Worker + PostgreSQL + 生产 SPA 全栈 E2E（`scripts/run_full_stack_e2e.py`）16 passed，含「复制邮件链接、隔离原文、浏览器预览及另一设备登录后直达」；快速 stubApi E2E 33 passed（含 360px 阅读器几何门禁）；证据 `.scratch/e2e_t0272/full_stack.log`",
+  "review": "无（delivery_mode=direct，跳过独立审阅）",
+  "follow_up_tasks": [],
+  "findings": []
+}

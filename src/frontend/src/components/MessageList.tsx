@@ -626,7 +626,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
                 tabIndex={0}
                 aria-label={`邮件：${subject || '（无主题）'}，来自 ${displayName(m.from)}`}
                 className={`message-row apple-card ${selectedKey === key ? 'selected' : ''} ${m.is_read === false ? 'unread' : ''} ${checked ? 'checked' : ''}`}
-                style={{ height: MESSAGE_ROW_HEIGHT, width: !wide && !selecting && swipe.slice(1) === key ? 'calc(100% - 78px)' : '100%', flex: "none" }}
+                style={{ height: MESSAGE_ROW_HEIGHT, width: '100%', flex: "none" }}
                 onPointerEnter={() => prefetchMessageDetail(m.id)}
                 onClick={() => openMessage(m)}
                 onContextMenu={(e) => {

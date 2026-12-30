@@ -170,6 +170,9 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
   const syncingBody = currentBodySync?.syncing ?? false
   const syncQueued = currentBodySync?.queued ?? false
   const syncError = currentBodySync?.error ?? null
+  const bodySyncView = { pending: isPendingArchive, processing: archiveProcessing, paused: archivePaused, failed: archiveHasError, queued: syncQueued || archiveState === 'archive_pending', syncing: syncingBody, error: syncError, }
+  const sourceSyncing = syncingBody || syncQueued || archiveProcessing || isPendingArchive
+  const canAutoSyncBody = Boolean(bodySyncView.pending && !detailQuery.isLoading && !bodySyncView.syncing && !syncQueued && !bodySyncView.error && !bodySyncView.failed && !bodySyncView.paused && selected?.id)
   const handleSyncBody = useCallback(async () => { if (!selected?.id || syncingBody) return
     const targetMsgId = selected.id
     const generation = ++bodySyncGenerationRef.current
@@ -208,9 +211,9 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
       if (current && current.status !== 'idle') return prev
       return { ...prev, [messageId]: { messageId, status: 'done', translatedBody: cached.translatedBody, targetLang: cached.targetLang, engine: cached.engine, error: null, notConfigured: false, progress: null, fingerprint: translationFingerprint, }, } }) }, [selected?.id, translationFingerprint])
   // oxlint-enable react/set-state-in-effect
-  useEffect(() => { if (isPendingArchive && !detailQuery.isLoading && !syncingBody && !syncQueued && !syncError && !archiveHasError && !archivePaused && selected?.id) {
+  useEffect(() => { if (canAutoSyncBody && selected?.id) {
       if (autoSyncedMsgIdRef.current !== selected.id) { autoSyncedMsgIdRef.current = selected.id
-        void handleSyncBody() } } }, [isPendingArchive, detailQuery.isLoading, syncingBody, syncQueued, syncError, archiveHasError, archivePaused, handleSyncBody, selected?.id])
+        void handleSyncBody() } } }, [canAutoSyncBody, handleSyncBody, selected?.id])
   const preparedMailHtml = useMemo(() => (displayBody && html ? prepareMailHtml(displayBody, detail?.attachments, detail?.remote_images, detail?.color_scheme_hint) : null),
     [displayBody, html, detail?.attachments, detail?.remote_images, detail?.color_scheme_hint],)
   const mailThemeClass = html ? preparedMailHtml?.classification ?? 'plain' : 'plain'
@@ -355,7 +358,7 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
             </div>)}
           {hasCc && detail && (
             <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 16, overflowWrap: 'anywhere' }}>抄送：<RecipientList raw={detail.cc} addresses={detail.ccAddresses} /></div>)}
-          <MessageTools key={"source-" + selected.id} id={selected.id} syncing={syncingBody || syncQueued || archiveProcessing || isPendingArchive} />
+          <MessageTools key={"source-" + selected.id} id={selected.id} syncing={sourceSyncing} />
           <CodeButtons key={selected.id} codes={detail ? detail.codes : selected.codes} />
           {detail && !isPendingArchive && <Correspondence id={selected.id} key={selected.id} />}
           {actionStatus && <div role="status" style={{ color: 'var(--red)', fontSize: 12, marginBottom: 8 }}>{actionStatus}</div>}
@@ -371,27 +374,27 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
                   <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)', overflowWrap: 'anywhere' }}>{detail.parse_error}</p>
                 </div>)}
               {!body && !detail?.parse_error && detail?.is_archived === false ? (<div className="empty-body-placeholder" style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--muted)', background: 'var(--surface-2)', borderRadius: 8, fontSize: 13, }} >
-              {syncingBody ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+              {bodySyncView.syncing ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
                   <RefreshCw size={18} className="spin" style={{ color: 'var(--primary)' }} />
                   <p style={{ margin: 0, fontWeight: 600, color: 'var(--text)' }}>正在提交正文同步任务…</p>
-                </div>) : syncError ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
-                  <p style={{ margin: 0, fontWeight: 600, color: 'var(--red)' }}>{syncError}</p>
+                </div>) : bodySyncView.error ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                  <p style={{ margin: 0, fontWeight: 600, color: 'var(--red)' }}>{bodySyncView.error}</p>
                   <button type="button" onClick={handleSyncBody} style={{ marginTop: 4, padding: '4px 12px', borderRadius: 6, border: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--text)', cursor: 'pointer', fontSize: 12, }} >
                     立即重试同步
                   </button>
-                </div>) : archiveHasError ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                </div>) : bodySyncView.failed ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
                   <p role="alert" style={{ margin: 0, fontWeight: 600, color: 'var(--red)' }}>正文同步失败</p>
                   <button type="button" onClick={handleSyncBody} style={{ marginTop: 4, padding: '4px 12px', borderRadius: 6, border: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--text)', cursor: 'pointer', fontSize: 12, }} >
                     立即重试同步
                   </button>
-                </div>) : archivePaused ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                </div>) : bodySyncView.paused ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
                   <p style={{ margin: 0, fontWeight: 600 }}>正文同步因存储配额暂停</p>
-                </div>) : syncQueued || archiveProcessing || archiveState === 'archive_pending' ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+                </div>) : bodySyncView.queued || bodySyncView.processing ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
                   <RefreshCw size={18} className="spin" style={{ color: 'var(--primary)' }} />
                   <p style={{ margin: 0, fontWeight: 600, color: 'var(--text)' }}>
-                    {archiveProcessing ? '后台正在同步邮件正文…' : '正文同步任务已排队'}
+                    {bodySyncView.processing ? '后台正在同步邮件正文…' : '正文同步任务已排队'}
                   </p>
-                </div>) : isPendingArchive ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                </div>) : bodySyncView.pending ? (<div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
                   <p style={{ margin: 0, fontWeight: 600 }}>邮件正文尚未完成同步</p>
                   <button type="button" onClick={handleSyncBody} style={{ padding: '4px 12px', borderRadius: 6, border: '1px solid var(--line)', background: 'var(--surface)', color: 'var(--text)', cursor: 'pointer', fontSize: 12, }} >
                     立即拉取正文

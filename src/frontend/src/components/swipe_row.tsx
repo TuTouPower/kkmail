@@ -37,7 +37,9 @@ export function SwipeRow({ id, active, setActive, disabled, height, read, toggle
       setActive(side && side !== next ? '' : next + id)
     }}>
     {side === '+' && action}
-    {children}
+    <div style={{ flex: side ? '0 0 auto' : '1 1 auto', minWidth: 0, width: side ? 'calc(100% - 78px)' : '100%' }}>
+      {children}
+    </div>
     {side === '-' && action}
   </div>
 }

@@ -4,8 +4,8 @@ slug: "reader_action_simplification"
 title: "集中阅读器原文状态与滑动布局判断"
 kind: "entry"
 created_at: "2026-12-30T13:59:56+08:00"
-status: "draft"
-delivery_mode: ""
+status: "done"
+delivery_mode: "direct"
 resolution: ""
 branch: ""
 worktree: ""
@@ -16,7 +16,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-spec: ""
+spec: "inbox_ui_and_search"
 note: ""
 ---
 
@@ -30,7 +30,10 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 操作区宽度收口至 `SwipeRow`：子内容 wrapper 在动作展开时以 `calc(100% - 78px)` 收缩，`MessageList` 行内删除重复解析 `swipe.slice(1)` 与 78px 硬编码，article 宽度恒 `100%`。
+- 正文同步状态集中派生：`MessageReader` 将 `isPendingArchive`、归档错误/暂停/处理中与本地 `syncing/queued/error` 收为单一 `bodySyncView`，渲染分支、自动同步门禁 `canAutoSyncBody`、`MessageTools` 的 `syncing` 入参（`sourceSyncing`）共用同一派生；分支顺序与文案不变。
+- 测试结构断言随实现同步：`MessageList.test` 改以 `.message-row-slot` 祖先断言槽高 100px；`swipe_row.test` 保留原滑动手势用例并新增宽度归属用例。
+- 2026-12-30T17:35:39+08:00 | finished: draft -> done (delivery_mode=direct; base=b3f83868188b)
 
 ## Review 处置
 
@@ -49,15 +52,17 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 ### 验收与验证
 
 - task：[`task.md`](task.md)
-- 结果：全部满足 / 未满足
-- 测试：待执行时填写（靶向单测与关联静态检查命令及结果）
-- 黑盒：待执行时填写（真实运行载体 + 端到端操作步骤 + 观测结果 + 实景证据目录；纯文档写「无运行时变更（纯文档）」）
-- review：待执行时填写
-- AC 判定：见 `task.md` 行内打勾
+- 结果：全部满足
+- 测试：`npx vitest run swipe_row/MessageReader/MessageList/message_tools` 128 passed（修复后含恢复的原滑动用例共 62 passed 子集复跑通过）；`npx tsc -b`、`npm run lint`、`npm run build` 全通过；`git diff --check` 通过
+- 黑盒：真实 FastAPI + Worker + PostgreSQL + 生产 SPA 全栈 E2E（`scripts/run_full_stack_e2e.py`）16 passed，含「复制邮件链接、隔离原文、浏览器预览及另一设备登录后直达」；快速 stubApi E2E 33 passed（含 360px 阅读器几何门禁）；证据 `.scratch/e2e_t0272/full_stack.log`
+- review：无（delivery_mode=direct，跳过独立审阅）
+- AC 判定：草稿直修不适用
 
 ### 结果摘要
 
-- 待执行时填写；遗留只写引用，不复制正文
+- `SwipeRow` 自持 78px 操作区宽度：内容 wrapper 在动作展开时收缩，列表行删除 `swipe.slice(1)` 解析与硬编码宽度。
+- `MessageReader` 正文同步状态集中为 `bodySyncView`：渲染分支、自动同步门禁与原文工具入参共用派生，行为、顺序与文案不变。
+- 新增 `SwipeRow` 宽度归属测试；原滑动手势与窗口化用例断言适配新结构（槽高经 `.message-row-slot` 祖先断言）。
 
 ### 长期文档闭环
 

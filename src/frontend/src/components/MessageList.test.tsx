@@ -139,7 +139,7 @@ describe('<MessageList />', () => {
     expect(firstRow.style.width).toBe('100%')
     expect(firstRow.style.flex).toBe('0 0 auto')
     expect(firstRow.style.height).toBe('96px')
-    expect(firstRow.parentElement?.style.height).toBe('100px')
+    expect((firstRow.closest('.message-row-slot') as HTMLElement)?.style.height).toBe('100px')
 
     const list = container.querySelector('.message-list') as HTMLDivElement
     Object.defineProperty(list, 'clientHeight', { configurable: true, value: 500 })

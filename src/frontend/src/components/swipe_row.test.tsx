@@ -37,3 +37,27 @@ test('horizontal swipes only reveal actions, diagonals and reversals do not dele
   expect(read).toHaveBeenCalledWith('two')
   expect(remove).not.toHaveBeenCalled()
 })
+
+test('SwipeRow owns action width: content shrinks only while an action is open', async () => {
+  async function row(active = '', disabled = false) {
+    return render(
+      <SwipeRow id="m1" active={active} setActive={vi.fn()} disabled={disabled} height={96}
+        read={false} toggle={vi.fn()} remove={vi.fn()}>
+        <article>Subject m1</article>
+      </SwipeRow>,
+    )
+  }
+  const open = await row('+m1')
+  const openSlot = open.container.querySelector('.message-row-slot')!
+  expect(openSlot.querySelector(':scope > button')).toBeTruthy()
+  expect((openSlot.querySelector(':scope > div') as HTMLElement).style.width).toBe('calc(100% - 78px)')
+  expect((openSlot.querySelector('article') as HTMLElement).style.width).toBe('')
+  cleanup()
+  for (const [active, disabled] of [['', false], ['+m1', true]] as const) {
+    const { container } = await row(active, disabled)
+    const slot = container.querySelector('.message-row-slot')!
+    expect(slot.querySelector(':scope > button')).toBeNull()
+    expect((slot.querySelector(':scope > div') as HTMLElement).style.width).not.toBe('calc(100% - 78px)')
+    cleanup()
+  }
+})
