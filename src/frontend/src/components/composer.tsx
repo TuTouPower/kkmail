@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../api/client'
 import type { schemas } from '../api/schemaTypes'
-import { removeImage, referencedFiles, addresses, limit, link, newEditor, validateRecipients, warnings, type Draft, type Editor, type Outgoing } from '../lib/composer'
+import { removeImage, referencedFiles, addresses, limit, link, mergeOutgoingRows, newEditor, validateRecipients, warnings, type Draft, type Editor, type Outgoing, type OutgoingCursor, type OutgoingDetail } from '../lib/composer'
 import { errorMessage } from '../lib/actions'
 import { newUuid } from '../lib/account_providers'
 import { selectSender } from '../lib/sender_identity'
@@ -37,6 +37,47 @@ function Undo({ row, action }: { row: Outgoing; action: () => void }) {
   }}>撤销发送</button>
 }
 
+function OutgoingRow({ row, drafts, onLoad, onDelete, onViewSent }: {
+  row: Outgoing
+  drafts: boolean
+  onLoad: (row: Outgoing, undo?: boolean) => void
+  onDelete: (row: Outgoing) => void
+  onViewSent: (row: Outgoing) => void
+}) {
+  return <article>
+    <strong>{row.subject || '无主题'}</strong>
+    <div>{row.sender} · {states[row.state]}</div>
+    <small>{new Date(row.submitted_at ?? row.updated_at).toLocaleString()}</small>
+    {row.refused.length > 0 && <p>拒收：{row.refused.join(', ')}</p>}
+    {row.state === 'waiting' && <Undo key={row.revision} row={row} action={() => onLoad(row, true)} />}
+    {!row.history && ['draft', 'partial', 'rejected'].includes(row.state) && <button onClick={() => onLoad(row)}>
+      {row.refused.length ? '编辑拒收地址' : '继续编辑'}
+    </button>}
+    {drafts && <button onClick={() => onDelete(row)}>删除草稿</button>}
+    {!drafts && row.sender_id && <button onClick={() => onViewSent(row)}>查看已发送</button>}
+  </article>
+}
+
+function ComposerFiles({ files, failed, failedUploads, uploading, onRemove, onRetryUpload, onRetryFailed, onDropFailed }: {
+  files: Draft['files']
+  failed: { file: File; inline: boolean }[]
+  failedUploads: string[]
+  uploading: boolean
+  onRemove: (file: Draft['files'][number]) => void
+  onRetryUpload: (file: Draft['files'][number]) => void
+  onRetryFailed: (index: number) => void
+  onDropFailed: (index: number) => void
+}) {
+  return <>
+    {files.map(f => <div key={f.id}>{f.name} · {f.size} B
+      {failedUploads.includes(f.id) && <button disabled={uploading} onClick={() => onRetryUpload(f)}>重试上传</button>}
+      <button onClick={() => onRemove(f)}>移除</button></div>)}
+    {failed.map(({ file }, index) => <div key={index}>{file.name} 读取失败
+      <button onClick={() => onRetryFailed(index)}>重试</button>
+      <button onClick={() => onDropFailed(index)}>移除</button></div>)}
+  </>
+}
+
 export default function Composer() {
   const panel = useMailStore(s => s.composePanel)
   const view = useMailStore(s => s.view)
@@ -50,11 +91,40 @@ export default function Composer() {
     enabled: !!panel, retry: false,
   })
   const choices = Array.isArray(senders.data) ? senders.data.filter(s => s.available) : []
+  const pageSize = panel === 'box' ? 50 : 100
+  const listUrl = (cursor: OutgoingCursor) => {
+    const params = new URLSearchParams({ limit: String(pageSize) })
+    if (panel === 'drafts') params.set('state', 'draft')
+    else params.set('exclude_draft', 'true')
+    if (cursor) { params.set('before_updated_at', cursor.updated_at); params.set('before_id', cursor.id) }
+    return `${base}?${params}`
+  }
   const outgoing = useQuery({
-    queryKey: outKey, queryFn: () => apiRequest<Outgoing[]>(base),
+    queryKey: [...outKey, panel], queryFn: () => apiRequest<Outgoing[]>(listUrl(null)),
     enabled: panel === 'box' || panel === 'drafts',
     refetchInterval: panel === 'box' ? 2500 : false,
   })
+  const [list, setList] = useState<{ panel: typeof panel; head: Outgoing[] | undefined; rows: Outgoing[]; exhausted: boolean }>({
+    panel, head: undefined, rows: [], exhausted: false,
+  })
+  let rows = list.panel === panel ? list.rows : []
+  if (list.panel !== panel || list.head !== outgoing.data) {
+    const head = outgoing.data
+    const merged = mergeOutgoingRows(list.panel === panel ? list.rows : [], head ?? [])
+    const next = { panel, head, rows: merged, exhausted: head ? head.length < pageSize : false }
+    setList(next)
+    rows = next.rows
+  }
+  const hasMore = !list.exhausted && rows.length > 0
+  const loadMore = async () => {
+    const last = rows[rows.length - 1]
+    if (!last) return
+    try {
+      const page = await apiRequest<Outgoing[]>(listUrl({ updated_at: last.updated_at, id: last.id }))
+      setList(prev => prev.panel === panel
+        ? { ...prev, rows: mergeOutgoingRows(prev.rows, page), exhausted: page.length < pageSize } : prev)
+    } catch (err) { setNotice(errorMessage(err)) }
+  }
   const sender = selectSender(choices, 'accountId' in view ? view.accountId : undefined, chosen)
   const show = (composePanel: 'edit' | 'box' | 'mini' | 'drafts' | null) => {
     useMailStore.setState({ composePanel, mobileSidebarOpen: false })
@@ -63,10 +133,11 @@ export default function Composer() {
   const load = async (row: Outgoing, undo = false) => {
     try {
       if (undo) {
-        await apiRequest(base + '/' + row.id + '/undo?revision=' + row.revision, { method: 'POST' })
+        const reverted = await apiRequest<Outgoing>(base + '/' + row.id + '/undo?revision=' + row.revision, { method: 'POST' })
+        setList(prev => prev.panel === panel ? { ...prev, rows: mergeOutgoingRows(prev.rows, [reverted]) } : prev)
         await query.invalidateQueries({ queryKey: outKey })
       }
-      const result = await apiRequest<Editor & Outgoing>(base + '/' + row.id)
+      const result = await apiRequest<OutgoingDetail>(base + '/' + row.id)
       if (!['draft', 'partial', 'rejected'].includes(result.state)) throw new Error('当前状态不可编辑')
       if (result.refused.length) {
         for (const key of ['to', 'cc', 'bcc'] as const) {
@@ -78,6 +149,7 @@ export default function Composer() {
           method: 'PUT', body: JSON.stringify(result.draft),
         })
         result.revision = saved.revision
+        setList(prev => prev.panel === panel ? { ...prev, rows: mergeOutgoingRows(prev.rows, [saved]) } : prev)
         void query.invalidateQueries({ queryKey: outKey })
       }
       setEditor(result)
@@ -92,33 +164,26 @@ export default function Composer() {
       finish={sent => { setEditor(null); show(sent ? 'box' : null); void query.invalidateQueries({ queryKey: outKey }) }} />
   }
   const drafts = panel === 'drafts'
-  const rows = outgoing.data?.filter(r => (r.state === 'draft') === drafts) ?? []
+  const deleteDraft = async (row: Outgoing) => {
+    if (!window.confirm('删除这份本地草稿？')) return
+    try {
+      await apiRequest(base + '/' + row.id + '?revision=' + row.revision, { method: 'DELETE' })
+      setList(prev => prev.panel === panel ? { ...prev, rows: prev.rows.filter(item => item.id !== row.id) } : prev)
+      await query.invalidateQueries({ queryKey: outKey })
+    } catch (e) { setNotice(errorMessage(e)) }
+  }
+  const viewSent = (row: Outgoing) => {
+    useMailStore.getState().setView({ type: 'favorite', category: 'sent', accountId: row.sender_id!, email: row.sender ?? undefined })
+    show(null)
+  }
   return <section role="dialog" aria-label={drafts ? '本地草稿' : '发件箱'} className="compose-window">
     <header><strong>{drafts ? '本地草稿' : '发件箱'}</strong><button onClick={() => show(null)}>关闭</button></header>
     <div className="compose-scroll">
       {notice && <p role="alert">{notice}</p>}
       {outgoing.isError ? '加载失败' : !rows.length && (outgoing.isPending ? '加载中' : '暂无邮件')}
-      {rows.map(row => <article key={row.id}>
-        <strong>{row.subject || '无主题'}</strong>
-        <div>{row.sender} · {states[row.state]}</div>
-        <small>{new Date(row.submitted_at ?? row.updated_at).toLocaleString()}</small>
-        {row.refused.length > 0 && <p>拒收：{row.refused.join(', ')}</p>}
-        {row.state === 'waiting' && <Undo key={row.revision} row={row} action={() => void load(row, true)} />}
-        {!row.history && ['draft', 'partial', 'rejected'].includes(row.state) && <button onClick={() => void load(row)}>
-          {row.refused.length ? '编辑拒收地址' : '继续编辑'}
-        </button>}
-        {drafts && <button onClick={async () => {
-          if (!window.confirm('删除这份本地草稿？')) return
-          try {
-            await apiRequest(base + '/' + row.id + '?revision=' + row.revision, { method: 'DELETE' })
-            await outgoing.refetch()
-          } catch (e) { setNotice(errorMessage(e)) }
-        }}>删除草稿</button>}
-        {!drafts && row.sender_id && <button onClick={() => {
-          useMailStore.getState().setView({ type: 'favorite', category: 'sent', accountId: row.sender_id, email: row.sender })
-          show(null)
-        }}>查看已发送</button>}
-      </article>)}
+      {rows.map(row => <OutgoingRow key={row.id} row={row} drafts={drafts}
+        onLoad={(target, undo) => void load(target, undo)} onDelete={target => void deleteDraft(target)} onViewSent={viewSent} />)}
+      {hasMore && <button onClick={() => void loadMore()}>加载更早邮件</button>}
     </div>
   </section>
 }
@@ -296,13 +361,11 @@ function Write({ initial, senderId, choices, minimized, minimize, restore, finis
       <label>主题<input value={draft.subject} onChange={e => update({ subject: e.target.value })} /></label>
       <textarea ref={text} aria-label="邮件内容" value={draft.text} placeholder="输入邮件正文"
         onChange={e => update({ text: e.target.value })} />
-      {draft.files.map(f => <div key={f.id}>{f.name} · {f.size} B
-        {failedUploads.includes(f.id) && <button disabled={uploading} onClick={() => void save(draft, f.id).catch(() => {})}>重试上传</button>}
-        <button onClick={() => update({ files: draft.files.filter(item => item.id !== f.id),
-          text: removeImage(draft.text, f.id) })}>移除</button></div>)}
-      {failed.map(({ file, inline }, index) => <div key={index}>{file.name} 读取失败
-        <button onClick={() => { setFailed(old => old.filter((_, i) => i !== index)); void add([file], inline) }}>重试</button>
-        <button onClick={() => setFailed(old => old.filter((_, i) => i !== index))}>移除</button></div>)}
+      <ComposerFiles files={draft.files} failed={failed} failedUploads={failedUploads} uploading={uploading}
+        onRemove={file => update({ files: draft.files.filter(item => item.id !== file.id), text: removeImage(draft.text, file.id) })}
+        onRetryUpload={file => void save(draft, file.id).catch(() => {})}
+        onRetryFailed={index => { const entry = failed[index]; setFailed(old => old.filter((_, i) => i !== index)); if (entry) void add([entry.file], entry.inline) }}
+        onDropFailed={index => setFailed(old => old.filter((_, i) => i !== index))} />
     </fieldset>
     {error && <div role="alert">{error}</div>}
     {total > max && <div role="alert">附件超限 {total - max} 字节，请移除文件</div>}

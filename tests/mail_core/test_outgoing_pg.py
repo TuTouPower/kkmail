@@ -48,7 +48,8 @@ def test_versioned_drafts_and_file_ownership(setup_sender, api_client):
     assert c.put(other + "?revision=0", json=payload).status_code == 400
     assert c.put(url + "?revision=1", json=payload).status_code == 200
     assert c.put(url + "?revision=1", json=payload).status_code == 409
-    assert c.delete(url + "?revision=2").status_code == 200
+    discard = c.delete(url + "?revision=2")
+    assert discard.status_code == 200 and discard.json() is True
     assert c.get(url).status_code == 404
 
 
@@ -211,3 +212,29 @@ def test_retry_keeps_prior_receipt_and_clears_rejected_list(setup_sender, monkey
     results = c.get('/api/outgoing').json()
     assert any(r['history'] and r['state'] == 'partial' and r['refused'] == [body['bcc']] for r in results)
     assert any(r['id'] == str(uid) and r['state'] == 'accepted' and not r['refused'] for r in results)
+
+
+def test_outbox_list_is_projected_summary_with_pagination(setup_sender):
+    c, body = setup_sender
+    ids = []
+    for index, subject in enumerate(("older", "newer")):
+        uid = uuid.uuid4()
+        payload = {**body, "subject": subject, "text": f"body-{subject}"}
+        assert c.put(f"/api/outgoing/{uid}?revision=0", json=payload).is_success
+        ids.append(uid)
+    with get_session_factory().begin() as s:
+        for uid, offset in zip(ids, (0, 60)):
+            row = s.get(OutgoingMessage, uid)
+            from datetime import timedelta
+            row.updated_at = row.updated_at + timedelta(seconds=offset)
+    page1 = c.get("/api/outgoing", params={"state": "draft", "limit": 1}).json()
+    page2 = c.get("/api/outgoing", params={"state": "draft", "limit": 1,
+        "before_updated_at": page1[0]["updated_at"], "before_id": page1[0]["id"]}).json()
+    assert [r["id"] for r in page1 + page2] == [str(ids[1]), str(ids[0])]
+    first = page1[0]
+    assert first["subject"] == "newer" and first["sender"] and first["sender_id"]
+    assert "due_at" in first and "draft" not in first and "text" not in first
+    assert c.get("/api/outgoing", params={"exclude_draft": True}).json() == []
+    assert c.get("/api/outgoing", params={"limit": 1, "before_id": first["id"]}).status_code == 422
+    detail = c.get(f"/api/outgoing/{ids[0]}").json()
+    assert detail["draft"]["text"] == "body-older" and "due_at" in detail
