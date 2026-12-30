@@ -1,3 +1,4 @@
+import { AttachmentLinks, MessageTools } from './message_tools'
 import { maskCodes } from '../lib/mask_codes'
 import { CodeButtons } from './verification_codes'
 import Correspondence from './correspondence'
@@ -354,6 +355,7 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
             </div>)}
           {hasCc && detail && (
             <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 16, overflowWrap: 'anywhere' }}>抄送：<RecipientList raw={detail.cc} addresses={detail.ccAddresses} /></div>)}
+          <MessageTools key={"source-" + selected.id} id={selected.id} syncing={syncingBody || syncQueued || archiveProcessing || isPendingArchive} />
           <CodeButtons key={selected.id} codes={detail ? detail.codes : selected.codes} />
           {detail && !isPendingArchive && <Correspondence id={selected.id} key={selected.id} />}
           {actionStatus && <div role="status" style={{ color: 'var(--red)', fontSize: 12, marginBottom: 8 }}>{actionStatus}</div>}
@@ -440,10 +442,7 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
             </>)}
           {(detail?.attachments || []).length > 0 && (<div data-ui="MR09" className="attachment-list" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 18 }}>
               {detail!.attachments!.map((att, i) => { const href = att.id ? mailCoreAttachmentUrl(att.id) : undefined
-                return (<a key={att.id || i} href={href} download={att.name || true} target="_blank" rel="noopener noreferrer" className="attachment-chip" >
-                    <strong>{att.name || '附件'}</strong>
-                    {att.size ? <small style={{ display: 'block', color: 'var(--muted)' }}>{formatFileSize(att.size)}</small> : null}
-                  </a>) })}
+                return <AttachmentLinks key={att.id || i} href={href} name={att.name || '附件'} mime={att.is_inline ? undefined : att.contentType} size={att.size ? formatFileSize(att.size) : undefined} /> })}
             </div>)}
         </div>
       </div>

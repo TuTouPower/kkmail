@@ -1,3 +1,4 @@
+import { MailTarget } from './components/message_tools'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { useMailStore } from './store/mailStore'
@@ -197,6 +198,7 @@ function App() {
 
   return (
     <MotionConfig reducedMotion="user">
+      <MailTarget />
       <div
         ref={appRef}
         className={['app', drawerOpen ? 'sidebar-open' : '']

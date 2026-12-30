@@ -1,3 +1,4 @@
+import { SwipeRow } from './swipe_row'
 import { maskCodes } from '../lib/mask_codes'
 import { CodeButtons, RecentCodes } from './verification_codes'
 import { useSelection } from './use_selection'
@@ -59,6 +60,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const toggleSidebar = useMailStore((s) => s.toggleSidebar)
   const toggleMobileSidebar = useMailStore((s) => s.toggleMobileSidebar)
   const wide = useIsWide()
+  const [swipe, setSwipe] = useState('')
   const selectedIds = useMailStore((s) => s.selectedIds)
   const toggleSelected = useMailStore((s) => s.toggleSelected)
   const selectAll = useMailStore((s) => s.selectAll)
@@ -294,6 +296,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   }, [])
   const handleScroll = useCallback(
     (e: React.UIEvent<HTMLDivElement>) => {
+      setSwipe('')
       const { scrollTop, scrollHeight, clientHeight } = e.currentTarget
       if (scrollHeight - scrollTop - clientHeight <150) { void handleLoadMore() }
       pendingScrollTopRef.current = scrollTop
@@ -351,7 +354,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     try {
       await setReadOptimistic([m], m.is_read !== true)
     } catch (err) {
-      setActionStatus(errorMessage(err, '标记失败'))
+      setActionStatus('标记失败：' + errorMessage(err))
     }
   }
   async function handleToggleFlag(m: MailItem) {
@@ -359,19 +362,20 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     try {
       await flagOptimistic(m, !m.is_flagged)
     } catch (err) {
-      setActionStatus(errorMessage(err, '标记失败'))
+      setActionStatus('标记失败：' + errorMessage(err))
     }
   }
   async function handleTrash(m: MailItem) {
     contextPopover.hide(true)
     if (!confirmAction(`将「${maskCodes(m.subject, m.codes, hideCodes)}」移到废纸篓？`)) return
     try {
-      await postMailCoreMessageTrash(m.id)
+      const result = await postMailCoreMessageTrash(m.id)
+      if (result.success === false) throw new Error('删除失败')
       removeCachedMail([mailKey(m)])
-      if (selectedKey === mailKey(m)) setSelectedKey(null)
+      if (useMailStore.getState().selectedKey === mailKey(m)) setSelectedKey(null)
       await Promise.all([invalidateMailListQueries(), invalidateMailStatsQueries()])
     } catch (err) {
-      setActionStatus(errorMessage(err, '删除失败'))
+      setActionStatus('删除失败：' + errorMessage(err))
     }
   }
   async function markAll() {
@@ -544,7 +548,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
             <div className="list-control-group" style={{ flexWrap: 'wrap', maxWidth: '100%' }}>
               {(['设为已读','设为未读','标星','取消标星'] as const).map(action =>
                 <button className="sort-btn" key={action} aria-label={action} disabled={updating} onClick={() => void applySelection(action)}>{action}</button>)}
-              <button data-ui="ML19" disabled={updating} className="sort-btn" onClick={() => selectAll(visible.map((m) => mailKey(m)))} title="选择当前列表全部邮件">全选</button>
+              <button data-ui="ML19" disabled={updating} className="sort-btn" onClick={() => { setSwipe(''); selectAll(visible.map((m) => mailKey(m))) }} title="选择当前列表全部邮件">全选</button>
               <button data-ui="ML17" className="sort-btn danger" disabled={updating} onClick={() => void applySelection('删除')} title="移到废纸篓（删除所选）" aria-label="移到废纸篓（删除所选）">移到废纸篓</button>
               <button data-ui="ML18" className="sort-btn" onClick={() => { clearSelected(); clearFailures(); setActionStatus('') }} title="取消选择">取消</button>
             </div>
@@ -570,7 +574,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
                 <CheckCircle size={13} />
                 <span className="mark-label">全部已读</span>
               </button>
-              <button className="sort-btn" onClick={() => selectAll(visible.map((m) => mailKey(m)))} title="选择当前列表全部邮件" disabled={!visible.length}>
+              <button className="sort-btn" onClick={() => { setSwipe(''); selectAll(visible.map((m) => mailKey(m))) }} title="选择当前列表全部邮件" disabled={!visible.length}>
                 全选
               </button>
               <button data-ui="ML06" className="sort-btn" onClick={toggleSort} title="切换邮件排序" aria-label={sortNewest ? '排序：最新优先' : '排序：最早优先'}>
@@ -615,13 +619,14 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
           const subject = maskCodes(m.subject, m.codes, hideCodes)
           const preview = maskCodes(m.matchContext || previewText(m.body_preview), m.codes, hideCodes)
           return (
-            <div key={key} className="message-row-slot" style={{ height: MESSAGE_ROW_SLOT_HEIGHT }}>
+            <SwipeRow key={key} id={key} height={MESSAGE_ROW_SLOT_HEIGHT} disabled={wide || selecting} active={swipe} setActive={setSwipe}
+              read={m.is_read} toggle={() => void handleToggleRead(m)} remove={() => void handleTrash(m)}>
               <article
                 data-ui="ML08"
                 tabIndex={0}
                 aria-label={`邮件：${subject || '（无主题）'}，来自 ${displayName(m.from)}`}
                 className={`message-row apple-card ${selectedKey === key ? 'selected' : ''} ${m.is_read === false ? 'unread' : ''} ${checked ? 'checked' : ''}`}
-                style={{ height: MESSAGE_ROW_HEIGHT, width: "100%", flex: "none" }}
+                style={{ height: MESSAGE_ROW_HEIGHT, width: !wide && !selecting && swipe.slice(1) === key ? 'calc(100% - 78px)' : '100%', flex: "none" }}
                 onPointerEnter={() => prefetchMessageDetail(m.id)}
                 onClick={() => openMessage(m)}
                 onContextMenu={(e) => {
@@ -637,7 +642,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
                   }
                 }}
               >
-                <button className="message-check" role="checkbox" aria-checked={checked} aria-label={`选择邮件：${subject}`} onClick={(e) => { e.stopPropagation(); toggleSelected(key) }} onKeyDown={(e) => e.stopPropagation()} title="选择邮件" >
+                <button className="message-check" role="checkbox" aria-checked={checked} aria-label={`选择邮件：${subject}`} onClick={(e) => { e.stopPropagation(); setSwipe(''); toggleSelected(key) }} onKeyDown={(e) => e.stopPropagation()} title="选择邮件" >
                   {checked && <Check size={12} />}
                 </button>
                 <div className="message-content">
@@ -657,7 +662,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
                   <div data-ui="ML12" className="preview"><Highlight context={!!m.matchContext} text={preview} term={searching ? term : ''} /></div>
                 </div>
               </article>
-            </div>
+            </SwipeRow>
           )
         })}
         {visible.length > 0 && virtualWindow.end < visible.length && (

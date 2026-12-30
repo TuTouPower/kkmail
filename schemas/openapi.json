@@ -4704,6 +4704,49 @@
         ]
       }
     },
+    "/api/mail/attachments/{attachment_id}/open": {
+      "get": {
+        "operationId": "open_attachment_api_mail_attachments__attachment_id__open_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Open Attachment",
+        "tags": [
+          "mail"
+        ]
+      }
+    },
     "/api/mail/attachments/{attachment_id}/preview": {
       "get": {
         "operationId": "api_preview_inline_attachment_api_mail_attachments__attachment_id__preview_get",
@@ -5160,6 +5203,57 @@
         ]
       }
     },
+    "/api/mail/messages/{message_id}/locate": {
+      "get": {
+        "operationId": "locate_message_api_mail_messages__message_id__locate_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Message Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Locate Message",
+        "tags": [
+          "mail"
+        ]
+      }
+    },
     "/api/mail/messages/{message_id}/read": {
       "post": {
         "operationId": "api_set_message_read_api_mail_messages__message_id__read_post",
@@ -5295,6 +5389,58 @@
         "summary": "Api Proxy Remote Image",
         "tags": [
           "preview"
+        ]
+      }
+    },
+    "/api/mail/messages/{message_id}/source": {
+      "get": {
+        "operationId": "api_original_source_api_mail_messages__message_id__source_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Message Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Api Original Source Api Mail Messages  Message Id  Source Get",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Api Original Source",
+        "tags": [
+          "mail"
         ]
       }
     },

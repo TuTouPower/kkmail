@@ -1400,3 +1400,43 @@ it('retains the original last selected row after a new arrival replaces it', asy
   await click(container.querySelector('[aria-label=标星]'))
   await waitFor(() => expect(posted.sort()).toEqual(['/api/mail/messages/a/flag','/api/mail/messages/b/flag']))
 })
+
+it('clears swipe on virtual scroll, targets the new row and reports rejected actions', async () => {
+  const { act } = await import('react')
+  const old = innerWidth
+  const original = globalThis.fetch
+  const writes: string[] = []
+  vi.stubGlobal('innerWidth',360)
+  vi.stubGlobal('fetch',(url:string,init:RequestInit) => {
+    if (url.startsWith('/api/mail/inbox')) return json({items:Array.from({length:200},(_,i)=>row('m'+i))})
+    if (url === '/api/auth/me') return json({csrf_token:'tok'})
+    if (url.endsWith('/read')) { writes.push(url); return json({detail:'offline'},409) }
+    return original(url,init)
+  })
+  const { container } = await render(<MessageList />)
+  await waitFor(() => expect(subjects(container)[0]).toBe('Subject m0'))
+  const swipe = async () => {
+    const el = container.querySelector('article')!
+    await act(async () => {
+      for (const [type,x] of [['touchstart',0],['touchend',120]] as const) {
+        const points = [{clientX:x,clientY:50}]
+        el.dispatchEvent(Object.assign(new Event(type,{bubbles:true}),{touches:points,changedTouches:points}))
+      }
+    })
+  }
+  await swipe()
+  expect(container.querySelector('.message-row-slot > button')).toBeTruthy()
+  const list = container.querySelector('.message-list')!
+  list.scrollTop = 4000
+  await act(async () => { list.dispatchEvent(new Event('scroll',{bubbles:true})) })
+  await waitFor(() => expect(subjects(container)[0]).toBe('Subject m32'))
+  expect(container.querySelector('.message-row-slot > button')).toBeNull()
+  await swipe()
+  await click(container.querySelector('.message-row-slot > button'))
+  await waitFor(() => expect(container.textContent).toContain('标记失败'))
+  expect(writes).toEqual(['/api/mail/messages/m32/read'])
+  await click(container.querySelector('.message-check'))
+  await swipe()
+  expect(container.querySelector('.message-row-slot > button')).toBeNull()
+  vi.stubGlobal('innerWidth',old)
+})

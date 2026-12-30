@@ -1,0 +1,18 @@
+{
+  "tid": "t0264",
+  "attempt": 3,
+  "execution_id": "a4407d74a84e40588ac20965301cf555",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0264_message_links",
+  "base_sha": "0d2140b2f7f213c9458f22d8dfa2ade69379a414",
+  "spec_source_sha": "52fb1494124eced9db38ffc5abd14f606b14edf2",
+  "tests": "重放后仅继承近期验证码分隔线修复，前端相关 134 项、CSS 校验、构建和 lint 通过。原文、附件、手势实现未变，前轮接口及大附件验证通过。",
+  "blackbox": "scripts/run_full_stack_e2e.py 在隔离 IMAP、PostgreSQL、FastAPI、Worker 和 Chromium 上 15 项通过。复制链接、对照原文、在新标签页预览纯文本并独立下载、验证未登录拒绝、另一窄屏上下文登录直达后返回并横滑显示删除。 同一 PDF 在两种 Chromium 偏好下分别由内置查看器打开和自动下载，伪装文件强制下载。 证据见 `.scratch/e2e_t0264/reopened.log`。",
+  "review": "重开后第 4 轮 PASS",
+  "review_scope": "4600bb40765ef349",
+  "follow_up_tasks": [
+    "t0272"
+  ],
+  "findings": []
+}

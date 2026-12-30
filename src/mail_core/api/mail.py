@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 import re
+from mail_core.blobs.crypto import BlobCryptoError
+from mail_core.blobs.archive import blob_root
+from mail_core.blobs.store import BlobStore
+from mail_core.mail.application.browser_files import verified_type
 from mail_core.blobs.access import is_valid_image_magic as _is_valid_image_magic
 import time
 import uuid
@@ -73,7 +77,7 @@ from mail_core.mail.application.sync_plans import (
     create_sync_plan,
     get_sync_plan_report,
 )
-from mail_core.mail.storage.models import Attachment, Message
+from mail_core.mail.storage.models import Attachment, Message, MessageBlob
 from mail_core.security.inline_preview import (
     build_inline_image_preview_url,
     is_supported_inline_image_mime,
@@ -665,6 +669,37 @@ def api_search(
         )
 
 
+@router.get("/messages/{message_id}/locate", response_model=MessageOut)
+def locate_message(message_id: UUID):
+    with get_session_factory()() as session:
+        items = messages_by_ids(session, [message_id])
+        if not items:
+            raise HTTPException(404, "邮件不存在或已移除")
+        emails = account_emails_by_id(session, [items[0].account_id])
+        return _rows(items, emails, for_ids(session, [message_id]))[0]
+
+
+@router.get("/messages/{message_id}/source", response_model=str)
+def api_original_source(message_id: UUID, response: Response):
+    with get_session_factory()() as session:
+        message = session.get(Message, message_id)
+        if not message:
+            raise HTTPException(404, "邮件不存在或已移除")
+        blob = session.get(MessageBlob, message.raw_blob_id) if message.raw_blob_id else None
+        if not blob:
+            raise HTTPException(409, "原文尚未归档")
+        digest = blob.content_sha256
+    try:
+        source = b"".join(BlobStore(blob_root()).iter_plaintext_verified(digest))
+    except (OSError, ValueError, BlobCryptoError, RuntimeError):
+        raise HTTPException(404, "原文缺失或校验失败") from None
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return source.decode("utf-8")
+    except UnicodeDecodeError:
+        return source.decode("latin-1")
+
+
 @router.get("/verification-codes", response_model=list[MessageOut])
 def verification_codes(response: Response):
     response.headers["Cache-Control"] = "no-store"
@@ -893,6 +928,34 @@ def api_trash_message(message_id: UUID) -> MutationOut:
             raise HTTPException(409, str(exc)) from exc
         session.commit()
         return _mutation_out(result)
+
+
+@router.get("/attachments/{attachment_id}/open", response_class=StreamingResponse)
+def open_attachment(attachment_id: str):
+    with get_session_factory()() as session:
+        try:
+            payload = load_attachment(session, attachment_id)
+        except (AttachmentAccessError, PathTraversalRejected):
+            raise HTTPException(404, "附件不可用") from None
+    try:
+        file = payload.open_file()
+        kind = verified_type(payload.filename, payload.content_type, file, payload.is_inline)
+        file.seek(0)
+    except (OSError, ValueError, BlobCryptoError, RuntimeError):
+        raise HTTPException(404, "附件不可用") from None
+    def chunks():
+        with file:
+            yield from iter(lambda: file.read(64 * 1024), b"")
+
+    headers = {
+        "Content-Disposition": "inline" if kind else content_disposition_attachment(payload.filename),
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+        "Cross-Origin-Resource-Policy": "same-origin",
+    }
+    if kind == "text/plain":
+        headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return StreamingResponse(chunks(), media_type=kind or "application/octet-stream", headers=headers)
 
 
 @router.get(

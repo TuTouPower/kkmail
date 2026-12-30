@@ -59,7 +59,7 @@ class _FakeSession:
 def _payload_for(store: BlobStore, digest: str):
     att = SimpleNamespace(
         id=uuid.uuid4(), message_id=uuid.uuid4(), blob_id=uuid.uuid4(),
-        filename="a.bin", content_type="application/octet-stream", size_bytes=1,
+        filename="a.bin", content_type="application/octet-stream", size_bytes=1, is_inline=False,
     )
     blob = SimpleNamespace(id=att.blob_id, content_sha256=digest)
     session = _FakeSession(att, blob)

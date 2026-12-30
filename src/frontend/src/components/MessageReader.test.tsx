@@ -1639,3 +1639,23 @@ describe('<MessageReader />', () => {
     for (const text of bannedWorkerCopy) expect(container.textContent).not.toContain(text)
   })
 })
+
+it('opens an authenticated deep link outside the initial page without changing the inbox', async () => {
+  const { MailTarget } = await import('./message_tools')
+  const id = '17263510-8509-4301-902f-30011b03bdaa'
+  const previous = globalThis.fetch
+  const data = {id, account_id:'other', account_email:'other@example.org', subject:'deep link subject',
+    from_address:'sender@example.org', from:'sender@example.org', is_read:false, to:[], cc:[], attachments:[]}
+  vi.stubGlobal('fetch', (url:string, init:RequestInit) => {
+    if (url.endsWith(id + '/locate')) return json(data)
+    if (url.endsWith(id)) return json({...data, body_type:'text', body:'offscreen message body', is_archived:true})
+    return previous(url,init)
+  })
+  const inbox = queryClient.getQueryData<MailItem[]>(queryKeys.inbox(ALL_ACCOUNTS))!
+  expect(inbox.some(m => m.id === id)).toBe(false)
+  window.history.replaceState(null,'','/#message=' + id)
+  const { container } = await render(<><MailTarget /><MessageReader /></>)
+  await waitFor(() => expect(container.querySelector('.email-body-text')?.textContent).toBe('offscreen message body'))
+  expect(container.querySelector('.reader-location')?.textContent).toContain('other@example.org')
+  expect(queryClient.getQueryData(queryKeys.inbox(ALL_ACCOUNTS))).toBe(inbox)
+})

@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { test, expect } from '@playwright/test'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { chromium, test, expect } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { chooseDropdownOption } from './dropdown'
 
@@ -29,23 +31,27 @@ async function dragAndSaveLayout(page: import('@playwright/test').Page, source: 
   return body
 }
 
-test.beforeAll(() => {
+test.beforeAll(async ({ browser }) => {
   // Append a synthetic fixture directly to the disposable IMAP service, without SMTP.
   if (IMAP_HOST !== '127.0.0.1' || !process.env.MAIL_CORE_IMAP_PORT || IMAP_USER !== 'alice@kkmail.test') {
     throw new Error('Expected a disposable loopback IMAP fixture')
   }
+  const blank = await browser.newPage()
+  await blank.setContent('<p>Local PDF preview test</p>')
+  const pdf = await blank.pdf()
+  await blank.close()
   execFileSync('python3', ['-c', `
-import imaplib, json, sys
+import base64, imaplib, json, sys
 from datetime import datetime, timezone, timedelta
 from email.message import EmailMessage
 from email.utils import format_datetime
 from email.policy import SMTP
-port, user, password = json.load(sys.stdin)
+port, user, password, pdf = json.load(sys.stdin)
 with imaplib.IMAP4('127.0.0.1', int(port), timeout=10) as mailbox:
     mailbox.login(user, password)
     mailbox.select('INBOX')
     today = datetime.now(timezone.utc)
-    subject = 'Fixture verification code ' + today.strftime('%a')
+    subject = 'Fixture verification code with files PDF ' + today.strftime('%a')
     if not mailbox.search(None, 'SUBJECT', '"' + subject + '"')[1][0]:
         message = EmailMessage(policy=SMTP)
         message['Subject'] = subject
@@ -53,8 +59,11 @@ with imaplib.IMAP4('127.0.0.1', int(port), timeout=10) as mailbox:
         message['To'] = user
         message['Date'] = format_datetime(today - timedelta(minutes=10))
         message.set_content('Your verification code is 001234. Valid for 30 minutes.')
+        message.add_attachment(b'Preview fixture', maintype='text', subtype='plain', filename='preview.txt')
+        message.add_attachment(b'<script>bad()</script>', maintype='application', subtype='pdf', filename='fake.pdf')
+        message.add_attachment(base64.b64decode(pdf), maintype='application', subtype='pdf', filename='sample.pdf')
         assert mailbox.append('INBOX', None, None, message.as_bytes())[0] == 'OK'
-`], { input: JSON.stringify([IMAP_PORT, IMAP_USER, IMAP_PASS]) })
+`], { input: JSON.stringify([IMAP_PORT, IMAP_USER, IMAP_PASS, pdf.toString("base64")]) })
 })
 
 test.describe('全栈端到端真实测试 (Full Stack E2E)', () => {
@@ -806,4 +815,94 @@ test('隔离收件箱验证码在列表、近期和原信均可复制', async ({
   await expect(page.locator('.reader-pane .detail-subject')).toHaveText(subject)
   await expect(page.locator('.reader-pane .email-body-text')).toContainText('Your verification code is 001234.')
   await expect(page.locator('.reader-pane').getByRole('button',{name:'复制验证码 1'})).toHaveText('001234')
+})
+
+test('复制邮件链接、隔离原文、浏览器预览及另一设备登录后直达', async ({ page, context, browser }) => {
+  test.setTimeout(90000)
+  await context.grantPermissions(['clipboard-read','clipboard-write'])
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  const row = page.locator('.message-row').filter({ hasText:'Fixture verification code with files' }).first()
+  await row.click()
+  const reader = page.locator('.reader-pane')
+  const subject = await reader.locator('.detail-subject').innerText()
+  await reader.getByText('复制邮件链接', {exact:true}).click()
+  await expect(reader.getByText('链接已复制')).toBeVisible()
+  const url = await page.evaluate(() => navigator.clipboard.readText())
+  expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#message=[\da-f-]{36}$/)
+  await reader.getByText('查看原始邮件').click()
+  await expect(reader.locator('pre')).toContainText('multipart/mixed', {timeout:15000})
+  await reader.getByText('关闭原文').click()
+  const file = reader.locator('.attachment-chip').filter({hasText:'preview.txt'})
+  const open = file.getByText('新标签页预览')
+  const popup = page.waitForEvent('popup')
+  await open.click()
+  const preview = await popup
+  await expect(preview.locator('body')).toContainText('Preview fixture')
+  await preview.close()
+  await expect(reader.locator('.detail-subject')).toHaveText(subject)
+  const download = page.waitForEvent('download')
+  await file.getByText('下载').click()
+  expect((await download).suggestedFilename()).toBe('preview.txt')
+  const other = await browser.newContext({ viewport:{width:360,height:740}, hasTouch:true })
+  const mobile = await other.newPage()
+  try {
+    const sourcePath = new URL('/api/mail/messages/' + url.split('=')[1] + '/source', url)
+    expect((await other.request.get(sourcePath.href)).status()).toBe(401)
+    expect((await other.request.get(new URL((await open.getAttribute('href'))!,url).href)).status()).toBe(401)
+    await mobile.goto(url)
+    await mobile.locator('#login-password').fill(E2E_PASSWORD)
+    await mobile.locator('button[type="submit"]').click()
+    await expect(mobile.locator('.reader-pane .detail-subject')).toHaveText(subject,{timeout:15000})
+    await mobile.getByRole('button',{name:'返回列表'}).click()
+    const first = mobile.locator('.message-row').first()
+    await expect(first).toBeVisible()
+    const box = (await first.boundingBox())!
+    const client = await other.newCDPSession(mobile)
+    const y = box.y + box.height / 2
+    await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:270,y}]})
+    await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:100,y}]})
+    await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    await expect(mobile.locator('.message-row-slot').getByRole('button',{name:'删除', exact:true})).toBeVisible()
+  } finally { await other.close() }
+})
+
+test('同一有效 PDF 由 Chromium 设置决定查看或下载，伪装文件只下载', async ({ page, context }) => {
+  test.setTimeout(210000)
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  await page.locator('.message-row').filter({ hasText:'Fixture verification code with files PDF' }).first().click()
+  const files = page.locator('.attachment-chip')
+  const pdf = files.filter({hasText:'sample.pdf'}).getByText('新标签页预览')
+  const url = new URL((await pdf.getAttribute('href'))!,page.url()).href
+  const fake = files.filter({hasText:'fake.pdf'}).locator('[download]')
+  const fallback = await page.request.get(new URL((await fake.getAttribute('href'))! + '/open',page.url()).href)
+  expect(fallback.headers()['content-disposition']).toContain('attachment')
+  const response = await page.request.get(url)
+  expect(response.headers()['content-type']).toBe('application/pdf')
+  expect(response.headers()['content-disposition']).toBe('inline')
+  expect((await response.body()).subarray(0,5).toString()).toBe('%PDF-')
+  for (const download of [false,true]) {
+    const profile = mkdtempSync(join(process.cwd(),'../../.scratch/pdf_profile_'))
+    mkdirSync(join(profile,'Default'))
+    writeFileSync(join(profile,'Default','Preferences'), JSON.stringify({plugins:{always_open_pdf_externally:download}}))
+    const client = await chromium.launchPersistentContext(profile, {channel:'chromium',headless:true,acceptDownloads:true,timeout:90000})
+    try {
+      await client.addCookies(await context.cookies())
+      const tab = await client.newPage()
+      if (download) {
+        const saved = tab.waitForEvent('download',{timeout:15000})
+        await tab.goto(url).catch(() => undefined)
+        const result = await saved
+        expect(await result.failure()).toBeNull()
+      } else {
+        await tab.goto(url)
+        await expect.poll(() => tab.frames().some(f =>
+          f.url() === url && f.parentFrame()?.url().startsWith('chrome-extension://')
+        ), {timeout:30000}).toBe(true)
+      }
+    } finally { await client.clearCookies(); await client.close() }
+  }
 })

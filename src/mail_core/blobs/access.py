@@ -1,6 +1,7 @@
 from __future__ import annotations
 import re
 import uuid
+from typing import BinaryIO
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from sqlalchemy.orm import Session
@@ -50,6 +51,8 @@ class AttachmentPayload:
     content_type: str | None
     size_bytes: int | None
     content_sha256: str
+    is_inline: bool
+    open_file: Callable[[], BinaryIO]
     open_stream: Callable[[], Iterator[bytes]]
 
 
@@ -78,6 +81,8 @@ def resolve_attachment_bytes(
         content_type=att.content_type,
         size_bytes=att.size_bytes,
         content_sha256=digest,
+        is_inline=att.is_inline,
+        open_file=lambda: store.open_verified(digest),
         open_stream=lambda: store.iter_plaintext_verified(digest),
     )
 
