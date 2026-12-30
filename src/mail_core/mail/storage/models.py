@@ -1,4 +1,4 @@
-"""ORM metadata: 17 persistent business tables (t0243 single-process schema).
+"""ORM metadata: persistent mail, local drafts and sender outcomes.
 
 Transient coordination state (worker jobs, leases, sync plans/targets/runs,
 outbox, quota reservations, patrol rows, thread tables, 1:1 side tables) is
@@ -615,3 +615,28 @@ class SenderRemoteImageAllow(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class OutgoingMessage(Base):
+    """Local-only draft. Recipient lists never become account aliases."""
+    __tablename__ = "outgoing_messages"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[str] = mapped_column(String(20), nullable=False)
+    content: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    refused: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    due_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    submitted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class OutgoingFile(Base):
+    __tablename__ = "outgoing_files"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    draft_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("outgoing_messages.id", ondelete="CASCADE"), index=True
+    )
+    blob_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("message_blobs.id"), index=True)
+    plain_size: Mapped[int] = mapped_column(Integer, nullable=False)

@@ -54,6 +54,7 @@ function renderDisclosureIcon(expanded: boolean) {
 }
 
 function Sidebar() {
+  const composing = useMailStore(s => s.composePanel)
   const view = useMailStore((state) => state.view)
   const setView = useMailStore((state) => state.setView)
   const setSearch = useMailStore((state) => state.setSearch)
@@ -937,6 +938,13 @@ function Sidebar() {
       tabIndex={drawerOpen ? -1 : undefined}
     >
       <div className="sidebar-scroll tree-sidebar-scroll">
+        <div className="settings-dialog-actions">
+          <button className="settings-button is-primary" onClick={() => useMailStore.setState({ composePanel: 'edit', mobileSidebarOpen: false })}>{composing === 'mini' ? '继续写信' : '写信'}</button>
+          {composing !== 'mini' && composing !== 'edit' && <>
+            <button className="settings-button" onClick={() => useMailStore.setState({ composePanel: 'drafts', mobileSidebarOpen: false })}>本地草稿</button>
+            <button className="settings-button" onClick={() => useMailStore.setState({ composePanel: 'box', mobileSidebarOpen: false })}>发件箱</button>
+          </>}
+        </div>
         <SenderPicker />
         {actionError && (
           <div className="tree-action-error" role="alert">

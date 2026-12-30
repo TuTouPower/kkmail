@@ -22,7 +22,7 @@ export const defaultProtocol = (vendor: Vendor): Protocol => vendor === 'microso
 export const MICROSOFT_PUBLIC_CLIENT_ID = '9e5f94bc-e8a4-4e73-b8be-63364c29d753'
 export const MICROSOFT_DEFAULT_REDIRECT_URI = 'http://localhost:8080'
 export const MICROSOFT_GRAPH_SCOPES = 'https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/User.Read offline_access'
-function generateOAuthState(): string { const cryptoObj = globalThis.crypto
+export function newUuid(): string { const cryptoObj = globalThis.crypto
   if (cryptoObj?.randomUUID) return cryptoObj.randomUUID()
   if (cryptoObj?.getRandomValues) { const bytes = new Uint8Array(16)
     cryptoObj.getRandomValues(bytes)
@@ -31,7 +31,7 @@ function generateOAuthState(): string { const cryptoObj = globalThis.crypto
     const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}` }
   throw new Error('Web Crypto 不可用，无法生成安全的 OAuth state') }
-export function buildMicrosoftAuthorizeUrl(opts: { clientId?: string; redirectUri?: string; email?: string; state?: string } = {}): string { const state = opts.state || generateOAuthState()
+export function buildMicrosoftAuthorizeUrl(opts: { clientId?: string; redirectUri?: string; email?: string; state?: string } = {}): string { const state = opts.state || newUuid()
   const params = new URLSearchParams({ client_id: opts.clientId?.trim() || MICROSOFT_PUBLIC_CLIENT_ID, response_type: 'code', redirect_uri: opts.redirectUri?.trim() || MICROSOFT_DEFAULT_REDIRECT_URI,
     response_mode: 'query', scope: MICROSOFT_GRAPH_SCOPES, state, prompt: 'select_account', })
   const hint = opts.email?.trim()

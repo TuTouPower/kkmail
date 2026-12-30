@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from mail_core import __version__
 from mail_core.api.accounts import router as accounts_router
+from mail_core.api.outgoing import router as outgoing_router
 from mail_core.api.auth_routes import router as auth_router
 from mail_core.api.senders import configure_smtp, router as senders_router
 from mail_core.api.deps import require_auth
@@ -67,6 +68,12 @@ async def lifespan(_app: FastAPI):
     configure_logging(service_name="mail-core-api")
     load_keyring_from_env()
     validate_auth_config()
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.application.outgoing import recover_submissions
+
+    if os.environ.get("MAIL_CORE_DATABASE_URL"):
+        with get_session_factory().begin() as session:
+            recover_submissions(session)
     pool = None
     if resolve_embedded_worker():
         from mail_core.sync.coordinator import get_coordinator_pool
@@ -153,6 +160,8 @@ async def trace_id_middleware(request: Request, call_next):
 
 @app.exception_handler(RequestValidationError)
 async def handle_request_validation(request: Request, exc: RequestValidationError):
+    if request.url.path.startswith("/api/outgoing"):
+        return JSONResponse(status_code=422, content={"detail": "请检查草稿字段及附件大小"})
     if request.scope.get("endpoint") is configure_smtp:
         return JSONResponse(status_code=422, content={"detail": "请检查 SMTP 主机、端口和认证信息"})
     return await request_validation_exception_handler(request, exc)
@@ -160,6 +169,7 @@ async def handle_request_validation(request: Request, exc: RequestValidationErro
 
 app.include_router(auth_router)
 app.include_router(senders_router)
+app.include_router(outgoing_router)
 app.include_router(oauth_router)
 app.include_router(accounts_router, dependencies=[Depends(require_auth)])
 app.include_router(

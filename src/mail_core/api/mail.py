@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import re
+from mail_core.blobs.access import is_valid_image_magic as _is_valid_image_magic
 import time
 import uuid
 from datetime import datetime
@@ -951,25 +952,6 @@ def api_allow_message_remote_images(message_id: UUID) -> RemoteImagesAllowedOut:
         except LookupError as exc:
             raise HTTPException(404, str(exc)) from exc
     return RemoteImagesAllowedOut(success=True, remote_images_allowed=True)
-
-
-def _is_valid_image_magic(first_chunk: bytes, mime: str | None) -> bool:
-    if not first_chunk or not mime:
-        return False
-    m = mime.strip().lower()
-    if m == "image/png":
-        return first_chunk.startswith(b"\x89PNG\r\n\x1a\n")
-    if m == "image/jpeg":
-        return first_chunk.startswith(b"\xff\xd8\xff")
-    if m == "image/gif":
-        return first_chunk.startswith(b"GIF87a") or first_chunk.startswith(b"GIF89a")
-    if m == "image/webp":
-        return (
-            len(first_chunk) >= 12
-            and first_chunk.startswith(b"RIFF")
-            and (first_chunk[8:12] == b"WEBP")
-        )
-    return False
 
 
 @router.post("/senders/allow-remote-images", response_model=RemoteImagesAllowedOut)

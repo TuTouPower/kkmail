@@ -1,0 +1,67 @@
+.compose-window, .compose-mini {
+  position: fixed;
+  z-index: 40;
+  right: 16px;
+  bottom: 16px;
+  max-width: calc(100vw - 32px);
+  padding: 16px;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-popover);
+  overflow-wrap: anywhere;
+}
+.compose-window {
+  width: 560px;
+  height: min(680px, calc(100dvh - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.compose-window.is-mobile {
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  border-radius: 0;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+.compose-window header, .compose-window footer, .compose-window label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.compose-window header strong { margin-right: auto; }
+.compose-window button, .compose-window footer label {
+  cursor: pointer;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 9px;
+}
+.compose-window button:not(.is-primary), .compose-window footer label {
+  color: var(--primary);
+  background: var(--surface-2);
+}
+.compose-window button:disabled { opacity: 0.5; cursor: default; }
+.compose-window .compose-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border: none;
+  padding: 0;
+  overflow-y: auto;
+}
+.compose-scroll > * { margin-bottom: 10px; }
+.compose-scroll article, .compose-scroll label { border-bottom: 1px solid var(--line); padding: 6px 0; }
+.compose-window input, .compose-window textarea {
+  min-width: 0;
+  flex: 1;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: none;
+}
+.compose-window textarea { width: 100%; min-height: 170px; resize: vertical; }
+.compose-window small { color: var(--muted); }
+.compose-window [role="alert"] { color: var(--red); }

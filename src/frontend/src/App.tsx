@@ -17,12 +17,14 @@ import { workspaceGridColumns } from './lib/workspaceLayout'
 import { useMailCoreRealtime } from './hooks/useMailCoreRealtime'
 import { resolveTheme } from './lib/theme'
 
+const Composer = lazy(() => import('./components/composer'))
 const Sidebar = lazy(() => import('./components/Sidebar'))
 const MessageReader = lazy(() => import('./components/MessageReader'))
 const SettingsPage = lazy(() => import('./components/SettingsModal'))
 const UiReferenceOverlay = lazy(() => import('./components/UiReferenceOverlay'))
 
 function App() {
+  const composePanel = useMailStore(s => s.composePanel)
   const theme = useMailStore((s) => s.theme)
   const mobileView = useMailStore((s) => s.mobileView)
   const sidebarCollapsed = useMailStore((s) => s.sidebarCollapsed)
@@ -328,6 +330,7 @@ function App() {
             )}
           </AnimatePresence>
         )}
+        {composePanel && <Suspense fallback={null}><Composer /></Suspense>}
         {uiReferenceEnabled && (
           <Suspense fallback={null}>
             <UiReferenceOverlay />

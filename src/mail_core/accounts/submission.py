@@ -65,6 +65,10 @@ def _check_sender(account, mail: EmailMessage) -> None:
 
 def envelope(account, mail: EmailMessage) -> list[str]:
     _check_sender(account, mail)
+    return recipient_addresses(mail)
+
+
+def recipient_addresses(mail: EmailMessage) -> list[str]:
     recipients = []
     for key in ("To", "Cc", "Bcc"):
         for header in mail.get_all(key, []):
@@ -112,8 +116,12 @@ def smtp_login(account, settings: SMTPSettings, password: str) -> _SMTP:
         raise ValueError("无法连接发信服务器，请检查地址、端口和网络") from None
 
 
-def _reject_redirect(_target: str) -> None:
-    raise NetworkSecurityError("Graph submission redirect denied")
+_SEND_URL = "https://graph.microsoft.com/v1.0/me/sendMail"
+
+
+def _validate_submission_url(target: str) -> None:
+    if target != _SEND_URL:
+        raise NetworkSecurityError("Graph submission redirect denied")
 
 
 def _graph(account, mail):
@@ -126,13 +134,13 @@ def _graph(account, mail):
     except Exception:
         raise ValueError("微软发信授权不可用，请重新授权") from None
     request = Request(
-        "https://graph.microsoft.com/v1.0/me/sendMail",
+        _SEND_URL,
         data=base64.b64encode(mail.as_bytes(policy=policy.SMTP)),
         headers={"Authorization": f"Bearer {token}", "Content-Type": "text/plain"},
     )
     try:
         with urlopen_outbound(request, explicit_proxy=proxy, proxy_mode=mode,
-                              max_redirects=0, redirect_validator=_reject_redirect, timeout=30) as response:
+                              max_redirects=0, redirect_validator=_validate_submission_url, timeout=30) as response:
             return SubmissionResult("accepted" if response.status == 202 else "unknown")
     except HTTPError as exc:
         if exc.code in (401, 403):

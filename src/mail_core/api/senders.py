@@ -32,6 +32,7 @@ _HOSTS = {
 class SenderOut(BaseModel):
     id: UUID
     email: str
+    provider: str
     enabled: bool
     available: bool
     is_default: bool
@@ -46,7 +47,7 @@ def _sender(account, config, preferred):
     domain = account.email.rpartition("@")[2].lower()
     enabled = bool(config.get("enabled"))
     return SenderOut(
-        id=account.id, email=account.email, enabled=enabled,
+        id=account.id, email=account.email, provider=account.provider, enabled=enabled,
         available=enabled and account.sync_enabled, is_default=str(account.id) == preferred,
         host=smtp.get("host", _HOSTS.get(domain, "")),
         port=smtp.get("port", 587 if domain == "icloud.com" else 465),

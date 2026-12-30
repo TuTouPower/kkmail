@@ -1,0 +1,18 @@
+{
+  "tid": "t0253",
+  "attempt": 2,
+  "execution_id": "fe644a5da4df44c992048911ee234cfd",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0253_basic_composer",
+  "base_sha": "6b8c49742b596dcebbbee230eb99d78a4c78adab",
+  "spec_source_sha": "52fb1494124eced9db38ffc5abd14f606b14edf2",
+  "tests": "隔离 PostgreSQL 及迁移、回收、网关、投递定向测试 47 项通过，新增发件箱结果及隐私断言后重跑 test_outgoing_pg 9 项通过。第二轮后端 51 项及前端定向 66 项通过，build、lint、css:check、OpenAPI 同步和文档敏感检查通过。",
+  "blackbox": "scripts/run_full_stack_e2e.py 启动隔离数据库、Worker、FastAPI 与 Chromium，验证写信、附件、最小化、刷新续写、手机布局。另用当前生成器与投递通道完成 Gmail、微软各一封本人自发自收并检查收件箱。证据见 .scratch/e2e_t0253/round_two.log，.scratch/e2e_t0253/scope.md，.scratch/e2e_t0253/gmail_delivery.log，.scratch/e2e_t0253/graph_consented_delivery.log。",
+  "review": "第 3 轮代码和测试均通过，真实投递回执单独归档。",
+  "review_scope": "055ac76168dea761",
+  "follow_up_tasks": [
+    "t0270"
+  ],
+  "findings": []
+}

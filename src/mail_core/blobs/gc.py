@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from mail_core.blobs.archive import blob_root
 from mail_core.blobs.quota import acquire_blob_digest_lock
 from mail_core.blobs.store import BlobStore
-from mail_core.mail.storage.models import Attachment, Message, MessageBlob
+from mail_core.mail.storage.models import Attachment, Message, MessageBlob, OutgoingFile
 
 log = logging.getLogger("mail_core.blobs.gc")
 _GC_RECONCILE_BATCH_SIZE = 1000
@@ -54,8 +54,13 @@ def mark_unreferenced_blobs(session: Session, *, now: datetime | None = None) ->
                 .group_by(Attachment.blob_id)
             ).all()
         )
+        draft_counts = dict(session.execute(
+            select(OutgoingFile.blob_id, func.count())
+            .where(OutgoingFile.blob_id.in_(blob_ids))
+            .group_by(OutgoingFile.blob_id)
+        ).all())
         for blob in blobs:
-            n = int(link_counts.get(blob.id, 0)) + int(att_counts.get(blob.id, 0))
+            n = sum(counts.get(blob.id, 0) for counts in (link_counts, att_counts, draft_counts))
             changed = False
             if int(blob.ref_count) != n:
                 blob.ref_count = n

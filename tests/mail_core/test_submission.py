@@ -156,3 +156,28 @@ def test_graph_uncertain_protocol_and_refuses_redirect(monkeypatch):
     for opener in (malformed, redirect):
         monkeypatch.setattr(send, "urlopen_outbound", opener)
         assert send.submit(a, cfg, message()).state == "unknown"
+
+
+def test_graph_allows_initial_destination_but_never_redirects(monkeypatch):
+    from contextlib import nullcontext
+    import urllib.request
+    from mail_core.net.http_client import _SecurityRedirectHandler
+    from mail_core.net.policy import NetworkSecurityError
+
+    actual = []
+    def local_opener(*handlers):
+        redirect = next(h for h in handlers if isinstance(h, _SecurityRedirectHandler))
+        def accept(req, **opts):
+            actual.append(req.full_url)
+            with pytest.raises(NetworkSecurityError):
+                redirect.http_error_302(req, None, 302, "", {"Location": req.full_url})
+            return nullcontext(SimpleNamespace(status=202))
+        return SimpleNamespace(open=accept)
+
+    monkeypatch.setattr(urllib.request, "build_opener", local_opener)
+    monkeypatch.setattr(send.OAuthTokenClient, "get_access_token", lambda self: uuid4().hex)
+    monkeypatch.setattr(send, "get_credential_store", lambda: None)
+    a = account("graph")
+    config = dict(enabled=True, provider=a.provider, email=a.email)
+    assert send.submit(a, config, message()).state == "accepted"
+    assert actual == ["https://graph.microsoft.com/v1.0/me/sendMail"]

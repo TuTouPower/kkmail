@@ -14,7 +14,7 @@ from sqlalchemy.engine import Connection, Engine, make_url
 
 LOG = logging.getLogger("mail_core.db.baseline")
 UNIFIED_BASELINE_REVISION = "20261204_0001"
-CURRENT_HEAD_REVISION = "20261212_0002"
+CURRENT_HEAD_REVISION = "20261230_0003"
 CORE_CRITICAL_TABLES: frozenset[str] = frozenset(
     {"accounts", "folders", "messages", "sync_checkpoints"}
 )
@@ -41,6 +41,8 @@ def purge_legacy_app_settings(bind: Engine | Connection) -> None:
 REQUIRED_TABLES: frozenset[str] = frozenset(
     {
         "account_groups",
+        "outgoing_messages",
+        "outgoing_files",
         "credential_secrets",
         "app_settings",
         "auth_credentials",

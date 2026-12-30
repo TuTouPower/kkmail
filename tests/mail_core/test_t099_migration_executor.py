@@ -253,3 +253,28 @@ def test_ac003_check_only_on_upgradeable_database_writes_nothing(pg_db, monkeypa
 
     baseline.run_migration(db_url, dry_run=True)
     assert _snapshot(db_url) == before
+
+
+def test_outgoing_upgrade_and_safe_downgrade(pg_db):
+    db_url = pg_db()
+    cfg = baseline.alembic_config()
+    cfg.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
+    prev = "20261212_0002"
+    command.upgrade(cfg, prev)
+    engine = create_engine(db_url, poolclass=NullPool)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO app_settings(key,value) VALUES ('app_timezone','Asia/Shanghai')"))
+    command.upgrade(cfg, "head")
+    assert not baseline.verify_baseline_schema(engine)
+    command.downgrade(cfg, prev)
+    assert "outgoing_messages" not in inspect(engine).get_table_names()
+    command.upgrade(cfg, "head")
+    with engine.begin() as conn:
+        assert conn.scalar(text("SELECT value FROM app_settings WHERE key='app_timezone'")) == 'Asia/Shanghai'
+        conn.execute(text("""INSERT INTO outgoing_messages(id,revision,state,content,refused,updated_at)
+            VALUES (gen_random_uuid(),1,'draft','{}','[]',now())"""))
+    with pytest.raises(RuntimeError, match="preserve outgoing"):
+        command.downgrade(cfg, prev)
+    with engine.connect() as conn:
+        assert conn.scalar(text('SELECT count(*) FROM outgoing_messages')) == 1
+    engine.dispose()
