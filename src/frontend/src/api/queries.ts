@@ -3,6 +3,7 @@ import { api, type AccountSummary } from './client'
 import { logDiagnostic } from '../lib/diagnostics'
 import { mailKey } from '../lib/mailKey'
 import { postMailCoreMessageFlag, postMailCoreMessageRead } from './mailCore'
+import { MUTATION_BATCH_SIZE, mutationLimiter } from '../lib/batch'
 import { useMailStore } from '../store/mailStore'
 export interface GroupItem {
   id: string
@@ -317,7 +318,6 @@ export function removeCachedMailByIds(ids: Iterable<string>) {
 export function setCachedReadState(keys: Iterable<string>, isRead: boolean) {
   setReadStateCache(keys, isRead, true)
 }
-const READ_MUTATION_BATCH_SIZE = 50
 type ReadStatus = MailItem['is_read']
 type CachedGlobalStats = { total_unread: number | null; accounts: Array<{ account_id: string; unread_count: number | null }> }
 const readOperationRevisions = new Map<string, number>()
@@ -562,7 +562,7 @@ async function postReadInOrder(item: MailItem, nextRead: boolean): Promise<void>
   const key = mailKey(item)
   const previous = pendingReadRequests.get(key)
   const request = (previous ? previous.catch(() => {}) : Promise.resolve()).then(async () => {
-    const result = await postMailCoreMessageRead(item.id, nextRead)
+    const result = await mutationLimiter.run(() => postMailCoreMessageRead(item.id, nextRead))
     if (result.success === false) throw new Error('服务器未接受已读状态更新')
   })
   pendingReadRequests.set(key, request)
@@ -572,7 +572,21 @@ async function postReadInOrder(item: MailItem, nextRead: boolean): Promise<void>
     if (pendingReadRequests.get(key) === request) pendingReadRequests.delete(key)
   }
 }
-export async function setReadOptimistic(items: MailItem[], nextRead: boolean, deferRefresh = false) {
+async function rollbackReadTargets(items: Array<MailItem & { key: string }>, nextRead: boolean, revisions: Map<string, number>): Promise<boolean> {
+  let shouldInvalidate = false
+  for (const item of items) {
+    const currentStates = readStatesForKeys([item.key]).get(item.key) || []
+    if (readOperationRevisions.get(item.key) === revisions.get(item.key)
+        && currentStates.length > 0
+        && currentStates.every((state) => state === nextRead)) {
+      setReadStateCache([item.key], item.is_read, true)
+    } else {
+      shouldInvalidate = true
+    }
+  }
+  return shouldInvalidate
+}
+export async function setReadOptimistic(items: MailItem[], nextRead: boolean, deferRefresh = false, failuresOut?: MailItem[]) {
   const validItems = new Map<string, MailItem>()
   for (const item of items) {
     if (!item || typeof item.id !== 'string' || !item.id.trim()) continue
@@ -613,8 +627,17 @@ export async function setReadOptimistic(items: MailItem[], nextRead: boolean, de
   try {
     await preparation
     if (!targets.length) return
-    for (let start = 0; start < targets.length; start += READ_MUTATION_BATCH_SIZE) {
-      const batch = targets.slice(start, start + READ_MUTATION_BATCH_SIZE)
+    if (failuresOut) {
+      // Register every per-message intent synchronously in original order; the shared limiter caps network concurrency.
+      const results = await Promise.allSettled(targets.map((item) => postReadInOrder(item, nextRead)))
+      const failedItems = targets.filter((_, index) => results[index].status === 'rejected')
+      failuresOut.push(...failedItems)
+      if (await rollbackReadTargets(failedItems, nextRead, revisions)) await invalidateMailListQueries()
+      if (!deferRefresh) await invalidateMailStatsQueries()
+      return
+    }
+    for (let start = 0; start < targets.length; start += MUTATION_BATCH_SIZE) {
+      const batch = targets.slice(start, start + MUTATION_BATCH_SIZE)
       const results = await Promise.allSettled(batch.map((item) => postReadInOrder(item, nextRead)))
       const failed: string[] = []
       const failedItems: Array<typeof targets[number]> = []
@@ -627,18 +650,7 @@ export async function setReadOptimistic(items: MailItem[], nextRead: boolean, de
       })
       if (failed.length) {
         const rollbackItems = [...failedItems, ...targets.slice(start + batch.length)]
-        let shouldInvalidate = false
-        for (const item of rollbackItems) {
-          const currentStates = readStatesForKeys([item.key]).get(item.key) || []
-          if (readOperationRevisions.get(item.key) === revisions.get(item.key)
-              && currentStates.length > 0
-              && currentStates.every((state) => state === nextRead)) {
-            setReadStateCache([item.key], item.is_read, true)
-          } else {
-            shouldInvalidate = true
-          }
-        }
-        if (shouldInvalidate) await invalidateMailListQueries()
+        if (await rollbackReadTargets(rollbackItems, nextRead, revisions)) await invalidateMailListQueries()
         if (!deferRefresh) await invalidateMailStatsQueries()
         throw new Error(failed.join('；'))
       }
@@ -656,6 +668,65 @@ export async function markReadOptimistic(items: MailItem[]) {
 }
 const flagOperationRevisions = new Map<string, number>()
 const pendingFlagRequests = new Map<string, Promise<void>>()
+function scheduleFlagOperation(
+  item: MailItem,
+  nextFlagged: boolean,
+  revision: number,
+  priorFlagged: boolean | null,
+  onLastSettled?: () => Promise<void>,
+): Promise<void> {
+  const key = mailKey(item)
+  const previous = pendingFlagRequests.get(key)
+  const run = (previous ? previous.catch(() => {}) : Promise.resolve()).then(async () => {
+    try {
+      const result = await mutationLimiter.run(() => postMailCoreMessageFlag(item.id, nextFlagged))
+      if (result.success === false) throw new Error('服务器未接受旗标更新')
+    } catch (err) {
+      if (flagOperationRevisions.get(key) === revision) {
+        patchCachedMail([key], { is_flagged: priorFlagged })
+      }
+      throw err
+    }
+  })
+  pendingFlagRequests.set(key, run)
+  return run.finally(() => {
+    if (pendingFlagRequests.get(key) === run) {
+      pendingFlagRequests.delete(key)
+      if (flagOperationRevisions.get(key) === revision) flagOperationRevisions.delete(key)
+      return onLastSettled?.()
+    }
+  })
+}
+export async function flagOptimisticMany(items: MailItem[], nextFlagged: boolean, deferRefresh = false): Promise<MailItem[]> {
+  const unique = new Map<string, MailItem>()
+  for (const item of items) {
+    if (!item || typeof item.id !== 'string' || !item.id.trim()) continue
+    const key = mailKey(item)
+    if (!unique.has(key)) unique.set(key, item)
+  }
+  if (!unique.size) return []
+  const chosen = [...unique.values()]
+  const cachedIndex = buildCachedMailIndex()
+  const revisions = new Map<string, number>()
+  const priorFlagged = new Map<string, boolean | null>()
+  for (const item of chosen) {
+    const key = mailKey(item)
+    revisions.set(key, (flagOperationRevisions.get(key) || 0) + 1)
+    flagOperationRevisions.set(key, revisions.get(key)!)
+    const cached = cachedIndex.get(key)
+    priorFlagged.set(key, cached ? cached.is_flagged : item.is_flagged)
+  }
+  patchCachedMail(chosen.map((item) => mailKey(item)), { is_flagged: nextFlagged })
+  // Register every per-message intent synchronously in original order; the shared limiter caps network concurrency.
+  const runs = chosen.map((item) => {
+    const key = mailKey(item)
+    return scheduleFlagOperation(item, nextFlagged, revisions.get(key)!, priorFlagged.get(key) ?? null)
+  })
+  const results = await Promise.allSettled(runs)
+  if (!deferRefresh) await invalidateMailListQueries().catch(() => {})
+  return chosen.filter((_, index) => results[index].status === 'rejected')
+}
+
 export async function flagOptimistic(item: MailItem, nextFlagged: boolean, deferRefresh = false): Promise<void> {
   const key = mailKey(item)
   const revision = (flagOperationRevisions.get(key) || 0) + 1
@@ -663,24 +734,7 @@ export async function flagOptimistic(item: MailItem, nextFlagged: boolean, defer
   const cached = findCachedMail(key)
   const priorFlagged = cached ? cached.is_flagged : item.is_flagged
   patchCachedMail([key], { is_flagged: nextFlagged })
-  const previous = pendingFlagRequests.get(key) || Promise.resolve()
-  const run = previous.catch(() => {}).then(async () => {
-    try {
-      const result = await postMailCoreMessageFlag(item.id, nextFlagged)
-      if (result.success === false) throw new Error('服务器未接受旗标更新')
-    } catch (err) {
-      if (flagOperationRevisions.get(key) === revision) { patchCachedMail([key], { is_flagged: priorFlagged }) }
-      throw err
-    }
+  await scheduleFlagOperation(item, nextFlagged, revision, priorFlagged, deferRefresh ? undefined : async () => {
+    await invalidateMailListQueries().catch(() => {})
   })
-  pendingFlagRequests.set(key, run)
-  try {
-    await run
-  } finally {
-    if (pendingFlagRequests.get(key) === run) {
-      pendingFlagRequests.delete(key)
-      if (flagOperationRevisions.get(key) === revision) flagOperationRevisions.delete(key)
-      if (!deferRefresh) await invalidateMailListQueries().catch(() => {})
-    }
-  }
 }

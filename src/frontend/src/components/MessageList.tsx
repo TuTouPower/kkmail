@@ -2,9 +2,11 @@ import { SwipeRow } from './swipe_row'
 import { maskCodes } from '../lib/mask_codes'
 import { CodeButtons, RecentCodes } from './verification_codes'
 import { useSelection } from './use_selection'
+import { useMailListQueries } from './use_mail_list_queries'
+import { isSearchTrigger, useSearchInput } from './use_search_input'
 import { Highlight, SearchTools } from './search_tools'
 import { useLayoutEffect, memo, useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Search, RefreshCw, CheckCircle, SortAsc, Paperclip, X, Check, Flag, Mail, MailOpen, Trash2, ExternalLink, PanelLeft } from 'lucide-react'
 import { api, apiRequest } from '../api/client'
 import { CollapseDisclosure, GlidingPill, RollingNumber } from '../design-system/motion'
@@ -15,9 +17,9 @@ import { globalFolderStatsQueryOptions } from '../api/globalStats'
 import { accountScope, applyCachedReadStateWithRollback, beginReadMutation, fetchAccounts, flagOptimistic, invalidateMailListQueries, invalidateMailStatsQueries, markReadOptimistic, setReadOptimistic, queryClient, queryKeys, removeCachedMail, type MailItem } from '../api/queries'
 import { resolveViewScope, syncScopeForView } from '../lib/viewScope'
 import { newSyncClientRequestId } from '../lib/syncClientId'
-import { fetchGlobalStats, fetchMailCoreInbox, fetchMailCoreMessage, fetchMailCoreSearch, mailCoreToMailDetail, mailCoreToMailItem, postMailCoreMarkAllRead, postMailCoreMessageTrash } from '../api/mailCore'
+import { fetchGlobalStats, fetchMailCoreMessage, mailCoreToMailDetail, postMailCoreMarkAllRead, postMailCoreMessageTrash } from '../api/mailCore'
 import type { AccountFolderStatsItemOut, AccountFolderStatsOut } from '../api/schemaTypes'
-import { hasMailId, mailKey } from '../lib/mailKey'
+import { mailKey } from '../lib/mailKey'
 import { MOBILE_MAX_WIDTH, useIsWide } from '../lib/viewport'
 import { listTitle } from '../lib/listTitle'
 import { confirmAction, errorMessage } from '../lib/actions'
@@ -25,23 +27,11 @@ import { displayName } from '../lib/displayName'
 import { formatListDate } from '../lib/listDate'
 import { previewText } from '../lib/previewText'
 import { useMailStore } from '../store/mailStore'
-export const SEARCH_MIN_CHARS = 2
-export const SEARCH_DEBOUNCE_MS = 250
-const LIST_LIMIT = 100
 const MESSAGE_ROW_HEIGHT = 96
 const MESSAGE_ROW_GAP = 4
 const MESSAGE_ROW_SLOT_HEIGHT = MESSAGE_ROW_HEIGHT + MESSAGE_ROW_GAP
 const MESSAGE_LIST_OVERSCAN = 8
 const FALLBACK_MESSAGE_LIST_HEIGHT = 600
-function isCjkTrigger(q: string): boolean {
-  const trimmed = q.trim()
-  return trimmed.length >= 1 && /[\u4e00-\u9fa5]/.test(trimmed)
-}
-function isSearchTrigger(q: string): boolean {
-  const trimmed = q.trim()
-  if (isCjkTrigger(trimmed)) { return true }
-  return trimmed.length >= SEARCH_MIN_CHARS
-}
 const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarToggleRef?: Ref<HTMLButtonElement> }) {
   const view = useMailStore((s) => s.view)
   const selectedKey = useMailStore((s) => s.selectedKey)
@@ -66,29 +56,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const selectAll = useMailStore((s) => s.selectAll)
   const clearSelected = useMailStore((s) => s.clearSelected)
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
-  const [searchInput, setSearchInput] = useState(search)
-  const previousSearch = useRef(search)
-  const [isComposing, setIsComposing] = useState(false)
-  useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- sync local input when shared navigation search changes.
-    setSearchInput(search)
-  }, [search])
-  useEffect(() => {
-    if (previousSearch.current !== search) { previousSearch.current = search; return }
-    if (searchInput === search) return
-    if (isComposing) return
-    const trimmed = searchInput.trim()
-    if (!trimmed) {
-      setSearch('')
-      return
-    }
-    if (isCjkTrigger(trimmed)) {
-      setSearch(searchInput)
-      return
-    }
-    const timer = setTimeout(() => { setSearch(searchInput) }, SEARCH_DEBOUNCE_MS)
-    return () => clearTimeout(timer)
-  }, [searchInput, search, isComposing, setSearch])
+  const { searchInput, setSearchInput, setIsComposing } = useSearchInput(search, setSearch)
   const accountsQuery = useQuery({ queryKey: queryKeys.accounts, queryFn: fetchAccounts })
   const accounts = accountsQuery.data || []
   const viewScope = resolveViewScope(view)
@@ -101,75 +69,12 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const term = search.trim()
   const searching = isSearchTrigger(term)
   const listScope = accountScope(accountId)
-  interface InboxPageData {
-    items: MailItem[]
-    next_cursor: string | null
-  }
-  interface SearchPageData {
-    items: MailItem[]
-    next_cursor: string | null
-    next_offset: number | null
-    total: number
-    unread_total: number | null
-  }
-  type SearchPageCursor = { cursor?: string; offset?: number }
   const is_unread = effectiveFilter === 'unread' ? false : undefined
   const is_flagged = listFilter === 'flagged' ? true : undefined
   const sortOrder = sortNewest ? 'desc' : 'asc'
-  const inboxInfiniteQuery = useInfiniteQuery<InboxPageData, Error, { pages: InboxPageData[]; pageParams: (string | null)[] }, readonly unknown[], string | null>({
-    queryKey: queryKeys.inbox(listScope, effectiveFilter, folderRole, sortOrder, folderId, groupId),
-    queryFn: async ({ pageParam, signal }) => {
-      const page = await fetchMailCoreInbox({
-        limit: LIST_LIMIT,
-        accountId,
-        groupId,
-        folder_id: folderId,
-        is_read: is_unread,
-        is_flagged: is_flagged,
-        folder_role: folderId ? undefined : folderRole,
-        sort_order: sortOrder,
-        cursor: pageParam || undefined,
-        signal,
-      })
-      return { items: page.items.filter(hasMailId).map(mailCoreToMailItem), next_cursor: page.next_cursor ?? null, }
-    },
-    initialPageParam: null,
-    getNextPageParam: (lastPage) => lastPage.next_cursor ?? null,
-    enabled: !searching,
-    retry: false,
-  })
-  const searchInfiniteQuery = useInfiniteQuery<SearchPageData, Error, { pages: SearchPageData[]; pageParams: SearchPageCursor[] }, readonly unknown[], SearchPageCursor>({
-    queryKey: [...queryKeys.search(term, listScope, groupId, folderId, folderRole, effectiveFilter), ...(quickSender ? ['exact-sender'] : [])],
-    queryFn: async ({ pageParam, signal }) => {
-      const page = await fetchMailCoreSearch(term, {
-        exactSender: !!quickSender,
-        accountId,
-        groupId,
-        folderId,
-        folderRole: folderId ? undefined : (folderRole !== 'inbox' ? folderRole : undefined),
-        is_read: is_unread,
-        is_flagged: is_flagged,
-        cursor: pageParam.cursor,
-        limit: LIST_LIMIT,
-        offset: pageParam.offset ?? 0,
-        signal,
-      })
-      return {
-        items: page.items.filter(hasMailId).map(m => ({ ...mailCoreToMailItem(m), matchContext: page.contexts?.[m.id] })),
-        next_cursor: page.next_cursor ?? null,
-        next_offset: page.next_offset ?? null,
-        total: page.total,
-        unread_total: typeof page.unread_total === 'number' ? page.unread_total : null,
-      }
-    },
-    initialPageParam: { offset: 0 },
-    getNextPageParam: (lastPage) => {
-      if (lastPage.next_cursor) return { cursor: lastPage.next_cursor, offset: lastPage.next_offset ?? 0 }
-      if (lastPage.next_offset !== null && lastPage.next_offset !== undefined) return { offset: lastPage.next_offset }
-      return null
-    },
-    enabled: searching,
-    retry: false,
+  const { inboxInfiniteQuery, searchInfiniteQuery, active, raw } = useMailListQueries({
+    searching, term, quickSender: !!quickSender, listScope, accountId, groupId, folderId, folderRole,
+    effectiveFilter, is_unread, is_flagged, sortOrder,
   })
   const folderStatsScope = groupId ? `group:${groupId}` : accountId ? `account:${accountId}` : 'all'
   const enabledStatsAccountIds = accounts
@@ -215,20 +120,6 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       : undefined
     : folderStatsQuery.data
   const folderStatsFailed = shareGlobalStats ? sharedStatsQuery.isError : folderStatsQuery.isError
-  const active = searching ? searchInfiniteQuery : inboxInfiniteQuery
-  const pages = active.data?.pages
-  const raw: MailItem[] = useMemo(() => {
-    const all = (pages ?? []).flatMap((p) => p.items)
-    const seen = new Set<string>()
-    const deduped: MailItem[] = []
-    for (const item of all) {
-      if (!seen.has(item.id)) {
-        seen.add(item.id)
-        deduped.push(item)
-      }
-    }
-    return deduped
-  }, [pages])
   const hasMore = Boolean(searching ? searchInfiniteQuery.hasNextPage : inboxInfiniteQuery.hasNextPage)
   const loadingMore = Boolean(searching ? searchInfiniteQuery.isFetchingNextPage : inboxInfiniteQuery.isFetchingNextPage)
   const firstSearchPage = searchInfiniteQuery.data?.pages?.[0]
