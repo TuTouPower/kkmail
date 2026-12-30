@@ -5,9 +5,9 @@ from uuid import UUID, uuid4
 from typing import Literal
 from mail_core.mail.application.correspondence import conversation, derive
 
-from pydantic import BaseModel
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from sqlalchemy import select
+from pydantic import BaseModel, Field
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from sqlalchemy import select, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from mail_core.api.senders import _session_only
@@ -30,29 +30,85 @@ def _find(session, uid, revision=None):
     return msg
 
 
-def _summary(row):
+class OutgoingSummary(BaseModel):
+    id: UUID
+    state: str
+    history: bool = False
+    revision: int
+    updated_at: datetime
+    due_at: datetime | None = None
+    submitted_at: datetime | None = None
+    refused: list[str] = Field(default_factory=list)
+    sender_id: UUID | None = None
+    sender: str | None = None
+    subject: str | None = None
+
+
+class OutgoingDetail(OutgoingSummary):
+    draft: Draft
+
+
+def _summary(row) -> dict:
     return dict(id=row.id, state=row.state, history=bool(row.content.get("history")), revision=row.revision, updated_at=row.updated_at,
                 due_at=row.due_at, submitted_at=row.submitted_at, refused=row.refused,
                 sender_id=row.content.get("sender_id"), sender=row.content.get("sender"),
                 subject=row.content.get("subject"))
 
 
-@router.get("")
-def messages():
+@router.get("", response_model=list[OutgoingSummary])
+def messages(
+    state: Literal["draft", "waiting", "sending", "accepted", "partial", "rejected", "unknown"] | None = None,
+    exclude_draft: bool = False,
+    limit: int = Query(100, ge=1, le=500),
+    before_updated_at: datetime | None = None,
+    before_id: UUID | None = None,
+):
+    if (before_updated_at is None) != (before_id is None):
+        raise HTTPException(422, "分页游标参数需成对提供")
+    content = OutgoingMessage.content
+    ordering = (OutgoingMessage.updated_at.desc(), OutgoingMessage.id.desc())
+    page = select(OutgoingMessage.id).order_by(*ordering).limit(limit)
+    if state:
+        page = page.where(OutgoingMessage.state == state)
+    if exclude_draft:
+        page = page.where(OutgoingMessage.state != "draft")
+    if before_updated_at is not None and before_id is not None:
+        page = page.where(tuple_(OutgoingMessage.updated_at, OutgoingMessage.id) < (before_updated_at, before_id))
+    page_rows = page.subquery("page")
+    stmt = (
+        select(
+            OutgoingMessage.id, OutgoingMessage.state, OutgoingMessage.revision,
+            OutgoingMessage.updated_at, OutgoingMessage.due_at,
+            OutgoingMessage.submitted_at, OutgoingMessage.refused,
+            content["sender_id"].astext.label("sender_id"),
+            content["sender"].astext.label("sender"),
+            content["subject"].astext.label("subject"),
+            (content["history"].astext == "true").label("history"),
+        )
+        .join(page_rows, OutgoingMessage.id == page_rows.c.id)
+        .order_by(*ordering)
+    )
     with get_session_factory()() as session:
-        return [_summary(m) for m in session.scalars(select(OutgoingMessage).order_by(
-            OutgoingMessage.updated_at.desc()
-        ))]
+        rows = session.execute(stmt).all()
+    return [
+        OutgoingSummary(
+            id=r.id, state=r.state, history=bool(r.history), revision=r.revision,
+            updated_at=r.updated_at, due_at=r.due_at, submitted_at=r.submitted_at,
+            refused=list(r.refused or []),
+            sender_id=UUID(r.sender_id) if r.sender_id else None,
+            sender=r.sender, subject=r.subject)
+        for r in rows
+    ]
 
 
-@router.get("/{uid}")
+@router.get("/{uid}", response_model=OutgoingDetail)
 def detail(uid: UUID):
     with get_session_factory()() as session:
         row = _find(session, uid)
-        return dict(**_summary(row), draft=row.content)
+        return {**_summary(row), "draft": row.content}
 
 
-@router.put("/{uid}")
+@router.put("/{uid}", response_model=OutgoingSummary)
 def save(uid: UUID, revision: int, body: Draft):
     try:
         with get_session_factory().begin() as session:
@@ -97,7 +153,7 @@ def save(uid: UUID, revision: int, body: Draft):
         raise HTTPException(400, "附件未保存，请检查大小、文件和可用空间") from None
 
 
-@router.delete("/{uid}")
+@router.delete("/{uid}", response_model=bool)
 def discard(uid: UUID, revision: int):
     with get_session_factory().begin() as session:
         row = _find(session, uid, revision)
@@ -112,7 +168,7 @@ async def _wait_and_send(uid: UUID, revision: int, due_at: datetime):
     await asyncio.to_thread(deliver, uid, revision)
 
 
-@router.post("/{uid}/send")
+@router.post("/{uid}/send", response_model=OutgoingSummary)
 def enqueue(uid: UUID, revision: int, background: BackgroundTasks):
     with get_session_factory().begin() as session:
         row = _find(session, uid, revision)
@@ -130,7 +186,7 @@ def enqueue(uid: UUID, revision: int, background: BackgroundTasks):
         return _summary(row)
 
 
-@router.post("/{uid}/undo")
+@router.post("/{uid}/undo", response_model=OutgoingSummary)
 def undo(uid: UUID, revision: int):
     with get_session_factory().begin() as session:
         row = _find(session, uid, revision)

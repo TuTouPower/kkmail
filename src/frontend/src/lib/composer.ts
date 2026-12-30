@@ -2,20 +2,29 @@ import type { schemas } from '../api/schemaTypes'
 import { newUuid } from './account_providers'
 
 export type Draft = Omit<schemas['Draft'], 'files'> & { files: schemas['File'][] }
-export type Outgoing = {
-  id: string
-  revision: number
-  state: 'draft' | 'waiting' | 'sending' | 'accepted' | 'partial' | 'rejected' | 'unknown'
-  updated_at: string
-  history?: boolean
-  due_at?: string
-  submitted_at?: string
-  sender?: string
-  sender_id?: string
-  subject: string
+export type OutgoingState = 'draft' | 'waiting' | 'sending' | 'accepted' | 'partial' | 'rejected' | 'unknown'
+export type Outgoing = Omit<schemas['OutgoingSummary'], 'state' | 'refused' | 'subject'> & {
+  state: OutgoingState
   refused: string[]
+  subject: string | null
 }
-export type Editor = { id: string; revision: number; draft: Draft }
+export type OutgoingDetail = Omit<schemas['OutgoingDetail'], 'state' | 'refused' | 'subject' | 'draft'> & {
+  state: OutgoingState
+  refused: string[]
+  subject: string | null
+  draft: Draft
+}
+export type Editor = { id: string; revision: number; draft: Draft; state?: OutgoingState; refused?: string[] }
+export type OutgoingCursor = { updated_at: string; id: string } | null
+export function mergeOutgoingRows(previous: Outgoing[], incoming: Outgoing[]): Outgoing[] {
+  const byId = new Map(previous.map(row => [row.id, row]))
+  for (const row of incoming) byId.set(row.id, row)
+  return [...byId.values()].sort((a, b) => {
+    if (a.updated_at !== b.updated_at) return a.updated_at < b.updated_at ? 1 : -1
+    if (a.id === b.id) return 0
+    return a.id < b.id ? 1 : -1
+  })
+}
 export function newEditor(sender_id?: string): Editor {
   return { id: newUuid(), revision: 0, draft: { sender_id, to: '', cc: '', bcc: '', subject: '', text: '', files: [] } }
 }

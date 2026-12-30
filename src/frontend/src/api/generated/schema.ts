@@ -1779,6 +1779,75 @@ export interface components {
             /** Warn Identity */
             warn_identity: boolean;
         };
+        /** OutgoingDetail */
+        OutgoingDetail: {
+            draft: components["schemas"]["Draft"];
+            /** Due At */
+            due_at?: string | null;
+            /**
+             * History
+             * @default false
+             */
+            history: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Refused */
+            refused?: string[];
+            /** Revision */
+            revision: number;
+            /** Sender */
+            sender?: string | null;
+            /** Sender Id */
+            sender_id?: string | null;
+            /** State */
+            state: string;
+            /** Subject */
+            subject?: string | null;
+            /** Submitted At */
+            submitted_at?: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** OutgoingSummary */
+        OutgoingSummary: {
+            /** Due At */
+            due_at?: string | null;
+            /**
+             * History
+             * @default false
+             */
+            history: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Refused */
+            refused?: string[];
+            /** Revision */
+            revision: number;
+            /** Sender */
+            sender?: string | null;
+            /** Sender Id */
+            sender_id?: string | null;
+            /** State */
+            state: string;
+            /** Subject */
+            subject?: string | null;
+            /** Submitted At */
+            submitted_at?: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /** PageOut */
         PageOut: {
             /** Items */
@@ -3780,7 +3849,13 @@ export interface operations {
     };
     messages_api_outgoing_get: {
         parameters: {
-            query?: never;
+            query?: {
+                state?: ("draft" | "waiting" | "sending" | "accepted" | "partial" | "rejected" | "unknown") | null;
+                exclude_draft?: boolean;
+                limit?: number;
+                before_updated_at?: string | null;
+                before_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3793,7 +3868,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OutgoingSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3848,7 +3932,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OutgoingDetail"];
                 };
             };
             /** @description Validation Error */
@@ -3885,7 +3969,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OutgoingSummary"];
                 };
             };
             /** @description Validation Error */
@@ -3918,7 +4002,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": boolean;
                 };
             };
             /** @description Validation Error */
@@ -3951,7 +4035,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OutgoingSummary"];
                 };
             };
             /** @description Validation Error */
@@ -3984,7 +4068,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["OutgoingSummary"];
                 };
             };
             /** @description Validation Error */

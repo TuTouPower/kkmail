@@ -116,16 +116,7 @@ def _linked(session: Session, draft_id: UUID):
     )}
 
 
-def store_files(session: Session, draft_id: UUID, draft: Draft):
-    current = _linked(session, draft_id)
-    wanted = {f.id for f in draft.files}
-    if len(wanted) != len(draft.files):
-        raise ValueError("附件重复")
-    validate_limit("imap", sum(f.size for f in draft.files))
-    if not wanted and not current:
-        return
-    root = blob_root()
-    store = BlobStore(root)
+def _collect_uploads(draft: Draft, current, store: BlobStore):
     uploads = []
     for f in draft.files:
         if f.id in current:
@@ -138,6 +129,11 @@ def store_files(session: Session, draft_id: UUID, draft: Draft):
         if len(data) != f.size or not data:
             raise ValueError("附件为空或不完整")
         uploads.append((store.hash_plaintext(data), f, data))
+    return uploads
+
+
+def _persist_uploads(session: Session, draft_id: UUID, uploads, current, wanted, store: BlobStore):
+    root = blob_root()
     needed = sum(estimate_encrypted_size(len(data)) for digest, _, data in uploads if not store.exists(digest))
     reservation = reserve_quota(session, root=root, needed_bytes=needed, worker_id="compose",
                                 hard_limit_bytes=_resolve_archive_config({})[3])
@@ -155,15 +151,31 @@ def store_files(session: Session, draft_id: UUID, draft: Draft):
         release_quota_reservation(session, reservation)
 
 
-def prepare(session: Session, row: OutgoingMessage):
-    from mail_core.blobs.access import is_valid_image_magic
-    import mimetypes
+def store_files(session: Session, draft_id: UUID, draft: Draft):
+    current = _linked(session, draft_id)
+    wanted = {f.id for f in draft.files}
+    if len(wanted) != len(draft.files):
+        raise ValueError("附件重复")
+    validate_limit("imap", sum(f.size for f in draft.files))
+    if not wanted and not current:
+        return
+    store = BlobStore(blob_root())
+    uploads = _collect_uploads(draft, current, store)
+    _persist_uploads(session, draft_id, uploads, current, wanted, store)
 
-    draft = Draft.model_validate(row.content)
+
+def _require_sender(session: Session, row: OutgoingMessage, draft: Draft):
     account = session.get(Account, draft.sender_id) if draft.sender_id else None
     if (not account or account.email != row.content.get("sender") or not account.sync_enabled
             or not sender_config(session, account).get('enabled')):
         raise ValueError("请选择可用发件账号")
+    return account
+
+
+def _load_prepared_files(session: Session, row: OutgoingMessage, draft: Draft, account):
+    from mail_core.blobs.access import is_valid_image_magic
+    import mimetypes
+
     linked = _linked(session, row.id)
     validate_limit(account.provider, sum(f.plain_size for f, _ in linked.values()))
     files = []
@@ -177,6 +189,13 @@ def prepare(session: Session, row: OutgoingMessage):
         if not f.inline and f']({f.id})' in draft.text:
             raise ValueError("附件不能用作内嵌图片")
         files.append((f.id, f.name, mime, data))
+    return files
+
+
+def prepare(session: Session, row: OutgoingMessage):
+    draft = Draft.model_validate(row.content)
+    account = _require_sender(session, row, draft)
+    files = _load_prepared_files(session, row, draft, account)
     mail = build_mail(draft, account.email, files)
     recipients = envelope(account, mail)
     retry_only = row.content.get("retry_only")
