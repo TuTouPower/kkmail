@@ -1,0 +1,18 @@
+{
+  "tid": "t0259",
+  "attempt": 1,
+  "execution_id": "1863b5ec115c48ac88f5fff099775f84",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0259_search_result_tools",
+  "base_sha": "18d61c4c3bbd68ccee5d8f1304ff5aa3583991e5",
+  "spec_source_sha": "52fb1494124eced9db38ffc5abd14f606b14edf2",
+  "tests": "PostgreSQL 搜索 35 项、Vitest 列表、阅读器、搜索与缓存 146 项通过。构建、lint、OpenAPI 检查和 Chromium 冒烟 12 项通过。",
+  "blackbox": "隔离 PostgreSQL、FastAPI、Worker 和 Chromium 上执行 scripts/run_full_stack_e2e.py，搜索真实收件主题并核对高亮、命名收藏、恢复、快筛、返回、全选及取消，共 12 项通过。 证据见 `.scratch/e2e_t0259/round_three.log`。",
+  "review": "第 3 轮 PASS",
+  "review_scope": "44f09d2f2d74b7d3",
+  "follow_up_tasks": [
+    "t0271"
+  ],
+  "findings": []
+}

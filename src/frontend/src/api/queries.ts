@@ -12,6 +12,7 @@ export interface GroupItem {
   sort_order?: number
 }
 export interface MailItem {
+  matchContext?: string
   id: string
   subject: string
   from: string
@@ -569,7 +570,7 @@ async function postReadInOrder(item: MailItem, nextRead: boolean): Promise<void>
     if (pendingReadRequests.get(key) === request) pendingReadRequests.delete(key)
   }
 }
-export async function setReadOptimistic(items: MailItem[], nextRead: boolean) {
+export async function setReadOptimistic(items: MailItem[], nextRead: boolean, deferRefresh = false) {
   const validItems = new Map<string, MailItem>()
   for (const item of items) {
     if (!item || typeof item.id !== 'string' || !item.id.trim()) continue
@@ -636,11 +637,11 @@ export async function setReadOptimistic(items: MailItem[], nextRead: boolean) {
           }
         }
         if (shouldInvalidate) await invalidateMailListQueries()
-        await invalidateMailStatsQueries()
+        if (!deferRefresh) await invalidateMailStatsQueries()
         throw new Error(failed.join('；'))
       }
     }
-    await invalidateMailStatsQueries()
+    if (!deferRefresh) await invalidateMailStatsQueries()
   } finally {
     await releaseSingleReadMutation()
     for (const item of targets) {
@@ -653,7 +654,7 @@ export async function markReadOptimistic(items: MailItem[]) {
 }
 const flagOperationRevisions = new Map<string, number>()
 const pendingFlagRequests = new Map<string, Promise<void>>()
-export async function flagOptimistic(item: MailItem, nextFlagged: boolean): Promise<void> {
+export async function flagOptimistic(item: MailItem, nextFlagged: boolean, deferRefresh = false): Promise<void> {
   const key = mailKey(item)
   const revision = (flagOperationRevisions.get(key) || 0) + 1
   flagOperationRevisions.set(key, revision)
@@ -677,7 +678,7 @@ export async function flagOptimistic(item: MailItem, nextFlagged: boolean): Prom
     if (pendingFlagRequests.get(key) === run) {
       pendingFlagRequests.delete(key)
       if (flagOperationRevisions.get(key) === revision) flagOperationRevisions.delete(key)
-      await invalidateMailListQueries().catch(() => {})
+      if (!deferRefresh) await invalidateMailListQueries().catch(() => {})
     }
   }
 }

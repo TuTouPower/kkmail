@@ -53,6 +53,7 @@ export function fetchMailCoreInbox(q: MailCoreInboxQuery = {}): Promise<MailCore
   if (q.folder_id) params.set('folder_id', q.folder_id)
   return apiRequest(`/api/mail/inbox?${params.toString()}`, { signal: q.signal }) }
 export function fetchMailCoreSearch(query: string, opts: { accountId?: string
+    exactSender?: boolean
     groupId?: string
     folderId?: string
     folderRole?: string
@@ -62,6 +63,7 @@ export function fetchMailCoreSearch(query: string, opts: { accountId?: string
     limit?: number
     offset?: number
     signal?: AbortSignal } = {},): Promise<MailCoreSearchPage> { const params = new URLSearchParams({ q: query, limit: String(opts.limit ?? 50), offset: String(opts.offset ?? 0) })
+  if (opts.exactSender) params.set('exact_sender', 'true')
   if (opts.accountId) params.set('account_id', opts.accountId)
   if (opts.groupId) params.set('group_id', opts.groupId)
   if (opts.folderId) params.set('folder_id', opts.folderId)

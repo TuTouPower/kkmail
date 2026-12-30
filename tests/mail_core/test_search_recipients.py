@@ -122,3 +122,24 @@ def test_recipient_address_in_search_and_account():
         assert target_dto is not None
         assert "fe.ng@example.com" in target_dto.recipient_addresses
         assert "billing-alias@custom.io" in target_dto.recipient_addresses
+
+
+def test_exact_sender_and_literal_match_context():
+    from mail_core.mail.application.search import search_messages_page, match_contexts
+    with get_session_factory()() as session:
+        acc = Account(email="scope@example.org", provider="imap")
+        session.add(acc)
+        session.flush()
+        ids = []
+        for address in ("a@example.org", "ba@example.org"):
+            msg = Message(account_id=acc.id, remote_id=address, from_name="Same",
+                          from_address=address, subject="a@example.org", to_addresses=["proof@example.org"])
+            session.add(msg)
+            session.flush()
+            upsert_message_search(session, message_id=msg.id)
+            ids.append(msg.id)
+        session.flush()
+        page = search_messages_page(session, query="A@example.org", account_ids=[acc.id], exact_sender=True)
+        assert [m.id for m in page.items] == ids[:1] and page.total == 1
+        assert match_contexts(session, ids, "proof")[ids[0]].startswith("收件人")
+        assert match_contexts(session, ids, "absent") == {}

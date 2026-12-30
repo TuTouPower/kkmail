@@ -331,7 +331,12 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
             {currentTranslation?.status === 'error' && (<div role="status" className="reader-translation-error">{currentTranslation.error}</div>)}
           </CollapseDisclosure>
           <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 4, overflowWrap: 'anywhere' }}>
-            {senderAddress ? <>发件人：<CopyAddress address={senderAddress}>{senderAddress}</CopyAddress></> : ''}
+            {senderAddress ? <>发件人：<CopyAddress address={senderAddress}>{senderAddress}</CopyAddress><button className="sort-btn" onClick={() => {
+              const state = useMailStore.getState()
+              const scroll = document.querySelector('.message-list')?.scrollTop ?? 0
+              useMailStore.setState({ quickSender: state.quickSender ?? { query: state.search, scroll, filter: state.listFilter, newest: state.sortNewest },
+                search: senderAddress, selectedIds: [], mobileView: 'list' })
+            }}>同发件人</button></> : ''}
           </div>
           {detail && (<div data-ui="MR07" style={{ color: 'var(--muted)', fontSize: 11, marginBottom: hasCc ? 4 : 16, overflowWrap: 'anywhere' }}>
               收件人：<RecipientList raw={detail.to} addresses={detail.toAddresses} />

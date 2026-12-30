@@ -1769,6 +1769,10 @@ export interface components {
         };
         /** SearchPageOut */
         SearchPageOut: {
+            /** Contexts */
+            contexts?: {
+                [key: string]: string;
+            };
             /** Items */
             items: components["schemas"]["MessageOut"][];
             /** Next Cursor */
@@ -3295,6 +3299,7 @@ export interface operations {
         parameters: {
             query: {
                 q: string;
+                exact_sender?: boolean;
                 account_id?: string | null;
                 group_id?: string | null;
                 folder_id?: string | null;

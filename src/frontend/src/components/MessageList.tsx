@@ -1,4 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { useSelection } from './use_selection'
+import { Highlight, SearchTools } from './search_tools'
+import { useLayoutEffect, memo, useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Search, RefreshCw, CheckCircle, SortAsc, Paperclip, X, Check, Flag, Mail, MailOpen, Trash2, ExternalLink, PanelLeft } from 'lucide-react'
 import { api, apiRequest } from '../api/client'
@@ -42,6 +44,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const selectedKey = useMailStore((s) => s.selectedKey)
   const setSelectedKey = useMailStore((s) => s.setSelectedKey)
   const setMobileView = useMailStore((s) => s.setMobileView)
+  const quickSender = useMailStore(s => s.quickSender)
   const search = useMailStore((s) => s.search)
   const setSearch = useMailStore((s) => s.setSearch)
   const listFilter = useMailStore((s) => s.listFilter)
@@ -59,12 +62,14 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const clearSelected = useMailStore((s) => s.clearSelected)
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
   const [searchInput, setSearchInput] = useState(search)
+  const previousSearch = useRef(search)
   const [isComposing, setIsComposing] = useState(false)
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- sync local input when shared navigation search changes.
     setSearchInput(search)
   }, [search])
   useEffect(() => {
+    if (previousSearch.current !== search) { previousSearch.current = search; return }
     if (searchInput === search) return
     if (isComposing) return
     const trimmed = searchInput.trim()
@@ -129,9 +134,10 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     retry: false,
   })
   const searchInfiniteQuery = useInfiniteQuery<SearchPageData, Error, { pages: SearchPageData[]; pageParams: SearchPageCursor[] }, readonly unknown[], SearchPageCursor>({
-    queryKey: queryKeys.search(term, listScope, groupId, folderId, folderRole, effectiveFilter),
+    queryKey: [...queryKeys.search(term, listScope, groupId, folderId, folderRole, effectiveFilter), ...(quickSender ? ['exact-sender'] : [])],
     queryFn: async ({ pageParam, signal }) => {
       const page = await fetchMailCoreSearch(term, {
+        exactSender: !!quickSender,
         accountId,
         groupId,
         folderId,
@@ -144,7 +150,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
         signal,
       })
       return {
-        items: page.items.filter(hasMailId).map(mailCoreToMailItem),
+        items: page.items.filter(hasMailId).map(m => ({ ...mailCoreToMailItem(m), matchContext: page.contexts?.[m.id] })),
         next_cursor: page.next_cursor ?? null,
         next_offset: page.next_offset ?? null,
         total: page.total,
@@ -205,9 +211,9 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     : folderStatsQuery.data
   const folderStatsFailed = shareGlobalStats ? sharedStatsQuery.isError : folderStatsQuery.isError
   const active = searching ? searchInfiniteQuery : inboxInfiniteQuery
+  const pages = active.data?.pages
   const raw: MailItem[] = useMemo(() => {
-    const pages = (searching ? searchInfiniteQuery.data?.pages : inboxInfiniteQuery.data?.pages) || []
-    const all = pages.flatMap((p) => p.items)
+    const all = (pages ?? []).flatMap((p) => p.items)
     const seen = new Set<string>()
     const deduped: MailItem[] = []
     for (const item of all) {
@@ -217,7 +223,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       }
     }
     return deduped
-  }, [searching, searchInfiniteQuery.data, inboxInfiniteQuery.data])
+  }, [pages])
   const hasMore = Boolean(searching ? searchInfiniteQuery.hasNextPage : inboxInfiniteQuery.hasNextPage)
   const loadingMore = Boolean(searching ? searchInfiniteQuery.isFetchingNextPage : inboxInfiniteQuery.isFetchingNextPage)
   const firstSearchPage = searchInfiniteQuery.data?.pages?.[0]
@@ -233,8 +239,20 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const unreadCount = unreadUnknown ? null : searching ? (serverUnread ?? raw.filter((m) => m.is_read === false).length) : serverUnread ?? 0
   const [actionStatus, setActionStatus] = useState('')
   const sentinelRef = useRef<HTMLDivElement | null>(null)
+  const waitingForPage = active.isLoading
+  const pendingScrollTopRef = useRef(0)
+  const restoreScroll = useRef<number | null>(null)
   const messageListRef = useRef<HTMLDivElement | null>(null)
   const [messageListScrollTop, setMessageListScrollTop] = useState(0)
+  useLayoutEffect(() => {
+    if (restoreScroll.current !== null && waitingForPage) return
+    const top = restoreScroll.current ?? 0
+    restoreScroll.current = null
+    if (messageListRef.current) messageListRef.current.scrollTop = top
+    pendingScrollTopRef.current = top
+    // oxlint-disable-next-line react/set-state-in-effect -- align the virtual window before paint
+    setMessageListScrollTop(top)
+  }, [term, quickSender, waitingForPage])
   const [messageListHeight, setMessageListHeight] = useState(FALLBACK_MESSAGE_LIST_HEIGHT)
   useEffect(() => {
     const element = messageListRef.current
@@ -249,16 +267,15 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  const searchFetchNextPage = searchInfiniteQuery.fetchNextPage
-  const inboxFetchNextPage = inboxInfiniteQuery.fetchNextPage
+  const fetchMore = active.fetchNextPage
   const handleLoadMore = useCallback(async () => {
     if (loadingMore || !hasMore) return
     try {
-      if (searching) { await searchFetchNextPage() } else { await inboxFetchNextPage() }
+      await fetchMore()
     } catch (err) {
       setActionStatus(errorMessage(err, '加载更多失败'))
     }
-  }, [loadingMore, hasMore, searching, searchFetchNextPage, inboxFetchNextPage])
+  }, [loadingMore, hasMore, fetchMore, setActionStatus])
   useEffect(() => {
     const sentinel = sentinelRef.current
     if (!sentinel || !hasMore || loadingMore) return
@@ -268,7 +285,6 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     return () => observer.disconnect()
   }, [hasMore, loadingMore, handleLoadMore])
   const scrollRafRef = useRef<number | null>(null)
-  const pendingScrollTopRef = useRef(0)
   useEffect(() => () => {
     if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current)
     scrollRafRef.current = null
@@ -440,24 +456,9 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       updateSyncView(generation, (prev) => ({ ...prev, isSyncing: false }))
     }
   }
-  async function deleteSelected() {
-    const chosen = visible.filter((m) => selectedIdSet.has(mailKey(m)))
-    if (!chosen.length) return
-    if (!confirmAction(`将所选 ${chosen.length} 封邮件移到废纸篓？`)) return
-    const results = await Promise.allSettled(chosen.map((m) => postMailCoreMessageTrash(m.id)))
-    const ok = chosen.filter((_, i) => results[i].status === 'fulfilled')
-    const failed = chosen.filter((_, i) => results[i].status === 'rejected')
-    removeCachedMail(ok.map(mailKey))
-    clearSelected()
-    if (failed.length) {
-      selectAll(failed.map(mailKey))
-      const first = results.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined
-      setActionStatus(`${failed.length} 封删除失败：${errorMessage(first?.reason)}`)
-    } else {
-      setActionStatus(`已删除 ${chosen.length} 封邮件`)
-    }
-    await Promise.all([invalidateMailListQueries(), invalidateMailStatsQueries()])
-  }
+  const { updating, failures, applySelection, clearFailures, retryFailure } = useSelection(
+    visible, selectedIds, JSON.stringify([view, listFilter, term, !!quickSender]),
+  )
   return (
     <section ref={listPaneRef} className="list-pane" aria-label="邮件列表">
       <div className="list-header">
@@ -526,13 +527,22 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
             </button>
           )}
         </label>
+        {quickSender && <button className="sort-btn" onClick={() => {
+          restoreScroll.current = quickSender.scroll
+          setSearchInput(quickSender.query)
+          setSearch(quickSender.query)
+          useMailStore.setState({ listFilter: quickSender.filter, sortNewest: quickSender.newest })
+        }}>返回之前的列表</button>}
+        <SearchTools term={searching ? term : ''} />
         {selecting ? (
-          <div className="list-controls selection-bar" role="toolbar" aria-label="多选操作">
+          <div style={{ height: 'auto', flexWrap: 'wrap' }} className="list-controls selection-bar" role="toolbar" aria-label="多选操作">
             <span className="selection-count ds-tabular-num">已选 <RollingNumber value={selectedIds.length} /> 封</span>
-            <div className="list-control-group">
-              <button data-ui="ML19" className="sort-btn" onClick={() => selectAll(visible.map((m) => mailKey(m)))} title="选择当前列表全部邮件">全选</button>
-              <button data-ui="ML17" className="sort-btn danger" onClick={deleteSelected} title="移到废纸篓（删除所选）" aria-label="移到废纸篓（删除所选）">移到废纸篓</button>
-              <button data-ui="ML18" className="sort-btn" onClick={clearSelected} title="取消选择">取消</button>
+            <div className="list-control-group" style={{ flexWrap: 'wrap', maxWidth: '100%' }}>
+              {(['设为已读','设为未读','标星','取消标星'] as const).map(action =>
+                <button className="sort-btn" key={action} aria-label={action} disabled={updating} onClick={() => void applySelection(action)}>{action}</button>)}
+              <button data-ui="ML19" disabled={updating} className="sort-btn" onClick={() => selectAll(visible.map((m) => mailKey(m)))} title="选择当前列表全部邮件">全选</button>
+              <button data-ui="ML17" className="sort-btn danger" disabled={updating} onClick={() => void applySelection('删除')} title="移到废纸篓（删除所选）" aria-label="移到废纸篓（删除所选）">移到废纸篓</button>
+              <button data-ui="ML18" className="sort-btn" onClick={() => { clearSelected(); clearFailures(); setActionStatus('') }} title="取消选择">取消</button>
             </div>
           </div>
         ) : (
@@ -552,7 +562,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
               </button>
             </div>
             <div className="list-control-group">
-              <button data-ui="ML07" className="mark-all-btn" onClick={markAll} disabled={unreadCount === 0} title="将当前列表中的邮件全部标为已读" aria-label="全部标为已读">
+              <button data-ui="ML07" className="mark-all-btn" onClick={markAll} disabled={!!quickSender || unreadCount === 0} title="将当前列表中的邮件全部标为已读" aria-label="全部标为已读">
                 <CheckCircle size={13} />
                 <span className="mark-label">全部已读</span>
               </button>
@@ -567,6 +577,9 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
           </div>
         )}
       </div>
+      {failures.length > 0 && <div role="alert" style={{ maxHeight: 120, overflow: 'auto' }}>
+        操作失败，点击单项重试：{failures.map(m => <button key={m.id} disabled={updating} className="sort-btn" onClick={() => void retryFailure(m)}>{m.accountEmail} · {m.subject || m.id}</button>)}
+      </div>}
       <CollapseDisclosure open={Boolean(actionStatus && actionStatus.includes('失败'))}>
         <div role="status" className="list-note error">{actionStatus}</div>
       </CollapseDisclosure>
@@ -633,8 +646,8 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
                       <time data-ui="ML11" className="message-date">{formatListDate(m.date)}</time>
                     </div>
                   </div>
-                  <div data-ui="ML10" className="subject">{m.subject}</div>
-                  <div data-ui="ML12" className="preview">{previewText(m.body_preview)}</div>
+                  <div data-ui="ML10" className="subject"><Highlight text={m.subject} term={searching ? term : ''} /></div>
+                  <div data-ui="ML12" className="preview"><Highlight context={!!m.matchContext} text={m.matchContext || previewText(m.body_preview)} term={searching ? term : ''} /></div>
                 </div>
               </article>
             </div>

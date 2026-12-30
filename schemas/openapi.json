@@ -2516,6 +2516,16 @@
       },
       "SearchPageOut": {
         "properties": {
+          "contexts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Contexts",
+            "type": "object"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/MessageOut"
@@ -5408,6 +5418,16 @@
               "minLength": 1,
               "title": "Q",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "exact_sender",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Exact Sender",
+              "type": "boolean"
             }
           },
           {

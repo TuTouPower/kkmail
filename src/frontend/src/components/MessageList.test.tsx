@@ -1309,3 +1309,94 @@ it('t116 AC-003: renders concise 暂无账户 empty state when no accounts exist
   expect(container.textContent).not.toContain('还没有账户')
   expect(container.textContent).not.toContain('在设置中添加账户后，这里会显示邮件。')
 })
+
+it('freezes selected rows across pagination and allows cancelling without mutation', async () => {
+  const { container } = await render(<MessageList />)
+  await typeInto(container.querySelector('input[name=search]'), 'page-test')
+  await waitFor(() => expect(subjects(container)).toEqual(['Subject p1']))
+  await click(container.querySelector('[title=选择当前列表全部邮件]'))
+  for (const title of ['设为已读','设为未读','标星','取消标星']) expect(container.querySelector('[aria-label=' + title + ']')).toBeTruthy()
+  const { act } = await import('react')
+  await act(async () => { intersectionCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver) })
+  await waitFor(() => expect(subjects(container)).toHaveLength(2))
+  expect(useMailStore.getState().selectedIds).toEqual(['p1'])
+  await click(container.querySelector('[title=取消选择]'))
+  expect(useMailStore.getState().selectedIds).toEqual([])
+  expect(calls.some(u => /\/(read|flag|trash)$/.test(u))).toBe(false)
+})
+
+it('keeps only failed targets selected for retry across accounts', async () => {
+  const original = globalThis.fetch
+  const posted: string[] = []
+  let done = false
+  vi.stubGlobal('fetch', (u: string, init: RequestInit) => {
+    if (u.startsWith('/api/mail/inbox')) return json({ items: [row('a',{is_flagged:done}),row('b',{account_id:'acc-2', account_email:'second@x.test'})] })
+    if (u === '/api/auth/me') return json({csrf_token:'tok'})
+    if (u.endsWith('/flag')) {
+      posted.push(u)
+      if (u.includes('/b/')) return json({detail:'failed'}, 409)
+      done = true
+      return json({id:'a',success:true,is_flagged:true})
+    }
+    return original(u, init)
+  })
+  const { container } = await render(<MessageList />)
+  await waitFor(() => expect(subjects(container)).toHaveLength(2))
+  await click(container.querySelector('[title=选择当前列表全部邮件]'))
+  await click(container.querySelector('[aria-label=标星]'))
+  await waitFor(() => expect(useMailStore.getState().selectedIds).toEqual(['b']))
+  expect(posted.sort()).toEqual(['/api/mail/messages/a/flag','/api/mail/messages/b/flag'])
+  expect(container.querySelector('[role=alert]')?.textContent).toContain('Subject b')
+})
+
+it.each([
+  ['设为已读', 'read', true],
+  ['设为未读', 'read', false],
+  ['标星', 'flag', true],
+  ['取消标星', 'flag', false],
+] as const)('applies %s to checked messages only, even across accounts', async (title, path, value) => {
+  const original = globalThis.fetch
+  const field = path === 'read' ? 'is_read' : 'is_flagged'
+  const items = [row('one', { [field]: !value }), row('two', { [field]: !value, account_id: 'acc-2' }), row('skip')]
+  const posts: string[] = []
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+    if (url.startsWith('/api/mail/inbox')) return json({ items })
+    if (url === '/api/auth/me') return json({csrf_token:'tok'})
+    if (url.endsWith('/' + path)) {
+      const id = url.split('/')[4]
+      const changes = JSON.parse(String(init.body))
+      if (changes[field] !== value) return json({detail:'unexpected state'},400)
+      Object.assign(items.find(m => m.id === id)!, changes)
+      posts.push(id)
+      return json({id,success:true,...changes})
+    }
+    return original(url, init)
+  })
+  const { container } = await render(<MessageList />)
+  await waitFor(() => expect(subjects(container)).toHaveLength(3))
+  for (const id of ['one','two']) await click(container.querySelector('[aria-label="选择邮件：Subject ' + id + '"]'))
+  await click(container.querySelector('[aria-label="' + title + '"]'))
+  await waitFor(() => expect(useMailStore.getState().selectedIds).toHaveLength(0))
+  expect(posts.sort()).toEqual(['one','two'])
+})
+
+it('retains the original last selected row after a new arrival replaces it', async () => {
+  const original = globalThis.fetch
+  const posted: string[] = []
+  let incoming = false
+  vi.stubGlobal('fetch', (u: string, init: RequestInit) => {
+    if (u.startsWith('/api/mail/inbox')) return json({ items: [row('a'), row(incoming ? 'new' : 'b')] })
+    if (u === '/api/auth/me') return json({csrf_token:'tok'})
+    if (u.endsWith('/flag')) { posted.push(u); return json({success:true}) }
+    return original(u, init)
+  })
+  const { container } = await render(<MessageList />)
+  await waitFor(() => expect(subjects(container)).toHaveLength(2))
+  await click(container.querySelector('[title=选择当前列表全部邮件]'))
+  incoming = true
+  const { act } = await import('react')
+  await act(async () => { await queryApi.invalidateMailListQueries() })
+  await waitFor(() => expect(subjects(container)).toContain('Subject new'))
+  await click(container.querySelector('[aria-label=标星]'))
+  await waitFor(() => expect(posted.sort()).toEqual(['/api/mail/messages/a/flag','/api/mail/messages/b/flag']))
+})

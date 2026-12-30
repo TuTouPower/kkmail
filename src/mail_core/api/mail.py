@@ -63,6 +63,7 @@ from mail_core.mail.application.search import (
     SearchPage,
     search_message_ids,
     search_messages_page,
+    match_contexts,
 )
 from mail_core.mail.application.sync_plans import (
     SyncPlanOut,
@@ -147,6 +148,7 @@ class PageOut(BaseModel):
 
 
 class SearchPageOut(BaseModel):
+    contexts: dict[UUID, str] = Field(default_factory=dict)
     query: str
     items: list[MessageOut]
     total: int
@@ -592,6 +594,7 @@ def api_folder_stats(account_id: UUID) -> AccountFolderStatsOut:
 @router.get("/search", response_model=SearchPageOut)
 def api_search(
     q: str = Query(..., min_length=1, max_length=256),
+    exact_sender: bool = False,
     account_id: UUID | None = None,
     group_id: UUID | None = None,
     folder_id: UUID | None = None,
@@ -621,6 +624,8 @@ def api_search(
             else:
                 account_ids = None
             extra_kwargs: dict[str, Any] = {}
+            if exact_sender:
+                extra_kwargs["exact_sender"] = True
             if folder_role is not None:
                 extra_kwargs["folder_role"] = folder_role
             if is_read is not None:
@@ -645,6 +650,7 @@ def api_search(
         emails = account_emails_by_id(session, [i.account_id for i in page.items])
         return SearchPageOut(
             query=page.query,
+            contexts=match_contexts(session, [i.id for i in page.items], q),
             items=_rows(page.items, emails),
             total=page.total,
             offset=page.offset,

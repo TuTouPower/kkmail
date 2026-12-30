@@ -193,6 +193,13 @@ beforeEach(() => {
       posts.push({ url: u, body: init.body ? JSON.parse(String(init.body)) : {} })
       return json({ success: true, remote_images_allowed: true })
     }
+    if (u === '/api/mail/messages/msg-catie') {
+      return json({
+        id: 'msg-catie', account_id: 'acc-1', subject: 'Public benchmarks', from: 'catie@example.com',
+        from_address: 'catie@example.com', to: [], cc: [], body_type: 'text', body: 'benchmark details',
+        attachments: [], is_read: false, is_flagged: false, is_archived: true,
+      })
+    }
     if (u === '/api/mail/messages/m-1') {
       return json({
         id: 'm-1', account_id: 'acc-1', subject: 'Quarterly report', from_address: 'ann@x.test', from_name: 'Ann',
