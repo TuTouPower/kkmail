@@ -932,6 +932,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Api Storage Overview */
+        get: operations["api_storage_overview_api_settings_storage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sidebar/layout": {
         parameters: {
             query?: never;
@@ -1160,6 +1177,15 @@ export interface components {
             /** Sync Enabled */
             sync_enabled?: boolean | null;
         };
+        /** AccountUsage */
+        AccountUsage: {
+            /** Attachments */
+            attachments: number;
+            /** Email */
+            email: string;
+            /** Total */
+            total: number;
+        };
         /** AccountsPage */
         AccountsPage: {
             /** Accounts */
@@ -1205,6 +1231,15 @@ export interface components {
             subject: string;
             /** Text */
             text: string | null;
+        };
+        /** DiskUsage */
+        DiskUsage: {
+            /** Free */
+            free: number;
+            /** Total */
+            total: number;
+            /** Used */
+            used: number;
         };
         /** Draft */
         Draft: {
@@ -1988,6 +2023,22 @@ export interface components {
             detail: string;
             /** Max */
             max: number;
+        };
+        /** StorageOverview */
+        StorageOverview: {
+            /** Accounts */
+            accounts: components["schemas"]["AccountUsage"][];
+            disk: components["schemas"]["DiskUsage"] | null;
+            /** Drafts */
+            drafts: number;
+            /** Logical */
+            logical: number;
+            /** Outbox */
+            outbox: number;
+            /** Saved */
+            saved: number;
+            /** Unique */
+            unique: number;
         };
         /** SyncBodyAcceptedOut */
         SyncBodyAcceptedOut: {
@@ -4115,6 +4166,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_storage_overview_api_settings_storage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageOverview"];
                 };
             };
         };

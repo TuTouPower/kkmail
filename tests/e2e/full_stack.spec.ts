@@ -906,3 +906,24 @@ test('同一有效 PDF 由 Chromium 设置决定查看或下载，伪装文件�
     } finally { await client.clearCookies(); await client.close() }
   }
 })
+
+test('存储页分开显示磁盘和去重用量，刷新不写入邮件', async ({ page }) => {
+  test.setTimeout(60000)
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  await page.getByRole('button',{name:'设置', exact:true}).click()
+  await page.getByRole('button',{name:'存储', exact:true}).click()
+  const pane = page.locator('.settings-content-storage')
+  await expect(pane.getByText('磁盘总量')).toBeVisible({timeout:15000})
+  await expect(pane.getByText('去重后用量')).toBeVisible()
+  await expect(pane.getByText(IMAP_USER,{exact:true})).toBeVisible()
+  const writes: string[] = []
+  page.on('request',r => { if (r.method() !== 'GET' && r.url().includes('/api/')) writes.push(r.method()) })
+  const pending = page.waitForResponse(r => r.url().endsWith('/api/settings/storage'))
+  await pane.getByRole('button',{name:'刷新用量'}).click()
+  const totals = await (await pending).json()
+  expect(totals.logical).toBeGreaterThan(0)
+  expect(totals.unique + totals.saved).toBe(totals.logical)
+  expect(writes).toEqual([])
+})

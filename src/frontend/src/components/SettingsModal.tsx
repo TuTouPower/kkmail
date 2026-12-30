@@ -1,5 +1,6 @@
+import { StorageOverview } from './settings/storage_overview'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Folder, Inbox, PanelLeft, Settings as SettingsIcon } from 'lucide-react'
+import { HardDrive, Folder, Inbox, PanelLeft, Settings as SettingsIcon } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useEffect, useRef, useState, type FormEvent, type Ref } from 'react'
 import { api, type AccountSummary, type SyncPlanOut } from '../api/client'
@@ -820,6 +821,7 @@ export default function SettingsPage({
           feedback={feedback.groups}
         />
       )}
+      {section === 'storage' && <StorageOverview />}
       {section === 'general' && (
         <SettingsGeneralSection
           theme={theme}
@@ -944,6 +946,11 @@ export default function SettingsPage({
               <SettingsIcon size={16} />
               通用
             </span>
+          </button>
+          <button type="button" className="settings-nav-item"
+            aria-current={section === 'storage' ? 'page' : undefined} onClick={() => setSection('storage')}>
+            {section === 'storage' && <GlidingPill layoutId="settings-nav-pill" className="ds-nav-gliding-pill" />}
+            <span className="settings-nav-item-content"><HardDrive size={16} />存储</span>
           </button>
         </nav>
         {IS_TEST_ENV ? (

@@ -514,6 +514,29 @@
         "title": "AccountUpdateIn",
         "type": "object"
       },
+      "AccountUsage": {
+        "properties": {
+          "attachments": {
+            "title": "Attachments",
+            "type": "integer"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "email",
+          "total",
+          "attachments"
+        ],
+        "title": "AccountUsage",
+        "type": "object"
+      },
       "AccountsPage": {
         "properties": {
           "accounts": {
@@ -666,6 +689,29 @@
           "text"
         ],
         "title": "ConversationEntry",
+        "type": "object"
+      },
+      "DiskUsage": {
+        "properties": {
+          "free": {
+            "title": "Free",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "used",
+          "free"
+        ],
+        "title": "DiskUsage",
         "type": "object"
       },
       "Draft": {
@@ -2912,6 +2958,58 @@
           "max"
         ],
         "title": "SseCapacityError",
+        "type": "object"
+      },
+      "StorageOverview": {
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AccountUsage"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "disk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiskUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "drafts": {
+            "title": "Drafts",
+            "type": "integer"
+          },
+          "logical": {
+            "title": "Logical",
+            "type": "integer"
+          },
+          "outbox": {
+            "title": "Outbox",
+            "type": "integer"
+          },
+          "saved": {
+            "title": "Saved",
+            "type": "integer"
+          },
+          "unique": {
+            "title": "Unique",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "disk",
+          "logical",
+          "unique",
+          "saved",
+          "drafts",
+          "outbox",
+          "accounts"
+        ],
+        "title": "StorageOverview",
         "type": "object"
       },
       "SyncBodyAcceptedOut": {
@@ -6819,6 +6917,35 @@
           }
         ],
         "summary": "Api Update Settings",
+        "tags": [
+          "accounts"
+        ]
+      }
+    },
+    "/api/settings/storage": {
+      "get": {
+        "operationId": "api_storage_overview_api_settings_storage_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Api Storage Overview",
         "tags": [
           "accounts"
         ]
