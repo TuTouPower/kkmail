@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { test, expect } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { chooseDropdownOption } from './dropdown'
@@ -27,6 +28,34 @@ async function dragAndSaveLayout(page: import('@playwright/test').Page, source: 
   await expect(page.locator('.tree-drop-target')).toHaveCount(0)
   return body
 }
+
+test.beforeAll(() => {
+  // Append a synthetic fixture directly to the disposable IMAP service, without SMTP.
+  if (IMAP_HOST !== '127.0.0.1' || !process.env.MAIL_CORE_IMAP_PORT || IMAP_USER !== 'alice@kkmail.test') {
+    throw new Error('Expected a disposable loopback IMAP fixture')
+  }
+  execFileSync('python3', ['-c', `
+import imaplib, json, sys
+from datetime import datetime, timezone, timedelta
+from email.message import EmailMessage
+from email.utils import format_datetime
+from email.policy import SMTP
+port, user, password = json.load(sys.stdin)
+with imaplib.IMAP4('127.0.0.1', int(port), timeout=10) as mailbox:
+    mailbox.login(user, password)
+    mailbox.select('INBOX')
+    today = datetime.now(timezone.utc)
+    subject = 'Fixture verification code ' + today.strftime('%a')
+    if not mailbox.search(None, 'SUBJECT', '"' + subject + '"')[1][0]:
+        message = EmailMessage(policy=SMTP)
+        message['Subject'] = subject
+        message['From'] = user
+        message['To'] = user
+        message['Date'] = format_datetime(today - timedelta(minutes=10))
+        message.set_content('Your verification code is 001234. Valid for 30 minutes.')
+        assert mailbox.append('INBOX', None, None, message.as_bytes())[0] == 'OK'
+`], { input: JSON.stringify([IMAP_PORT, IMAP_USER, IMAP_PASS]) })
+})
 
 test.describe('全栈端到端真实测试 (Full Stack E2E)', () => {
   test('真实认证链路、CSRF防御与跨会话失效 (AC-002)', async ({ browser, baseURL }) => {
@@ -756,4 +785,25 @@ test('普通搜索、收藏、同发件人返回和已加载选择', async ({ pa
   await expect(page.getByRole('toolbar',{name:'多选操作'})).toBeVisible()
   await page.getByRole('button',{name:'取消',exact:true}).click()
   await expect(page.getByRole('toolbar',{name:'多选操作'})).toBeHidden()
+})
+
+test('隔离收件箱验证码在列表、近期和原信均可复制', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-write'])
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  const row = page.locator('.message-row').filter({ hasText: 'Fixture verification code' }).first()
+  const subject = await row.locator('.subject').innerText()
+  await expect(row.getByRole('button', { name:'复制验证码 1' })).toHaveText('复制码')
+  await page.getByText('近期验证码', { exact: true }).click()
+  const pane = page.locator('details').filter({hasText:'近期验证码'})
+  await pane.getByRole('checkbox').uncheck()
+  await expect(row.getByRole('button', { name:'复制验证码 1' })).toHaveText('001234')
+  await expect(pane.getByText(/预计过期/).first()).toBeVisible()
+  await pane.getByRole('button', {name:'复制验证码 1'}).first().click()
+  await expect(pane.getByText('已复制')).toBeVisible()
+  await pane.getByRole('button',{name:'打开原信'}).first().click()
+  await expect(page.locator('.reader-pane .detail-subject')).toHaveText(subject)
+  await expect(page.locator('.reader-pane .email-body-text')).toContainText('Your verification code is 001234.')
+  await expect(page.locator('.reader-pane').getByRole('button',{name:'复制验证码 1'})).toHaveText('001234')
 })

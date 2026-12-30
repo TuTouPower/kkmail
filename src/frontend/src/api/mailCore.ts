@@ -73,7 +73,7 @@ export function fetchMailCoreSearch(query: string, opts: { accountId?: string
   if (opts.cursor) params.set('cursor', opts.cursor)
   return apiRequest(`/api/mail/search?${params.toString()}`, { signal: opts.signal }) }
 export function mailCoreToMailItem(m: MailCoreMessage): MailItem { const from = m.from_name ? `${m.from_name} <${m.from_address}>` : m.from_address
-  return { id: m.id, subject: m.subject, from, date: m.sort_time, is_read: m.is_read, is_flagged: m.is_flagged, has_attachments: m.has_attachments,
+  return { id: m.id, codes: m.verification?.codes, subject: m.subject, from, date: m.sort_time, is_read: m.is_read, is_flagged: m.is_flagged, has_attachments: m.has_attachments,
     body_preview: (m.snippet ? previewText(m.snippet) : m.body_preview) || undefined, folder: m.folder_id || undefined, accountEmail: m.account_email ?? '', accountId: m.account_id,
     locations: (m.locations || []).map((location) => ({ folder_id: location.folder_id, role: location.role, })), } }
 export function fetchGlobalStats(signal?: AbortSignal, groupId?: string, folderRole?: string, includeFolders?: boolean,): Promise<GlobalStatsOut> { const params = new URLSearchParams()
@@ -87,7 +87,7 @@ export function postMailCoreSyncMessageBody(messageId: string, signal?: AbortSig
   return postJson(`/api/mail/messages/${encodeURIComponent(messageId)}/sync-body`, {}, { signal }) }
 export function mailCoreAttachmentUrl(attachmentId: string): string { return `${apiBaseUrl()}/api/mail/attachments/${encodeURIComponent(attachmentId)}` }
 function detailBodyType(raw: string): MailDetail['body_type'] { return raw === 'html' || raw === 'text' ? raw : undefined }
-export function mailCoreToMailDetail(d: MailCoreMessageDetail): MailDetail { return { id: d.id, subject: d.subject, from: d.from, fromAddress: d.from_address, fromName: d.from_name, to: d.to,
+export function mailCoreToMailDetail(d: MailCoreMessageDetail): MailDetail { return { id: d.id, codes: d.verification?.codes, subject: d.subject, from: d.from, fromAddress: d.from_address, fromName: d.from_name, to: d.to,
     cc: d.cc || undefined, toAddresses: (d.to_addresses || []).map((entry) => ({ name: entry.name, address: entry.address, text: entry.text ?? null, })),
     ccAddresses: (d.cc_addresses || []).map((entry) => ({ name: entry.name, address: entry.address, text: entry.text ?? null, })), date: d.date, body: d.body, body_type: detailBodyType(d.body_type),
     parse_error: d.parse_error ?? null, color_scheme_hint: d.color_scheme_hint ?? null, is_archived: d.is_archived ?? null, archive_state: d.archive_state ?? null,

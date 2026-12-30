@@ -12,6 +12,7 @@ export interface GroupItem {
   sort_order?: number
 }
 export interface MailItem {
+  codes?: string[]
   matchContext?: string
   id: string
   subject: string
@@ -28,6 +29,7 @@ export interface MailItem {
   locations?: Array<{ folder_id: string; role: string }>
 }
 export interface MailDetail {
+  codes?: string[]
   id?: string
   subject?: string
   from?: string

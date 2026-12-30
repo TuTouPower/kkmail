@@ -37,7 +37,9 @@ from mail_core.mail.application.mutations import (
     set_message_read,
     trash_message,
 )
+from mail_core.mail.application.verification_codes import Verification, for_ids, recent
 from mail_core.mail.application.queries import (
+    messages_by_ids,
     AccountInboxStatsOut,
     GlobalStatsOut,
     InvalidCursor,
@@ -122,6 +124,7 @@ class MessageFolderLocationOut(BaseModel):
 
 
 class MessageOut(BaseModel):
+    verification: Verification | None = None
     id: str
     account_id: str
     account_email: str | None = None
@@ -208,6 +211,7 @@ class RemoteImageMappingOut(BaseModel):
 
 
 class MessageDetailOut(BaseModel):
+    verification: Verification | None = None
     id: str
     account_id: str
     subject: str
@@ -456,10 +460,11 @@ def _detail_out(
     )
 
 
-def _rows(items: list[MessageListItem], emails: dict) -> list[MessageOut]:
+def _rows(items: list[MessageListItem], emails: dict, hints=None) -> list[MessageOut]:
     return [
         MessageOut(
             id=str(i.id),
+            verification=hints.get(i.id) if hints else None,
             account_id=str(i.account_id),
             account_email=emails.get(i.account_id),
             subject=i.subject,
@@ -578,7 +583,7 @@ def api_unified_inbox(
         except InvalidCursor as exc:
             raise HTTPException(400, str(exc)) from exc
         emails = account_emails_by_id(session, [i.account_id for i in page.items])
-        return PageOut(items=_rows(page.items, emails), next_cursor=page.next_cursor)
+        return PageOut(items=_rows(page.items, emails, for_ids(session, [i.id for i in page.items])), next_cursor=page.next_cursor)
 
 
 @router.get("/accounts/{account_id}/folder-stats", response_model=AccountFolderStatsOut)
@@ -651,13 +656,22 @@ def api_search(
         return SearchPageOut(
             query=page.query,
             contexts=match_contexts(session, [i.id for i in page.items], q),
-            items=_rows(page.items, emails),
+            items=_rows(page.items, emails, for_ids(session, [i.id for i in page.items])),
             total=page.total,
             offset=page.offset,
             next_offset=page.next_offset,
             next_cursor=getattr(page, "next_cursor", None),
             unread_total=int(getattr(page, "unread_total", 0) or 0),
         )
+
+
+@router.get("/verification-codes", response_model=list[MessageOut])
+def verification_codes(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    with get_session_factory()() as session:
+        hints = dict(recent(session))
+        items = messages_by_ids(session, list(hints))
+        return _rows(items, account_emails_by_id(session, [i.account_id for i in items]), hints)
 
 
 @router.get(
@@ -681,7 +695,7 @@ def api_get_message(message_id: UUID) -> MessageDetailOut:
             can_allow = True
         except InvalidSenderEmailError:
             can_allow = False
-        return _detail_out(
+        response = _detail_out(
             detail,
             is_archived,
             archive_state=archive_state_value,
@@ -689,6 +703,8 @@ def api_get_message(message_id: UUID) -> MessageDetailOut:
             remote_images_allowed=allowed,
             can_allow_sender=can_allow,
         )
+        response.verification = for_ids(session, [message_id]).get(message_id)
+        return response
 
 
 @router.post(

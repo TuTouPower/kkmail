@@ -691,6 +691,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mail/verification-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verification Codes */
+        get: operations["verification_codes_api_mail_verification_codes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/outgoing": {
         parameters: {
             query?: never;
@@ -1416,6 +1433,7 @@ export interface components {
             to: string;
             /** To Addresses */
             to_addresses: components["schemas"]["MessageEmailAddressOut"][];
+            verification?: components["schemas"]["Verification"] | null;
         };
         /** MessageEmailAddressOut */
         MessageEmailAddressOut: {
@@ -1467,6 +1485,7 @@ export interface components {
             sort_time: string | null;
             /** Subject */
             subject: string;
+            verification?: components["schemas"]["Verification"] | null;
         };
         /** MutationOut */
         MutationOut: {
@@ -2062,6 +2081,15 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** Verification */
+        Verification: {
+            /** Codes */
+            codes?: string[];
+            /** Expires At */
+            expires_at?: string | null;
+            /** Recipient */
+            recipient?: string | null;
         };
     };
     responses: never;
@@ -3533,6 +3561,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TranslationLimitsOut"];
+                };
+            };
+        };
+    };
+    verification_codes_api_mail_verification_codes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageOut"][];
                 };
             };
         };

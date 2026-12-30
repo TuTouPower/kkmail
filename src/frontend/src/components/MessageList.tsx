@@ -1,3 +1,5 @@
+import { maskCodes } from '../lib/mask_codes'
+import { CodeButtons, RecentCodes } from './verification_codes'
 import { useSelection } from './use_selection'
 import { Highlight, SearchTools } from './search_tools'
 import { useLayoutEffect, memo, useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
@@ -44,6 +46,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const selectedKey = useMailStore((s) => s.selectedKey)
   const setSelectedKey = useMailStore((s) => s.setSelectedKey)
   const setMobileView = useMailStore((s) => s.setMobileView)
+  const hideCodes = useMailStore(s => s.hideCodes)
   const quickSender = useMailStore(s => s.quickSender)
   const search = useMailStore((s) => s.search)
   const setSearch = useMailStore((s) => s.setSearch)
@@ -361,7 +364,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   }
   async function handleTrash(m: MailItem) {
     contextPopover.hide(true)
-    if (!confirmAction(`将「${m.subject}」移到废纸篓？`)) return
+    if (!confirmAction(`将「${maskCodes(m.subject, m.codes, hideCodes)}」移到废纸篓？`)) return
     try {
       await postMailCoreMessageTrash(m.id)
       removeCachedMail([mailKey(m)])
@@ -533,6 +536,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
           setSearch(quickSender.query)
           useMailStore.setState({ listFilter: quickSender.filter, sortNewest: quickSender.newest })
         }}>返回之前的列表</button>}
+        <RecentCodes />
         <SearchTools term={searching ? term : ''} />
         {selecting ? (
           <div style={{ height: 'auto', flexWrap: 'wrap' }} className="list-controls selection-bar" role="toolbar" aria-label="多选操作">
@@ -578,7 +582,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
         )}
       </div>
       {failures.length > 0 && <div role="alert" style={{ maxHeight: 120, overflow: 'auto' }}>
-        操作失败，点击单项重试：{failures.map(m => <button key={m.id} disabled={updating} className="sort-btn" onClick={() => void retryFailure(m)}>{m.accountEmail} · {m.subject || m.id}</button>)}
+        操作失败，点击单项重试：{failures.map(m => <button key={m.id} disabled={updating} className="sort-btn" onClick={() => void retryFailure(m)}>{m.accountEmail} · {maskCodes(m.subject, m.codes, true) || m.id}</button>)}
       </div>}
       <CollapseDisclosure open={Boolean(actionStatus && actionStatus.includes('失败'))}>
         <div role="status" className="list-note error">{actionStatus}</div>
@@ -608,12 +612,14 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
         {virtualWindow.items.map((m) => {
           const key = mailKey(m)
           const checked = selectedIdSet.has(key)
+          const subject = maskCodes(m.subject, m.codes, hideCodes)
+          const preview = maskCodes(m.matchContext || previewText(m.body_preview), m.codes, hideCodes)
           return (
             <div key={key} className="message-row-slot" style={{ height: MESSAGE_ROW_SLOT_HEIGHT }}>
               <article
                 data-ui="ML08"
                 tabIndex={0}
-                aria-label={`邮件：${m.subject || '（无主题）'}，来自 ${displayName(m.from)}`}
+                aria-label={`邮件：${subject || '（无主题）'}，来自 ${displayName(m.from)}`}
                 className={`message-row apple-card ${selectedKey === key ? 'selected' : ''} ${m.is_read === false ? 'unread' : ''} ${checked ? 'checked' : ''}`}
                 style={{ height: MESSAGE_ROW_HEIGHT, width: "100%", flex: "none" }}
                 onPointerEnter={() => prefetchMessageDetail(m.id)}
@@ -631,7 +637,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
                   }
                 }}
               >
-                <button className="message-check" role="checkbox" aria-checked={checked} aria-label={`选择邮件：${m.subject}`} onClick={(e) => { e.stopPropagation(); toggleSelected(key) }} onKeyDown={(e) => e.stopPropagation()} title="选择邮件" >
+                <button className="message-check" role="checkbox" aria-checked={checked} aria-label={`选择邮件：${subject}`} onClick={(e) => { e.stopPropagation(); toggleSelected(key) }} onKeyDown={(e) => e.stopPropagation()} title="选择邮件" >
                   {checked && <Check size={12} />}
                 </button>
                 <div className="message-content">
@@ -641,13 +647,14 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
                       {displayName(m.from)}
                     </span>
                     <div className="message-meta">
+                      {!selecting && <CodeButtons codes={m.codes} />}
                       {m.is_flagged && <Flag size={12} aria-label="已标记" />}
                       {m.has_attachments && <Paperclip size={12} aria-label="有附件" />}
                       <time data-ui="ML11" className="message-date">{formatListDate(m.date)}</time>
                     </div>
                   </div>
-                  <div data-ui="ML10" className="subject"><Highlight text={m.subject} term={searching ? term : ''} /></div>
-                  <div data-ui="ML12" className="preview"><Highlight context={!!m.matchContext} text={m.matchContext || previewText(m.body_preview)} term={searching ? term : ''} /></div>
+                  <div data-ui="ML10" className="subject"><Highlight text={subject} term={searching ? term : ''} /></div>
+                  <div data-ui="ML12" className="preview"><Highlight context={!!m.matchContext} text={preview} term={searching ? term : ''} /></div>
                 </div>
               </article>
             </div>

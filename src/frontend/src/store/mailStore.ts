@@ -1,3 +1,4 @@
+import type { MailItem } from '../api/queries'
 import type { Editor } from '../lib/composer'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
@@ -14,6 +15,8 @@ export type ViewState =
   | { type: 'folder'; accountId: string; email: string; folderId: string; folderName: string; folderRole?: string }
 
 interface MailUiState {
+  hideCodes: boolean
+  linkedMail?: MailItem
   composeSeed?: Editor
   composePanel?: 'edit' | 'box' | 'drafts' | 'mini' | null
   senderId?: string
@@ -76,6 +79,7 @@ interface MailUiState {
 const navigationReset = () => ({
   selectedKey: null,
   selectedIds: [] as string[],
+  linkedMail: undefined,
   mobileView: 'list' as const,
   mobileSidebarOpen: false,
   settingsOpen: false,
@@ -114,7 +118,8 @@ export const useMailStore = create<MailUiState>()(
       setView: (view) => set({ view, ...navigationReset() }),
       openSmartView: (filter) => set({ ...navigationReset(), view: { type: 'allInbox' }, listFilter: filter }),
       selectedKey: null,
-      setSelectedKey: (key) => set({ selectedKey: key }),
+      hideCodes: true,
+      setSelectedKey: (key) => set({ selectedKey: key, linkedMail: undefined }),
       search: '',
       setSearch: (q) => set({ search: q, quickSender: undefined, selectedIds: [] }),
       listFilter: 'all',
@@ -160,7 +165,9 @@ export const useMailStore = create<MailUiState>()(
           viewModeOverrides: { ...s.viewModeOverrides, [messageId]: mode },
         })),
     }),
-    { name: 'mail-ui-storage', partialize: (s) => ({
+    { name: 'mail-ui-storage',
+      merge: (saved, current) => ({ ...current, ...(saved as Partial<MailUiState>), hideCodes: true }),
+      partialize: (s) => ({
       theme: s.theme,
       mailBodyDarkMode: s.mailBodyDarkMode,
       sidebarWidth: s.sidebarWidth,
