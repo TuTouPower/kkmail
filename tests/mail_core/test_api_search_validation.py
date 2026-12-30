@@ -36,3 +36,23 @@ def test_search_strips_query_before_search(monkeypatch):
     assert result.query == "cats"
     assert search.call_args.kwargs["query"] == "cats"
     assert search.call_args.kwargs["account_ids"] == enabled_ids
+
+
+def test_search_unknown_group_maps_to_404(monkeypatch):
+    class Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    def missing_group(_session, _group_id=None):
+        raise LookupError("group not found")
+
+    monkeypatch.setattr(mail_api, "get_session_factory", lambda: Session)
+    monkeypatch.setattr(mail_api, "enabled_account_ids", missing_group)
+
+    with pytest.raises(HTTPException) as exc_info:
+        mail_api.api_search(q="cats", group_id=uuid.uuid4())
+
+    assert exc_info.value.status_code == 404

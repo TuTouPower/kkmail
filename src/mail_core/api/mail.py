@@ -600,6 +600,59 @@ def api_folder_stats(account_id: UUID) -> AccountFolderStatsOut:
         )
 
 
+def _search_account_ids(
+    session, group_id: UUID | None, account_id: UUID | None, folder_id: UUID | None
+) -> list[UUID] | None:
+    if group_id is not None and (account_id is not None or folder_id is not None):
+        raise HTTPException(
+            400, "group_id cannot be combined with account_id or folder_id"
+        )
+    if group_id is not None:
+        return enabled_account_ids(session, group_id)
+    if account_id is not None:
+        return [account_id]
+    if folder_id is not None:
+        return None
+    return enabled_account_ids(session)
+
+
+def _search_filter_kwargs(
+    *,
+    exact_sender: bool,
+    folder_role: str | None,
+    is_read: bool | None,
+    is_flagged: bool | None,
+    cursor: str | None,
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {}
+    if exact_sender:
+        kwargs["exact_sender"] = True
+    if folder_role is not None:
+        kwargs["folder_role"] = folder_role
+    if is_read is not None:
+        kwargs["is_read"] = is_read
+    if is_flagged is not None:
+        kwargs["is_flagged"] = is_flagged
+    if cursor is not None:
+        kwargs["cursor"] = cursor
+    return kwargs
+
+
+def _search_page_out(session, page, q: str) -> SearchPageOut:
+    item_ids = [i.id for i in page.items]
+    emails = account_emails_by_id(session, [i.account_id for i in page.items])
+    return SearchPageOut(
+        query=page.query,
+        contexts=match_contexts(session, item_ids, q),
+        items=_rows(page.items, emails, for_ids(session, item_ids)),
+        total=page.total,
+        offset=page.offset,
+        next_offset=page.next_offset,
+        next_cursor=getattr(page, "next_cursor", None),
+        unread_total=int(getattr(page, "unread_total", 0) or 0),
+    )
+
+
 @router.get("/search", response_model=SearchPageOut)
 def api_search(
     q: str = Query(..., min_length=1, max_length=256),
@@ -619,30 +672,15 @@ def api_search(
         raise HTTPException(422, "search query must not be blank")
     Session = get_session_factory()
     with Session() as session:
-        if group_id is not None and (account_id is not None or folder_id is not None):
-            raise HTTPException(
-                400, "group_id cannot be combined with account_id or folder_id"
-            )
         try:
-            if group_id is not None:
-                account_ids = enabled_account_ids(session, group_id)
-            elif account_id is not None:
-                account_ids = [account_id]
-            elif folder_id is None:
-                account_ids = enabled_account_ids(session)
-            else:
-                account_ids = None
-            extra_kwargs: dict[str, Any] = {}
-            if exact_sender:
-                extra_kwargs["exact_sender"] = True
-            if folder_role is not None:
-                extra_kwargs["folder_role"] = folder_role
-            if is_read is not None:
-                extra_kwargs["is_read"] = is_read
-            if is_flagged is not None:
-                extra_kwargs["is_flagged"] = is_flagged
-            if cursor is not None:
-                extra_kwargs["cursor"] = cursor
+            account_ids = _search_account_ids(session, group_id, account_id, folder_id)
+            extra_kwargs = _search_filter_kwargs(
+                exact_sender=exact_sender,
+                folder_role=folder_role,
+                is_read=is_read,
+                is_flagged=is_flagged,
+                cursor=cursor,
+            )
             page = search_messages_page(
                 session,
                 query=q,
@@ -656,17 +694,7 @@ def api_search(
             raise HTTPException(404, str(exc)) from exc
         except InvalidCursor as exc:
             raise HTTPException(400, str(exc)) from exc
-        emails = account_emails_by_id(session, [i.account_id for i in page.items])
-        return SearchPageOut(
-            query=page.query,
-            contexts=match_contexts(session, [i.id for i in page.items], q),
-            items=_rows(page.items, emails, for_ids(session, [i.id for i in page.items])),
-            total=page.total,
-            offset=page.offset,
-            next_offset=page.next_offset,
-            next_cursor=getattr(page, "next_cursor", None),
-            unread_total=int(getattr(page, "unread_total", 0) or 0),
-        )
+        return _search_page_out(session, page, q)
 
 
 @router.get("/messages/{message_id}/locate", response_model=MessageOut)

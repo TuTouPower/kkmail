@@ -44,12 +44,16 @@ test.beforeAll(async ({ browser }) => {
 import base64, imaplib, json, sys
 from datetime import datetime, timezone, timedelta
 from email.message import EmailMessage
-from email.utils import format_datetime
+from email.utils import format_datetime, make_msgid
 from email.policy import SMTP
 port, user, password, pdf = json.load(sys.stdin)
 with imaplib.IMAP4('127.0.0.1', int(port), timeout=10) as mailbox:
     mailbox.login(user, password)
     mailbox.select('INBOX')
+    try:
+        mailbox.create('Trash')
+    except Exception:
+        pass
     today = datetime.now(timezone.utc)
     subject = 'Fixture verification code with files PDF ' + today.strftime('%a')
     if not mailbox.search(None, 'SUBJECT', '"' + subject + '"')[1][0]:
@@ -926,4 +930,91 @@ test('存储页分开显示磁盘和去重用量，刷新不写入邮件', async
   expect(totals.logical).toBeGreaterThan(0)
   expect(totals.unique + totals.saved).toBe(totals.logical)
   expect(writes).toEqual([])
+})
+
+test('多选批量设为已读、标星与删除在真实后端生效并支持单项重试', async ({ page }) => {
+  test.setTimeout(150000)
+  const tag = randomUUID().slice(0, 8)
+  execFileSync('python3', ['-c', `
+import json, sys, imaplib
+from datetime import datetime, timezone, timedelta
+from email.message import EmailMessage
+from email.utils import format_datetime, make_msgid
+from email.policy import SMTP
+port, user, password, tag = json.load(sys.stdin)
+with imaplib.IMAP4('127.0.0.1', int(port), timeout=10) as mailbox:
+    mailbox.login(user, password)
+    mailbox.select('INBOX')
+    try:
+        mailbox.create('Trash')
+    except Exception:
+        pass
+    now = datetime.now(timezone.utc)
+    for index, suffix in enumerate(('alpha', 'beta')):
+        message = EmailMessage(policy=SMTP)
+        message['Subject'] = f'Batch selection {tag} {suffix}'
+        message['From'] = user
+        message['To'] = user
+        message['Message-ID'] = make_msgid(domain='kkmail.test')
+        message['Date'] = format_datetime(now - timedelta(minutes=5 - index))
+        message.set_content(f'Batch fixture {suffix} {tag}.')
+        assert mailbox.append('INBOX', None, None, message.as_bytes())[0] == 'OK'
+`], { input: JSON.stringify([IMAP_PORT, IMAP_USER, IMAP_PASS, tag]) })
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  await page.getByRole('button', { name: '所有收件箱', exact: true }).waitFor({ timeout: 15000 })
+  await page.getByRole('button', { name: /alice@kkmail\.test/ }).first().click()
+  const sync = page.getByRole('button', { name: '立即同步' })
+  if (await sync.isVisible()) await sync.click()
+  const search = page.getByLabel('搜索邮件', { exact: true })
+  await search.fill(`Batch selection ${tag}`)
+  const rows = page.locator('.message-row')
+  let stable = 0
+  for (let attempt = 0; attempt < 90; attempt += 1) {
+    const total = await rows.count()
+    const matching = await page.locator('.message-row').filter({ hasText: `Batch selection ${tag}` }).count()
+    if (total >= 2 && total === matching) {
+      stable += 1
+      if (stable >= 2) break
+    } else {
+      stable = 0
+    }
+    await page.waitForTimeout(1000)
+  }
+  const initial = await rows.count()
+  expect(initial).toBeGreaterThanOrEqual(2)
+  const unread = page.locator('.message-row .unread-dot')
+  await expect(unread).toHaveCount(initial)
+  await page.getByRole('button', { name: '全选', exact: true }).click()
+  const toolbar = page.getByRole('toolbar', { name: '多选操作' })
+  await expect(toolbar).toBeVisible()
+  let failOnce = true
+  await page.route('**/api/mail/messages/*/read', async (route) => {
+    if (failOnce) {
+      failOnce = false
+      await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ detail: '模拟失败' }) })
+      return
+    }
+    await route.continue()
+  })
+  await toolbar.getByRole('button', { name: '设为已读', exact: true }).click()
+  const failureAlert = page.locator('[role="alert"]').filter({ hasText: '操作失败，点击单项重试' })
+  await expect(failureAlert).toBeVisible({ timeout: 15000 })
+  await expect(failureAlert.getByRole('button')).toHaveCount(1)
+  await page.unroute('**/api/mail/messages/*/read')
+  await failureAlert.getByRole('button').click()
+  await expect(failureAlert).toBeHidden({ timeout: 15000 })
+  await expect(unread).toHaveCount(0)
+  await expect(toolbar).toBeHidden({ timeout: 15000 })
+  await page.getByRole('button', { name: '全选', exact: true }).click()
+  await expect(toolbar).toBeVisible()
+  await toolbar.getByRole('button', { name: '标星', exact: true }).click()
+  await expect(page.locator('.message-row [aria-label="已标记"]')).toHaveCount(initial, { timeout: 15000 })
+  await expect(toolbar).toBeHidden({ timeout: 15000 })
+  await page.getByRole('button', { name: '全选', exact: true }).click()
+  await expect(toolbar).toBeVisible()
+  page.once('dialog', (dialog) => void dialog.accept())
+  await toolbar.getByRole('button', { name: '移到废纸篓（删除所选）', exact: true }).click()
+  await expect(page.locator('.message-row')).toHaveCount(0, { timeout: 15000 })
 })

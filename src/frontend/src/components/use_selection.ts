@@ -1,19 +1,29 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { flagOptimistic, invalidateMailListQueries, invalidateMailStatsQueries, removeCachedMail, setReadOptimistic, type MailItem } from '../api/queries'
+import { flagOptimisticMany, invalidateMailListQueries, invalidateMailStatsQueries, removeCachedMailByIds, setReadOptimistic, type MailItem } from '../api/queries'
 import { postMailCoreMessageTrash } from '../api/mailCore'
+import { mutationLimiter } from '../lib/batch'
 import { confirmAction } from '../lib/actions'
 import { useMailStore } from '../store/mailStore'
 
 type Action = '设为已读' | '设为未读' | '标星' | '取消标星' | '删除'
 
-async function change(m: MailItem, action: Action) {
+async function applyAction(items: MailItem[], action: Action): Promise<MailItem[]> {
   if (action === '删除') {
-    const result = await postMailCoreMessageTrash(m.id)
-    if (result.success === false) throw new Error('删除失败')
-    removeCachedMail([m.id])
-  } else if (action === '标星' || action === '取消标星') {
-    await flagOptimistic(m, action === '标星', true)
-  } else await setReadOptimistic([m], action === '设为已读', true)
+    const results = await Promise.allSettled(items.map((m) => mutationLimiter.run(async () => {
+      const result = await postMailCoreMessageTrash(m.id)
+      if (result.success === false) throw new Error('删除失败')
+      return m.id
+    })))
+    const succeeded = items.filter((_, index) => results[index].status === 'fulfilled').map((m) => m.id)
+    removeCachedMailByIds(succeeded)
+    return items.filter((_, index) => results[index].status === 'rejected')
+  }
+  if (action === '标星' || action === '取消标星') {
+    return flagOptimisticMany(items, action === '标星', true)
+  }
+  const failed: MailItem[] = []
+  await setReadOptimistic(items, action === '设为已读', true, failed)
+  return failed
 }
 
 export function useSelection(visible: MailItem[], selectedIds: string[], scope: string) {
@@ -38,9 +48,7 @@ export function useSelection(visible: MailItem[], selectedIds: string[], scope: 
     if (action === '删除' && !confirmAction(`将所选 ${chosen.length} 封邮件移到废纸篓？`)) return
     setUpdating(true)
     try {
-      // Register every intent immediately in the existing per-message queues.
-      const results = await Promise.allSettled(chosen.map(m => change(m, action)))
-      const rejected = chosen.filter((_, index) => results[index].status === 'rejected')
+      const rejected = await applyAction(chosen, action)
       await Promise.all([invalidateMailListQueries(), invalidateMailStatsQueries()])
       const state = useMailStore.getState()
       const remaining = retry ? failures.filter(m => m.id !== retry.id) : []

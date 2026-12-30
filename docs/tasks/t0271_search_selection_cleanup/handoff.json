@@ -1,0 +1,18 @@
+{
+  "tid": "t0271",
+  "attempt": 1,
+  "execution_id": "3112dba3258b47e485aa3c04a31b1c50",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0271_search_selection_cleanup",
+  "base_sha": "61eeb812a049db704b7ec5cef22722e8c255e635",
+  "spec_source_sha": "61eeb812a049db704b7ec5cef22722e8c255e635",
+  "tests": "Round 2 返工后前端 `vitest run queries.batch_selection/use_selection/queries.cache/MessageList/MessageReader/search_tools` 154 passed；`tsc -b`、`npm run lint`、`npm run build` 通过；后端 `scripts/run-mail-core-tests.sh run -k \"search_messages or mail_search or test_api_search_validation or test_search_pagination\"` 23 passed",
+  "blackbox": "Round 2 返工后最终构建重跑真实 FastAPI + Worker + PostgreSQL + 生产 SPA 全栈 E2E 17 passed（含新增多选批量设为已读/单项失败重试/标星/删除真实用例）；测量证据 `.scratch/e2e_t0271/bench_result.txt`，全栈证据 `.scratch/e2e_t0271/full_stack.log`",
+  "review": "full 双轴 Round 3 PASS（code/test 均 0 finding，reviewed_scope `3e6468a5b4e2d973`）",
+  "review_scope": "3e6468a5b4e2d973",
+  "follow_up_tasks": [],
+  "findings": [
+    "d0005"
+  ]
+}
