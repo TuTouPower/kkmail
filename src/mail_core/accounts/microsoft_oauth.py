@@ -318,89 +318,80 @@ def exchange_code(flow: dict, code: str, now: float) -> tuple[bool, int, str]:
     return stage_verified_response(flow, result, now)
 
 
-def stage_verified_response(
-    flow: dict, response: Any, now: float
-) -> tuple[bool, int, str]:
-    from mail_core.accounts import oauth_flow as lifecycle
-
-    if not isinstance(response, dict):
-        return lifecycle._fail_flow(flow, "Microsoft 令牌端点响应格式无效，请重试。")
-    if response.get("error"):
-        return lifecycle._fail_flow(flow, friendly_error(*response_error(response)))
-    access, refresh = (response.get("access_token"), response.get("refresh_token"))
-    if not isinstance(access, str) or not access.strip():
-        return lifecycle._fail_flow(
-            flow, "Microsoft 未返回有效 Access Token，请重新登录。"
-        )
-    scopes = {
+def _granted_token_scopes(response: dict) -> set[str]:
+    return {
         s.lower().removeprefix("https://graph.microsoft.com/")
         for s in str(response.get("scope") or "").split()
     }
+
+
+def _missing_scope_message(flow: dict, scopes: set[str]) -> str | None:
     if flow.get("enable_sending") and "mail.send" not in scopes:
-        return lifecycle._fail_flow(flow, "缺少 Mail.Send 发信权限，保留原收信授权")
+        return "缺少 Mail.Send 发信权限，保留原收信授权"
     if not {"mail.readwrite", "user.read"} <= scopes:
-        return lifecycle._fail_flow(
-            flow,
-            "Microsoft 缺少 Mail.ReadWrite 或 User.Read 委托权限；请完成同意或联系管理员。",
-        )
-    if not isinstance(refresh, str) or not refresh.strip():
-        return lifecycle._fail_flow(
-            flow,
-            "Microsoft 未返回 Refresh Token，无法后台继续同步；请重新登录并允许持续访问。",
-        )
+        return "Microsoft 缺少 Mail.ReadWrite 或 User.Read 委托权限；请完成同意或联系管理员。"
+    return None
+
+
+def _verify_graph_identity(
+    access: str, lifecycle: Any
+) -> tuple[str | None, str | None, str | None]:
+    """Return (user_id, email, error_message); error_message set on failure."""
     try:
         profile = lifecycle._call_profile_endpoint(PROFILE_URI, access)
         user_id, email = (profile.get("id"), profile.get("mail"))
         if not isinstance(user_id, str) or not user_id.strip():
-            return lifecycle._fail_flow(flow, "Graph /me 未返回可核对的微软用户身份。")
+            return None, None, "Graph /me 未返回可核对的微软用户身份。"
         if not isinstance(email, str) or not re.fullmatch(
             "[^\\s@]+@[^\\s@]+\\.[^\\s@]+", email.strip()
         ):
-            return lifecycle._fail_flow(
-                flow,
+            return (
+                None,
+                None,
                 "Graph /me 未返回已核实的邮箱地址；账号可能没有可用邮箱，请确认 Microsoft 邮箱服务已启用。",
             )
         email = email.strip().lower()
         mailbox = lifecycle._call_profile_endpoint(MAILBOX_URI, access)
         if not isinstance(mailbox, dict) or not mailbox.get("id"):
-            return lifecycle._fail_flow(
-                flow,
+            return (
+                None,
+                None,
                 "当前 Microsoft 用户没有可访问的邮箱，请确认邮箱许可及管理员策略。",
             )
     except Exception:
-        return lifecycle._fail_flow(
-            flow,
+        return (
+            None,
+            None,
             "无法核实 Microsoft 身份或访问邮箱；请确认 User.Read/Mail.ReadWrite 权限、邮箱许可及网络。",
         )
-    if flow["intent"] == "reauthorize":
-        try:
-            original_email, _, config, saved = lifecycle._load_account_for_reauthorize(
-                uuid.UUID(flow["account_id"]), "microsoft"
-            )
-        except (LookupError, ValueError):
-            return lifecycle._fail_flow(flow, "原 Graph 账户已删除或不再可重新授权。")
-        if email != original_email or (
-            config.get("microsoft_user_id") and config["microsoft_user_id"] != user_id
-        ):
-            return lifecycle._fail_flow(
-                flow, "微软用户身份或邮箱与原账户不一致，请使用原账号登录；旧凭据未变。"
-            )
-        if saved.get("client_id") and saved["client_id"] != flow["client_id"]:
-            return lifecycle._fail_flow(
-                flow, "原账户客户端配置已变化，请重新发起授权。"
-            )
-        try:
-            resolve_tenant(flow["tenant"], config, saved)
-        except ValueError:
-            return lifecycle._fail_flow(flow, "原账户租户配置已变化，请重新发起授权。")
-    elif lifecycle._email_exists(email):
-        return lifecycle._fail_flow(
-            flow, f"邮箱账户 {email} 已存在，不能重复添加或覆盖。"
+    return user_id, email, None
+
+
+def _reauthorize_identity_failure(
+    flow: dict, user_id: str, email: str, lifecycle: Any
+) -> str | None:
+    try:
+        original_email, _, config, saved = lifecycle._load_account_for_reauthorize(
+            uuid.UUID(flow["account_id"]), "microsoft"
         )
-    if lifecycle.time.time() >= float(flow["expires_at"]):
-        flow["status"] = "expired"
-        flow["error"] = lifecycle.EXPIRED_FLOW_MESSAGE
-        return (False, 400, lifecycle.EXPIRED_FLOW_MESSAGE)
+    except (LookupError, ValueError):
+        return "原 Graph 账户已删除或不再可重新授权。"
+    if email != original_email or (
+        config.get("microsoft_user_id") and config["microsoft_user_id"] != user_id
+    ):
+        return "微软用户身份或邮箱与原账户不一致，请使用原账号登录；旧凭据未变。"
+    if saved.get("client_id") and saved["client_id"] != flow["client_id"]:
+        return "原账户客户端配置已变化，请重新发起授权。"
+    try:
+        resolve_tenant(flow["tenant"], config, saved)
+    except ValueError:
+        return "原账户租户配置已变化，请重新发起授权。"
+    return None
+
+
+def _build_staged_credentials(
+    flow: dict, access: str, refresh: str, response: dict, now: float
+) -> dict[str, Any]:
     staged = {
         "client_id": flow["client_id"],
         "access_token": access,
@@ -419,6 +410,50 @@ def stage_verified_response(
             staged["expires_at"] = now + lifetime
     except (TypeError, ValueError):
         pass
+    return staged
+
+
+def stage_verified_response(
+    flow: dict, response: Any, now: float
+) -> tuple[bool, int, str]:
+    from mail_core.accounts import oauth_flow as lifecycle
+
+    if not isinstance(response, dict):
+        return lifecycle._fail_flow(flow, "Microsoft 令牌端点响应格式无效，请重试。")
+    if response.get("error"):
+        return lifecycle._fail_flow(flow, friendly_error(*response_error(response)))
+    access, refresh = (response.get("access_token"), response.get("refresh_token"))
+    if not isinstance(access, str) or not access.strip():
+        return lifecycle._fail_flow(
+            flow, "Microsoft 未返回有效 Access Token，请重新登录。"
+        )
+    missing_scope = _missing_scope_message(flow, _granted_token_scopes(response))
+    if missing_scope:
+        return lifecycle._fail_flow(flow, missing_scope)
+    if not isinstance(refresh, str) or not refresh.strip():
+        return lifecycle._fail_flow(
+            flow,
+            "Microsoft 未返回 Refresh Token，无法后台继续同步；请重新登录并允许持续访问。",
+        )
+    user_id, email, identity_error = _verify_graph_identity(access, lifecycle)
+    if identity_error:
+        return lifecycle._fail_flow(flow, identity_error)
+    assert user_id and email
+    if flow["intent"] == "reauthorize":
+        reauthorize_error = _reauthorize_identity_failure(
+            flow, user_id, email, lifecycle
+        )
+        if reauthorize_error:
+            return lifecycle._fail_flow(flow, reauthorize_error)
+    elif lifecycle._email_exists(email):
+        return lifecycle._fail_flow(
+            flow, f"邮箱账户 {email} 已存在，不能重复添加或覆盖。"
+        )
+    if lifecycle.time.time() >= float(flow["expires_at"]):
+        flow["status"] = "expired"
+        flow["error"] = lifecycle.EXPIRED_FLOW_MESSAGE
+        return (False, 400, lifecycle.EXPIRED_FLOW_MESSAGE)
+    staged = _build_staged_credentials(flow, access, refresh, response, now)
     provider_aliases = fetch_provider_aliases(
         access,
         primary_email=email,
