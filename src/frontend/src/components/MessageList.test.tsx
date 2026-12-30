@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MessageList from './MessageList'
+import MessageReader from './MessageReader'
 import { useMailStore } from '../store/mailStore'
 import { __resetCsrfForTests } from '../api/client'
 import * as queryApi from '../api/queries'
@@ -204,6 +205,46 @@ describe('<MessageList />', () => {
     await typeInto(container.querySelector('input[name=search]'), 'zz')
     await waitFor(() => expect(subjects(container)).toEqual(['Subject s']))
     expect(calls.some((u) => u.startsWith('/api/mail/search?q=zz'))).toBe(true)
+  })
+
+  it('keeps account and server order across conversation, search paging and return', async () => {
+    const previous = globalThis.fetch
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      if (url.startsWith('/api/mail/messages/p')) {
+        const id = url.split('/')[4]
+        return json(row(id, { is_read: true, body: 'test', body_type: 'text', attachments: [] }))
+      }
+      if (url.includes('/original/p1?action=conversation')) return json([
+        { id: 'p1', sender: 'p1@sender.test', subject: 'focus', text: 'first' },
+        { id: 'other', sender: 'related@sender.test', subject: 'related', text: 'second' },
+      ])
+      if (url.startsWith('/api/mail/search')) {
+        const next = url.includes('offset=1')
+        return json({ items: [row(next ? 'p2' : 'p1', { is_read: true, sort_time: next ? '2026-12-01T08:00:00Z' : '2026-01-01T08:00:00Z' })],
+          total: 2, offset: Number(next), next_offset: next ? null : 1 })
+      }
+      return previous(url, init)
+    })
+    const { container } = await render(<><MessageList /><MessageReader /></>)
+    await typeInto(container.querySelector('input[name=search]'), 'page-test')
+    await waitFor(() => expect(subjects(container)).toEqual(['Subject p1']))
+    await click(container.querySelector('article.message-row'))
+    const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label)!
+    await waitFor(() => expect(button('查看会话')).toBeTruthy())
+    await click(button('查看会话'))
+    await waitFor(() => expect(container.textContent).toContain('related@sender.test'))
+    const { act } = await import('react')
+    await act(async () => {
+      intersectionCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+    })
+    await waitFor(() => expect(subjects(container)).toEqual(['Subject p1', 'Subject p2']))
+    await click(button('单封模式'))
+    await click(container.querySelectorAll('article.message-row')[1])
+    await waitFor(() => expect(useMailStore.getState().selectedKey).toBe('p2'))
+    await click(container.querySelector('article.message-row'))
+    await waitFor(() => expect(useMailStore.getState().selectedKey).toBe('p1'))
+    expect(subjects(container)).toEqual(['Subject p1', 'Subject p2'])
+    expect(container.textContent).toContain('box@x.test')
   })
 
   it('keeps server search relevance order when later pages contain newer mail (AC-0001)', async () => {

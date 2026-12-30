@@ -708,6 +708,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/outgoing/original/{uid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Original */
+        get: operations["original_api_outgoing_original__uid__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/outgoing/{uid}": {
         parameters: {
             query?: never;
@@ -1105,6 +1122,22 @@ export interface components {
             /** Size */
             size: number | null;
         };
+        /** ConversationEntry */
+        ConversationEntry: {
+            /** Date */
+            date: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Sender */
+            sender: string;
+            /** Subject */
+            subject: string;
+            /** Text */
+            text: string | null;
+        };
         /** Draft */
         Draft: {
             /**
@@ -1119,6 +1152,8 @@ export interface components {
             cc: string;
             /** Files */
             files?: components["schemas"]["File"][];
+            /** Parent */
+            parent?: string | null;
             /** Sender Id */
             sender_id?: string | null;
             /**
@@ -1624,6 +1659,20 @@ export interface components {
              * @default true
              */
             ok: boolean;
+        };
+        /** OriginalDraft */
+        OriginalDraft: {
+            /** Changed Target */
+            changed_target: boolean;
+            draft: components["schemas"]["Draft"];
+            /** Missing */
+            missing: string[];
+            /** Sender */
+            sender: string;
+            /** Unreadable */
+            unreadable: boolean;
+            /** Warn Identity */
+            warn_identity: boolean;
         };
         /** PageOut */
         PageOut: {
@@ -3499,6 +3548,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    original_api_outgoing_original__uid__get: {
+        parameters: {
+            query: {
+                action: "reply" | "all" | "forward" | "conversation";
+            };
+            header?: never;
+            path: {
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OriginalDraft"] | components["schemas"]["ConversationEntry"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

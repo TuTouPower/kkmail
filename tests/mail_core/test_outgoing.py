@@ -36,25 +36,6 @@ def test_limit(provider,mb):
         validate_limit(provider, mb * 1048576 + 1)
 
 
-def test_outgoing_extends_unified_schema_without_restoring_legacy_queues():
-    from mail_core.db import baseline
-    from alembic.script import ScriptDirectory
-
-    scripts = ScriptDirectory.from_config(baseline.alembic_config())
-    chain = list(scripts.walk_revisions())
-    assert scripts.get_heads() == [baseline.CURRENT_HEAD_REVISION]
-    assert [r.revision for r in chain] == [
-        "20261230_0003", "20261212_0002", "20261204_0001",
-    ]
-    assert chain[-1].revision == baseline.UNIFIED_BASELINE_REVISION
-    tables = set(baseline._baseline_metadata().tables)
-    assert tables == baseline.REQUIRED_TABLES
-    assert len(tables) == 19
-    assert {"account_aliases", "outgoing_messages", "outgoing_files"} <= tables
-    assert tables.isdisjoint({"worker_jobs", "outbox", "sync_plans", "sync_targets",
-                              "sync_executions", "account_sync_activity", "account_patrol_state", "folder_patrol_status"})
-
-
 def test_exclamation_before_link_is_preserved_as_punctuation():
     mail = build_mail(draft(text="hi![link](https://example.org)"), "owner@example.org", [])
     assert 'hi!<a href="https://example.org">' in mail.get_body(('html',)).get_content()

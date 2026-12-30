@@ -42,7 +42,8 @@ export default function Composer() {
   const view = useMailStore(s => s.view)
   const chosen = useMailStore(s => s.senderId)
   const query = useQueryClient()
-  const [editor, setEditor] = useState<Editor | null>(null)
+  const editor = useMailStore(s => s.composeSeed) ?? null
+  const setEditor = (next: Editor | null) => useMailStore.setState({ composeSeed: next ?? undefined })
   const [notice, setNotice] = useState('')
   const senders = useQuery({
     queryKey: ['senders'], queryFn: () => apiRequest<schemas['SenderOut'][]>('/api/senders'),
@@ -136,15 +137,15 @@ function Write({ initial, senderId, choices, minimized, minimize, restore, finis
   const [start] = useState(() => initial ?? newEditor(senderId))
   const [draft, setDraft] = useState(start.draft)
   const [expanded, setExpanded] = useState(Boolean(draft.cc || draft.bcc))
-  const [status, setStatus] = useState(initial ? '草稿已保存' : '')
+  const [status, setStatus] = useState(initial?.revision ? '草稿已保存' : '')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [reading, setReading] = useState(false)
   const [failed, setFailed] = useState<{ file: File; inline: boolean }[]>([])
   const text = useRef<HTMLTextAreaElement>(null)
   const version = useRef(start.revision)
-  const saved = useRef(start.draft)
-  const uploaded = useRef(new Set(start.draft.files.map(f => f.id)))
+  const saved = useRef(initial && !initial.revision ? null : start.draft)
+  const uploaded = useRef(new Set(start.draft.files.filter(f => !f.data).map(f => f.id)))
   const latest = useRef(start.draft)
   const saving = useRef(Promise.resolve())
   const [failedUploads, setFailedUploads] = useState<string[]>([])

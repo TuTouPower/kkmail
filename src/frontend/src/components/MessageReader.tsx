@@ -1,3 +1,4 @@
+import Correspondence from './correspondence'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Mail, MailOpen, Trash2, Flag, ArrowLeft, RefreshCw, Sun, Moon, Languages } from 'lucide-react'
@@ -337,6 +338,7 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
             </div>)}
           {hasCc && detail && (
             <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 16, overflowWrap: 'anywhere' }}>抄送：<RecipientList raw={detail.cc} addresses={detail.ccAddresses} /></div>)}
+          {detail && !isPendingArchive && <Correspondence id={selected.id} key={selected.id} />}
           {actionStatus && <div role="status" style={{ color: 'var(--red)', fontSize: 12, marginBottom: 8 }}>{actionStatus}</div>}
           {detailQuery.isLoading ? (<div style={{ color: 'var(--muted)' }}>正在加载正文…</div>) : detailQuery.error ? (<div role="alert" style={{ color: 'var(--red)' }}>邮件正文加载失败，请稍后重试。</div>) : (<>
               {detail?.parse_error && (<div

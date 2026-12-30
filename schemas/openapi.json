@@ -619,6 +619,55 @@
         "title": "AttachmentOut",
         "type": "object"
       },
+      "ConversationEntry": {
+        "properties": {
+          "date": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "sender": {
+            "title": "Sender",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "id",
+          "sender",
+          "date",
+          "subject",
+          "text"
+        ],
+        "title": "ConversationEntry",
+        "type": "object"
+      },
       "Draft": {
         "properties": {
           "bcc": {
@@ -640,6 +689,19 @@
             "maxItems": 100,
             "title": "Files",
             "type": "array"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "maxLength": 998,
+                "pattern": "^<[^<>\\s@]+@[^<>\\s@]+>$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
           },
           "sender_id": {
             "anyOf": [
@@ -2183,6 +2245,46 @@
           }
         },
         "title": "OkOut",
+        "type": "object"
+      },
+      "OriginalDraft": {
+        "properties": {
+          "changed_target": {
+            "title": "Changed Target",
+            "type": "boolean"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/Draft"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "sender": {
+            "title": "Sender",
+            "type": "string"
+          },
+          "unreadable": {
+            "title": "Unreadable",
+            "type": "boolean"
+          },
+          "warn_identity": {
+            "title": "Warn Identity",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "draft",
+          "missing",
+          "sender",
+          "warn_identity",
+          "changed_target",
+          "unreadable"
+        ],
+        "title": "OriginalDraft",
         "type": "object"
       },
       "PageOut": {
@@ -5846,6 +5948,80 @@
           }
         ],
         "summary": "Messages"
+      }
+    },
+    "/api/outgoing/original/{uid}": {
+      "get": {
+        "operationId": "original_api_outgoing_original__uid__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Uid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "enum": [
+                "reply",
+                "all",
+                "forward",
+                "conversation"
+              ],
+              "title": "Action",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OriginalDraft"
+                    },
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/ConversationEntry"
+                      },
+                      "type": "array"
+                    }
+                  ],
+                  "title": "Response Original Api Outgoing Original  Uid  Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Original"
       }
     },
     "/api/outgoing/{uid}": {

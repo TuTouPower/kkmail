@@ -2,7 +2,10 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
+from typing import Literal
+from mail_core.mail.application.correspondence import conversation, derive
 
+from pydantic import BaseModel
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -11,7 +14,7 @@ from mail_core.api.senders import _session_only
 from mail_core.blobs.quota import QuotaExceededError
 from mail_core.db.session import get_session_factory
 from mail_core.mail.application.outgoing import Draft, deliver, prepare, store_files
-from mail_core.mail.storage.models import Account, OutgoingMessage
+from mail_core.mail.storage.models import Account, Message, OutgoingMessage
 
 router = APIRouter(prefix="/api/outgoing", dependencies=[Depends(_session_only)])
 
@@ -138,3 +141,31 @@ def undo(uid: UUID, revision: int):
         row.revision += 1
         row.updated_at = datetime.now(timezone.utc)
         return _summary(row)
+
+
+class OriginalDraft(BaseModel):
+    draft: Draft
+    missing: list[str]
+    sender: str
+    warn_identity: bool
+    changed_target: bool
+    unreadable: bool
+
+
+class ConversationEntry(BaseModel):
+    id: UUID
+    sender: str
+    date: datetime | None
+    subject: str
+    text: str | None
+
+
+@router.get("/original/{uid}", response_model=OriginalDraft | list[ConversationEntry])
+def original(uid: UUID, action: Literal["reply", "all", "forward", "conversation"]):
+    with get_session_factory().begin() as session:
+        message = session.get(Message, uid)
+        if message is None:
+            raise HTTPException(404, "原信不存在")
+        if action == "conversation":
+            return conversation(session, message)
+        return derive(session, message, action)

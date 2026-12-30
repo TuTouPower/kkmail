@@ -402,6 +402,7 @@ class MessageBody(Base):
     )
     text_plain: Mapped[Optional[str]] = mapped_column(Text)
     text_html: Mapped[Optional[str]] = mapped_column(Text)
+    reply_link: Mapped[Optional[list]] = mapped_column(JSONB)
     parse_error: Mapped[Optional[str]] = mapped_column(Text)
     color_scheme_hint: Mapped[Optional[str]] = mapped_column(String(16))
     updated_at: Mapped[datetime] = mapped_column(

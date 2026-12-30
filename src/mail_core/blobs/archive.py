@@ -305,7 +305,7 @@ def parse_mime_content(
                         "content_type": content_type[:255],
                         "size_bytes": len(payload),
                         "content_id": content_id[:255] if content_id else None,
-                        "is_inline": disposition == "inline" or bool(content_id),
+                        "is_inline": disposition == "inline" or (disposition != "attachment" and bool(content_id)),
                         "data": payload,
                     }
                 )
@@ -357,12 +357,15 @@ def _upsert_parsed_body_and_index(
     mime_bytes: bytes | None = None,
 ) -> None:
     now = datetime.now(timezone.utc)
+    from mail_core.mail.domain.reply_links import relation
+    link = relation(mime_bytes, msg_record.internet_message_id) if mime_bytes else None
     color_hint = classify_html_color_scheme(html_text)
     body = session.get(MessageBody, msg_record.id)
     if body is None:
         session.add(
             MessageBody(
                 message_id=msg_record.id,
+                reply_link=link,
                 text_plain=plain_text,
                 text_html=html_text,
                 parse_error=parse_err,
@@ -371,6 +374,7 @@ def _upsert_parsed_body_and_index(
             )
         )
     else:
+        body.reply_link = link
         body.text_plain = plain_text
         body.text_html = html_text
         body.parse_error = parse_err

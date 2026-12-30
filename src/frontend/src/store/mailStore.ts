@@ -1,3 +1,4 @@
+import type { Editor } from '../lib/composer'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { AccountIconMode } from './accountIcon'
@@ -13,6 +14,7 @@ export type ViewState =
   | { type: 'folder'; accountId: string; email: string; folderId: string; folderName: string; folderRole?: string }
 
 interface MailUiState {
+  composeSeed?: Editor
   composePanel?: 'edit' | 'box' | 'drafts' | 'mini' | null
   senderId?: string
   theme: 'dark' | 'light' | 'system'

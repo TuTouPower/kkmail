@@ -14,7 +14,7 @@ from sqlalchemy.engine import Connection, Engine, make_url
 
 LOG = logging.getLogger("mail_core.db.baseline")
 UNIFIED_BASELINE_REVISION = "20261204_0001"
-CURRENT_HEAD_REVISION = "20261230_0003"
+CURRENT_HEAD_REVISION = "20261230_0004"
 CORE_CRITICAL_TABLES: frozenset[str] = frozenset(
     {"accounts", "folders", "messages", "sync_checkpoints"}
 )

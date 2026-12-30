@@ -660,6 +660,30 @@ describe('<MessageReader />', () => {
     await waitFor(() => expect(posts).toContainEqual({ url: '/api/mail/messages/m-1/read', body: { is_read: true } }))
   })
 
+  it('keeps flag actions on the selected message while expanding a related message', async () => {
+    const previous = globalThis.fetch
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
+      url.includes('/original/m-1?action=conversation') ? json([
+        { id: 'm-2', sender: 'other@example.org', subject: 'previous', text: 'older' },
+        { id: 'm-1', sender: 'current@example.org', subject: 'current', text: 'newer' },
+      ]) : previous(url, init))
+    const key = queryKeys.inbox(ALL_ACCOUNTS)
+    const rows = () => queryClient.getQueryData<MailItem[]>(key)!
+    const order = rows().map(r => [r.accountId, r.id])
+    const { container } = await render(<MessageReader />)
+    const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label)!
+    await waitFor(() => expect(button('查看会话')).toBeTruthy())
+    await click(button('查看会话'))
+    await waitFor(() => expect(container.textContent).toContain('previous'))
+    await click(container.querySelector('[aria-label=邮件会话] summary'))
+    await click(container.querySelector('[aria-label=标记邮件]'))
+    await waitFor(() => expect(posts).toEqual([{ url: '/api/mail/messages/m-1/flag', body: { is_flagged: true } }]))
+    await waitFor(() => expect(rows().filter(r => r.is_flagged).map(r => r.id)).toEqual(['m-1']))
+    await click(button('单封模式'))
+    expect(useMailStore.getState().selectedKey).toBe('m-1')
+    expect(rows().map(r => [r.accountId, r.id])).toEqual(order)
+  })
+
   it('flag button posts is_flagged=true and updates the cached row', async () => {
     const { container } = await render(<MessageReader />)
     await click(container.querySelector('[aria-label=标记邮件]'))

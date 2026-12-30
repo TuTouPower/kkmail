@@ -23,7 +23,7 @@ from mail_core.db.session import get_session_factory
 from mail_core.mail.storage.models import Account, MessageBlob, OutgoingFile, OutgoingMessage
 
 MiB = 1024 * 1024
-TOKEN = re.compile(r'(!?)\[([^\]\n]{0,500})\]\(([^)\n]+)\)')
+TOKEN = re.compile(r'(?<!\\)(!?)\[([^\]\n]{0,500})\]\(([^)\n]+)\)')
 
 
 class File(BaseModel):
@@ -35,6 +35,7 @@ class File(BaseModel):
 
 
 class Draft(BaseModel):
+    parent: str | None = Field(default=None, max_length=998, pattern=r"^<[^<>\s@]+@[^<>\s@]+>$")
     sender_id: UUID | None = None
     to: str = Field(default="", max_length=8192)
     cc: str = Field(default="", max_length=8192)
@@ -71,12 +72,15 @@ def _render(text: str, images: dict[str, str]):
         parts.extend((html.escape(text[pos:m.start()]), replace(m)))
         pos = m.end()
     parts.append(html.escape(text[pos:]))
-    return ''.join(parts).replace('\n', '<br>')
+    return ''.join(parts).replace(r'\[', '[').replace('\n', '<br>')
 
 
 def build_mail(draft: Draft, sender: str, files) -> EmailMessage:
     mail = EmailMessage(policy=policy.SMTP)
     mail['From'] = sender
+    if draft.parent:
+        mail['In-Reply-To'] = draft.parent
+        mail['References'] = draft.parent
     mail['Message-ID'] = make_msgid(domain=sender.rsplit('@', 1)[1])
     mail['Date'] = formatdate(localtime=False)
     for key in ('to', 'cc', 'bcc', 'subject'):
@@ -89,7 +93,7 @@ def build_mail(draft: Draft, sender: str, files) -> EmailMessage:
     images = {str(fid): make_msgid(domain="kkmail.invalid")[1:-1]
               for fid, _, _, _ in files if f']({fid})' in draft.text}
     rendered = _render(draft.text, images)
-    plain = TOKEN.sub(lambda m: m[2] if m[3] in images else f'{m[1]}{m[2]} {m[3]}', draft.text)
+    plain = TOKEN.sub(lambda m: m[2] if m[3] in images else f'{m[1]}{m[2]} {m[3]}', draft.text).replace(r'\[', '[')
     mail.set_content(plain)
     mail.add_alternative(rendered, subtype="html")
     body = mail.get_payload()[-1]
