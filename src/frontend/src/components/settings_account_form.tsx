@@ -1,3 +1,4 @@
+import SenderSettings from './sender_settings'
 import { useEffect, useRef, useState } from 'react'
 import { CircleHelp, X } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -47,6 +48,7 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
   })
   const [oauth, setOauth] = useState({ client_id: '', refresh_token: '', client_secret: '', token_uri: '', scope: '' })
   const [clearClientSecret, setClearClientSecret] = useState(false)
+  const [requestSend, setRequestSend] = useState(false)
   const [clientType, setClientType] = useState(account?.oauth_client_type || 'public')
   const clientTypeEdited = useRef(!!account?.oauth_client_type)
   const [oauthMethod, setOauthMethod] = useState<'authorization_code' | 'device_code'>('authorization_code')
@@ -248,6 +250,7 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
     try {
       clearActiveFlow(true)
       const started = await api.startOAuthFlow({
+        enable_sending: requestSend,
         provider: oauthProvider,
         method: provider === 'graph' ? oauthMethod : 'authorization_code',
         ...(provider === 'graph' ? { tenant } : {}),
@@ -490,6 +493,7 @@ export default function AccountDialog({ account, groups, groupsAvailable, onClos
         </>}
         </SmoothHeight>
       </fieldset>
+      {account && (account.provider === 'imap' || account.provider === 'graph') && <SenderSettings key={account.id} id={account.id} graph={account.provider === 'graph'} requestSend={requestSend} onRequest={value => { clearActiveFlow(true); setRequestSend(value) }} />}
       {account && <div className="settings-field">
         <span>收件别名</span>
         {aliases.length > 0 ? <ul className="settings-alias-list">{aliases.map(alias => <li key={alias}><span>{alias}</span><button type="button" className="settings-button" aria-label={`删除别名 ${alias}`} disabled={aliasBusy} onClick={() => void removeAlias(alias)}>删除</button></li>)}</ul> : <p className="settings-notice">暂无别名；同步收到投递到其他地址的邮件后会自动发现。</p>}

@@ -660,3 +660,31 @@ test.describe('全栈端到端真实测试 (Full Stack E2E)', () => {
     expect(layoutWrites).toBe(1)
   })
 })
+
+test('收信账号的发信设置默认关闭，连接测试失败不修改账号', async ({ page }) => {
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  await expect(page.getByRole('button', { name: '所有收件箱', exact: true })).toBeVisible()
+  const email = 'sender-' + randomUUID().slice(0, 8) + '@kkmail.test'
+  const csrf = (await (await page.request.get('/api/auth/me')).json()).csrf_token
+  const response = await page.request.post('/api/accounts', {
+    headers: { 'x-csrf-token': csrf },
+    data: { provider: 'imap', email, config: {
+      imap_host: IMAP_HOST, imap_port: Number(IMAP_PORT), use_ssl: false, imap_user: IMAP_USER,
+    }, credentials: { password: IMAP_PASS } },
+  })
+  expect(response.status()).toBe(200)
+  await page.reload()
+  await page.getByRole('button', { name: '设置' }).click()
+  await page.getByRole('button', { name: '编辑账户 ' + email, exact: true }).click()
+  await expect(page.getByText('发信 · 未启用')).toBeVisible()
+  await page.getByLabel('SMTP 服务器').fill('127.0.0.1')
+  await page.getByLabel('SMTP 端口').fill('1')
+  await page.getByLabel('发信授权码').fill(randomUUID())
+  const result = page.waitForResponse(r => r.url().includes('/smtp?test_only=true'))
+  await page.getByRole('button', { name: '测试发信连接' }).click()
+  expect((await result).status()).toBe(400)
+  await expect(page.getByText('发信 · 未启用')).toBeVisible()
+  await expect(page.getByText(/无法连接发信服务器/)).toBeVisible()
+})

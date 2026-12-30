@@ -199,6 +199,11 @@ def update_account(
             saved.clear()
             saved.update(merged_credentials)
         acc.credential_ref = ref
+        if acc.provider == "graph":
+            # Manually replaced credentials have not gone through sender identity checks.
+            from mail_core.accounts.submission import set_sender
+
+            set_sender(session, acc, enabled=False)
         if credentials and acc.credential_state == CredentialState.INVALID.value:
             from mail_core.accounts.health import reset_credential
 
@@ -249,7 +254,7 @@ def _update_account_group(
 
 def delete_account(session: Session, account_id: uuid.UUID) -> None:
     lock_sidebar_layout(session)
-    acc = session.get(Account, account_id)
+    acc = session.get(Account, account_id, with_for_update=True)
     if acc is None:
         raise LookupError("account not found")
     from mail_core.sync.execution import fail_open_targets
@@ -261,6 +266,10 @@ def delete_account(session: Session, account_id: uuid.UUID) -> None:
         safe_error="Account was deleted before the sync completed",
     )
     ref = acc.credential_ref
+    from mail_core.mail.storage.models import CredentialSecret
+    sender = session.get(CredentialSecret, f"sender:{account_id}")
+    if sender is not None:
+        session.delete(sender)
     session.delete(acc)
     session.flush()
     if ref and (not ref.startswith("env:")):

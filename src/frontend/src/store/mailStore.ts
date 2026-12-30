@@ -13,6 +13,7 @@ export type ViewState =
   | { type: 'folder'; accountId: string; email: string; folderId: string; folderName: string; folderRole?: string }
 
 interface MailUiState {
+  senderId?: string
   theme: 'dark' | 'light' | 'system'
   setTheme: (theme: 'dark' | 'light' | 'system') => void
   mailBodyDarkMode: 'smart' | 'original'

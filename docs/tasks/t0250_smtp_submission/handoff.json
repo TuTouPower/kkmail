@@ -1,0 +1,18 @@
+{
+  "tid": "t0250",
+  "attempt": 1,
+  "execution_id": "8fd1838efcec44e2aeb8cf1c25d4944a",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0250_smtp_submission",
+  "base_sha": "52fb1494124eced9db38ffc5abd14f606b14edf2",
+  "spec_source_sha": "52fb1494124eced9db38ffc5abd14f606b14edf2",
+  "tests": "隔离 PG 测试 test_submission、test_microsoft_oauth、test_device_oauth_poll_locking、test_oauth_flow_locking 共 45 项通过。Vitest 发件选择、侧栏与账号表单 96 项通过。前端 build、lint、OpenAPI 双向检查与文档敏感信息检查通过。",
+  "blackbox": "scripts/run_full_stack_e2e.py 启动 FastAPI、Worker、隔离 PostgreSQL 和 IMAP，Chromium 登录、添加账号、编辑并测试失败的 SMTP 连接，状态保持未启用，9 项通过。另用本机隔离 TLS 收件端检查证书拒绝、认证不投递和单次受理。证据见 .scratch/e2e_t0250/round_three.log 和 .scratch/e2e_t0250/smtp3.log。",
+  "review": "第 3 轮代码与测试审阅均 PASS，12 项 AC 通过。",
+  "review_scope": "d4e7db8b02b6945b",
+  "follow_up_tasks": [
+    "t0269"
+  ],
+  "findings": []
+}

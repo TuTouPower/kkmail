@@ -1,3 +1,4 @@
+import SenderPicker from './sender_picker'
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -936,6 +937,7 @@ function Sidebar() {
       tabIndex={drawerOpen ? -1 : undefined}
     >
       <div className="sidebar-scroll tree-sidebar-scroll">
+        <SenderPicker />
         {actionError && (
           <div className="tree-action-error" role="alert">
             <AlertCircle size={14} />

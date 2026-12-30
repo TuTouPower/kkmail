@@ -9,12 +9,15 @@ from functools import lru_cache
 from pathlib import Path
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from mail_core import __version__
 from mail_core.api.accounts import router as accounts_router
 from mail_core.api.auth_routes import router as auth_router
+from mail_core.api.senders import configure_smtp, router as senders_router
 from mail_core.api.deps import require_auth
 from mail_core.api.mail import preview_router, router as mail_router
 from mail_core.api.oauth_routes import router as oauth_router
@@ -148,7 +151,15 @@ async def trace_id_middleware(request: Request, call_next):
         reset_trace_id(token)
 
 
+@app.exception_handler(RequestValidationError)
+async def handle_request_validation(request: Request, exc: RequestValidationError):
+    if request.scope.get("endpoint") is configure_smtp:
+        return JSONResponse(status_code=422, content={"detail": "请检查 SMTP 主机、端口和认证信息"})
+    return await request_validation_exception_handler(request, exc)
+
+
 app.include_router(auth_router)
+app.include_router(senders_router)
 app.include_router(oauth_router)
 app.include_router(accounts_router, dependencies=[Depends(require_auth)])
 app.include_router(

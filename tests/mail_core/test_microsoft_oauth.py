@@ -487,3 +487,125 @@ def test_legacy_oauth_ordinary_save_and_group_move_do_not_require_new_secret_pg(
     rejected = api_client.patch('/api/accounts/' + account_id, json={'config': {'oauth_client_type': 'confidential'}})
     assert rejected.status_code == 400
     assert load_json_secret(get_credential_store(), ref) == original
+
+
+@pytest.mark.skipif(not os.environ.get('MAIL_CORE_DATABASE_URL'), reason='PG required')
+def test_sending_consent_is_optional_and_bound_to_original_account(monkeypatch):
+    client = login()
+    email = f'ms-{uuid.uuid4().hex[:8]}@outlook.com'
+    successful_hooks(email)
+    created = start(client, tenant='consumers')
+    assert authorize(created).status_code == 200
+    saved = client.post('/api/accounts', json={'provider': 'graph', 'oauth_flow_id': created['flow_id']})
+    assert saved.status_code == 200
+    aid = saved.json()['id']
+
+    def state():
+        return next(row for row in client.get('/api/senders').json() if row['id'] == aid)
+
+    def send_flow():
+        flow = start(client, intent='reauthorize', account_id=aid, enable_sending=True)
+        assert 'Mail.Send' in flow['auth_url']
+        return flow
+
+    assert not state()['enabled']
+    with get_session_factory()() as db:
+        ref = db.get(Account, uuid.UUID(aid)).credential_ref
+    before = load_json_secret(get_credential_store(), ref)
+    declined = send_flow()
+    assert authorize(declined, uuid.uuid4().hex).status_code == 400
+    assert client.patch('/api/accounts/' + aid, json={'oauth_flow_id': declined['flow_id']}).status_code >= 400
+    assert load_json_secret(get_credential_store(), ref) == before
+    assert not state()['enabled']
+    successful_hooks(email, scope=SCOPE + ' Mail.Send')
+    approved = send_flow()
+    assert authorize(approved, uuid.uuid4().hex).status_code == 200
+    result = client.patch('/api/accounts/' + aid, json={'oauth_flow_id': approved['flow_id']})
+    assert result.status_code == 200, result.text
+    assert state()['available']
+    from email.message import EmailMessage
+    from types import SimpleNamespace
+    from contextlib import nullcontext
+    from urllib.error import HTTPError
+    from mail_core.accounts import submission
+
+    mail = EmailMessage()
+    mail['From'] = email
+    mail['To'] = email
+    mail.set_content('受控回环')
+    calls = []
+
+    def receive(request, **kwargs):
+        # A simultaneous account edit must not replace the verified sender while
+        # the Graph token is being used. Probe a separate PostgreSQL transaction.
+        from sqlalchemy.exc import OperationalError
+
+        with get_session_factory()() as competing:
+            with pytest.raises(OperationalError) as locked:
+                competing.scalar(select(Account.id).where(
+                    Account.id == uuid.UUID(aid)
+                ).with_for_update(nowait=True))
+            assert locked.value.orig.sqlstate == "55P03"
+        assert request.get_header('Authorization') == 'Bearer opaque-ms-access'
+        calls.append(request.full_url)
+        if len(calls) == 2:
+            raise HTTPError(request.full_url, 401, "expired", {}, None)
+        return nullcontext(SimpleNamespace(status=202))
+
+    monkeypatch.setattr(submission, 'urlopen_outbound', receive)
+    with get_session_factory()() as session:
+        assert submission.submit_for_account(session, uuid.UUID(aid), mail).state == 'accepted'
+        with pytest.raises(ValueError, match='重新授权'):
+            submission.submit_for_account(session, uuid.UUID(aid), mail)
+    assert len(calls) == 2
+    assert client.post('/api/senders/' + aid + '/default').status_code == 200
+    assert state()['is_default']
+    assert client.post('/api/senders/' + aid + '/disable').status_code == 200
+    assert not state()['enabled'] and not state()['is_default']
+    with get_session_factory()() as session:
+        with pytest.raises(ValueError, match='不可发信'):
+            submission.submit_for_account(session, uuid.UUID(aid), mail)
+    assert len(calls) == 2
+
+
+@pytest.mark.skipif(not os.environ.get('MAIL_CORE_DATABASE_URL'), reason='PG required')
+def test_smtp_connect_only_does_not_save_or_disclose_password(monkeypatch):
+    from mail_core.api import senders
+    from types import SimpleNamespace
+
+    client = login()
+    email = f'{uuid.uuid4().hex}@gmail.com'
+    response = client.post('/api/accounts', json={
+        'email': email, 'provider': 'imap', 'config': {'imap_host': 'imap.gmail.com'},
+        'credentials': {'password': uuid.uuid4().hex},
+    })
+    assert response.status_code == 200
+    aid = response.json()['id']
+    path = '/api/senders/' + aid
+    attempts = []
+
+    def connect(account, settings, password):
+        attempts.append(settings.host)
+        return SimpleNamespace(close=lambda: None)
+
+    monkeypatch.setattr(senders, 'smtp_login', connect)
+    payload = {'host': 'smtp.gmail.com', 'username': email, 'password': uuid.uuid4().hex}
+
+    def state():
+        result = client.get('/api/senders')
+        assert payload['password'] not in result.text
+        return next(row for row in result.json() if row['id'] == aid)
+
+    assert state()['host'] == 'smtp.gmail.com'
+    invalid = client.post(path + '/smtp', json={'password': payload['password']})
+    assert invalid.status_code == 422
+    assert payload['password'] not in invalid.text
+    assert client.post(path + '/smtp?test_only=true', json=payload).status_code == 200
+    assert not state()['enabled']
+    assert client.post(path + '/smtp', json=payload).status_code == 200
+    assert state()['enabled']
+    changed = dict(payload, host='other.example.org', password=None)
+    assert client.post(path + '/smtp', json=changed).status_code == 400
+    assert attempts == ['smtp.gmail.com', 'smtp.gmail.com']
+    assert client.post(path + '/disable').status_code == 200
+    assert not state()['enabled']

@@ -1917,6 +1917,11 @@
             ],
             "title": "Email Hint"
           },
+          "enable_sending": {
+            "default": false,
+            "title": "Enable Sending",
+            "type": "boolean"
+          },
           "group_id": {
             "anyOf": [
               {
@@ -2253,6 +2258,58 @@
         "title": "RemoteImagesAllowedOut",
         "type": "object"
       },
+      "SMTPSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$",
+            "title": "Host",
+            "type": "string"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "format": "password",
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "port": {
+            "default": 465,
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "tls": {
+            "default": "implicit",
+            "enum": [
+              "implicit",
+              "starttls"
+            ],
+            "title": "Tls",
+            "type": "string"
+          },
+          "username": {
+            "maxLength": 320,
+            "minLength": 1,
+            "pattern": "^[^\\r\\n\\x00]+$",
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "username"
+        ],
+        "title": "SMTPSettings",
+        "type": "object"
+      },
       "SearchPageOut": {
         "properties": {
           "items": {
@@ -2335,6 +2392,60 @@
           "message_id"
         ],
         "title": "SenderAllowIn",
+        "type": "object"
+      },
+      "SenderOut": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "port": {
+            "title": "Port",
+            "type": "integer"
+          },
+          "starttls": {
+            "title": "Starttls",
+            "type": "boolean"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "enabled",
+          "available",
+          "is_default",
+          "host",
+          "port",
+          "username",
+          "starttls"
+        ],
+        "title": "SenderOut",
         "type": "object"
       },
       "SenderRemoteImageAllowOut": {
@@ -5604,6 +5715,203 @@
         "tags": [
           "mail"
         ]
+      }
+    },
+    "/api/senders": {
+      "get": {
+        "operationId": "senders_api_senders_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SenderOut"
+                  },
+                  "title": "Response Senders Api Senders Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Senders"
+      }
+    },
+    "/api/senders/{account_id}/default": {
+      "post": {
+        "operationId": "default_sender_api_senders__account_id__default_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Default Sender Api Senders  Account Id  Default Post",
+                  "type": "boolean"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Default Sender"
+      }
+    },
+    "/api/senders/{account_id}/disable": {
+      "post": {
+        "operationId": "disable_sending_api_senders__account_id__disable_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Disable Sending Api Senders  Account Id  Disable Post",
+                  "type": "boolean"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Disable Sending"
+      }
+    },
+    "/api/senders/{account_id}/smtp": {
+      "post": {
+        "operationId": "configure_smtp_api_senders__account_id__smtp_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "test_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Test Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SMTPSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Configure Smtp Api Senders  Account Id  Smtp Post",
+                  "type": "boolean"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Configure Smtp"
       }
     },
     "/api/settings": {

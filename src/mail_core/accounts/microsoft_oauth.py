@@ -336,6 +336,8 @@ def stage_verified_response(
         s.lower().removeprefix("https://graph.microsoft.com/")
         for s in str(response.get("scope") or "").split()
     }
+    if flow.get("enable_sending") and "mail.send" not in scopes:
+        return lifecycle._fail_flow(flow, "缺少 Mail.Send 发信权限，保留原收信授权")
     if not {"mail.readwrite", "user.read"} <= scopes:
         return lifecycle._fail_flow(
             flow,

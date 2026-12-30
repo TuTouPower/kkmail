@@ -5,6 +5,10 @@
 - 代码仓库：https://github.com/TuTouPower/kkmail
 - 规范框架：采用 `repo_template` 自动化工作流与 Blueprint 契约体系
 
+## 发信接入
+
+已有账号保持原收信方式。编辑普通邮箱时可单独测试并启用 SMTP，微软账号需勾选发信权限后重新授权并保存。连接测试不会投递邮件。当前仅提供账号接入和内部投递能力，写信与发件箱另行交付。详见[账号接入](docs/specs/account_connection.md)。
+
 ## 快速开始
 
 自托管部署请参阅 **[docs/guides/deployment.md](docs/guides/deployment.md)**。本地快速开发调试：
