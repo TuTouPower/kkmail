@@ -150,6 +150,7 @@ export interface StubGroup {
 export interface SetupStubApiOptions {
   authedInitially?: boolean
   accounts?: StubAccount[]
+  microsoftExchangeEmail?: string
   groups?: StubGroup[]
   messages?: MockMessage[]
   folderStatsByAccount?: Record<string, StubFolder[] | { error: string }>
@@ -331,11 +332,15 @@ export async function setupStubApi(page: Page, options: SetupStubApiOptions = {}
       })
     }
 
-    if (path === '/api/accounts' && method === 'POST') {
+    const exchange = path === '/api/accounts/oauth/exchange-redirect-url'
+    if (exchange && (!options.microsoftExchangeEmail || method !== 'POST')) {
+      throw new Error('Unexpected Microsoft redirect exchange')
+    }
+    if ((path === '/api/accounts' || exchange) && method === 'POST') {
       const body = (req.postDataJSON() || {}) as Record<string, unknown>
       const newAcc: StubAccount = {
         id: `acc-${currentAccounts.length + 1}`,
-        email: String(body.email || 'oauth-new@outlook.com'),
+        email: String(exchange ? options.microsoftExchangeEmail : body.email || 'oauth-new@outlook.com'),
         provider: String(body.provider || 'graph'),
         account_type: String(body.provider || 'graph'),
         group_id: body.group_id ? String(body.group_id) : undefined,
@@ -392,9 +397,9 @@ export async function setupStubApi(page: Page, options: SetupStubApiOptions = {}
         status: 200,
         json: {
           provider,
-          runtime_mode: 'desktop',
-          default_client_type: 'public',
-          redirect_uri: `http://127.0.0.1:18765/api/accounts/oauth/callback/${provider}`,
+          runtime_mode: 'web',
+          default_client_type: 'confidential',
+          redirect_uri: `${url.origin}/api/accounts/oauth/callback/${provider}`,
           callback_path: `/api/accounts/oauth/callback/${provider}`,
           origin_configured: true,
           notice: null,
@@ -418,7 +423,7 @@ export async function setupStubApi(page: Page, options: SetupStubApiOptions = {}
         method: body.method || 'authorization_code', tenant: body.tenant || null,
         user_code: body.method === 'device_code' ? 'ABCD-EFGH' : null,
         verification_uri: body.method === 'device_code' ? 'https://microsoft.com/devicelogin' : null,
-        error: null, redirect_uri: `http://127.0.0.1:18765/api/accounts/oauth/callback/${provider}`,
+        error: null, redirect_uri: `${url.origin}/api/accounts/oauth/callback/${provider}`,
         expires_at: 9999999999,
       }
       return route.fulfill({
@@ -428,8 +433,8 @@ export async function setupStubApi(page: Page, options: SetupStubApiOptions = {}
           provider,
           intent,
           status: 'pending',
-          auth_url: `http://127.0.0.1:18765/api/accounts/oauth/callback/${provider}?state=stub-state&code=stub-code`,
-          redirect_uri: `http://127.0.0.1:18765/api/accounts/oauth/callback/${provider}`,
+          auth_url: `${url.origin}/api/accounts/oauth/callback/${provider}?state=stub-state&code=stub-code`,
+          redirect_uri: `${url.origin}/api/accounts/oauth/callback/${provider}`,
           client_type: String(body.client_type || 'public'),
           expires_at: 9999999999,
           method: body.method || 'authorization_code', tenant: body.tenant || null,
