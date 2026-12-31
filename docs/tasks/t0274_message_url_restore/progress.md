@@ -15,7 +15,7 @@ verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
-conflicts_with: "t0271,t0275"
+conflicts_with: ""
 spec: "inbox_ui_and_search,mail_account_navigation_and_read_state"
 note: ""
 ---

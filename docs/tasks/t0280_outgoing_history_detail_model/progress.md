@@ -1,22 +1,22 @@
 ---
 tid: "t0280"
 slug: "outgoing_history_detail_model"
-title: "分离发件箱历史回执行详情响应模型"
+title: "统一发件箱详情与错误响应契约"
 kind: "bug"
 created_at: "2026-12-30T19:09:23+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "full"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
-conflicts_with: ""
-spec: ""
+conflicts_with: "t0275,t0276,t0277,t0279"
+spec: "mail_sync_and_storage"
 note: ""
 ---
 
@@ -30,7 +30,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-31T09:26:18+08:00 | promoted: draft -> todo (review_level=full)
 
 ## Review 处置
 

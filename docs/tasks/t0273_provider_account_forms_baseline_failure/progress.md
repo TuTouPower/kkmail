@@ -1,22 +1,22 @@
 ---
 tid: "t0273"
 slug: "provider_account_forms_baseline_failure"
-title: "修复 provider_account_forms E2E 基线失败"
+title: "修正 Microsoft 新建账户与重新授权浏览器测试"
 kind: "bug"
 created_at: "2026-12-30T18:00:24+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "single"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-spec: ""
+spec: "account_connection,testing_quality"
 note: ""
 ---
 
@@ -30,7 +30,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-31T09:26:17+08:00 | promoted: draft -> todo (review_level=single)
 
 ## Review 处置
 

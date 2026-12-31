@@ -4,9 +4,9 @@ slug: "outgoing_query_validation_message"
 title: "区分发件箱查询参数校验错误文案"
 kind: "entry"
 created_at: "2026-12-30T18:58:32+08:00"
-status: "draft"
+status: "dropped"
 delivery_mode: ""
-resolution: ""
+resolution: "combined"
 branch: ""
 worktree: ""
 review_level: ""
@@ -17,7 +17,7 @@ spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
 spec: ""
-note: ""
+note: "dropped(combined): 查询校验文案与 422 响应结构并入 t0280，统一核对出站接口、OpenAPI 和生成类型。"
 ---
 
 # Task 进展
@@ -30,7 +30,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-31T09:26:18+08:00 | dropped (combined): 查询校验文案与 422 响应结构并入 t0280，统一核对出站接口、OpenAPI 和生成类型。
 
 ## Review 处置
 

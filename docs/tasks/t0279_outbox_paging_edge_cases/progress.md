@@ -1,22 +1,22 @@
 ---
 tid: "t0279"
 slug: "outbox_paging_edge_cases"
-title: "修整发件箱分页边界与排序稳定性"
+title: "修复本地发件箱翻页、排序与投递状态刷新边界"
 kind: "bug"
 created_at: "2026-12-30T19:09:21+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "full"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
-depends_on: ""
-conflicts_with: ""
-spec: ""
+depends_on: "t0275"
+conflicts_with: "t0276,t0277,t0280"
+spec: "inbox_ui_and_search"
 note: ""
 ---
 
@@ -30,7 +30,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2026-12-31T09:26:18+08:00 | promoted: draft -> todo (review_level=full)
 
 ## Review 处置
 
