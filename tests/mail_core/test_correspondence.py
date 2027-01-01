@@ -110,21 +110,24 @@ def test_partial_missing_and_corrupt_files(monkeypatch):
     assert len(files) == 100 and 'broken' in missing and '100' in missing and len(missing) >= 3
 
 
-def test_reply_link_schema_preserves_outgoing_and_unified_baseline():
+def test_reply_lookup_indexes_follow_reply_column_and_preserve_schema():
     from mail_core.db import baseline
     from alembic.script import ScriptDirectory
     scripts = ScriptDirectory.from_config(baseline.alembic_config())
-    chain = list(scripts.walk_revisions())
     assert scripts.get_heads() == [baseline.CURRENT_HEAD_REVISION]
-    assert chain[0].down_revision == '20261230_0003'
-    assert 'reply_link' in baseline._baseline_metadata().tables['message_bodies'].c
-    assert chain[-1].revision == baseline.UNIFIED_BASELINE_REVISION
-    tables = set(baseline._baseline_metadata().tables)
-    assert tables == baseline.REQUIRED_TABLES
+    revisions = [r.revision for r in scripts.walk_revisions()]
+    assert revisions[:3] == ["20270101_0005", "20261230_0004", "20261230_0003"]
+    assert revisions[-1] == baseline.UNIFIED_BASELINE_REVISION
+    tables = baseline._baseline_metadata().tables
+    assert set(tables) == baseline.REQUIRED_TABLES
     assert len(tables) == 19
-    assert {"account_aliases", "outgoing_messages", "outgoing_files"} <= tables
-    assert tables.isdisjoint({"worker_jobs", "outbox", "sync_plans", "sync_targets",
-                              "sync_executions", "account_sync_activity", "account_patrol_state", "folder_patrol_status"})
+    assert {"account_aliases", "outgoing_messages", "outgoing_files"} <= set(tables)
+    assert set(tables).isdisjoint({"worker_jobs", "outbox", "sync_plans", "sync_targets",
+                                  "sync_executions", "account_sync_activity", "account_patrol_state", "folder_patrol_status"})
+    assert "reply_link" in tables["message_bodies"].c
+    assert {"ix_message_bodies_link_0", "ix_message_bodies_link_1", "ix_message_bodies_pending"} <= {
+        index.name for index in tables["message_bodies"].indexes
+    }
 
 
 @pytest.mark.skipif(not os.environ.get("MAIL_CORE_DATABASE_URL"), reason="PG required")
@@ -171,3 +174,109 @@ def test_pending_headers_can_only_block_ambiguous_links():
     rows.append((3, '<a@x>', ['<a@x>', None], 'ready'))
     assert indexed_members(rows, 2) == {2}
     assert indexed_members(rows[1:], 2) == {2,3}
+
+
+@pytest.mark.skipif(not os.environ.get("MAIL_CORE_DATABASE_URL"), reason="PG required")
+def test_conversation_does_not_load_unrelated_headers():
+    from mail_core.mail.storage.models import Account, Message, MessageBody
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.application.correspondence import conversation
+    from sqlalchemy import event
+
+    with get_session_factory().begin() as db:
+        account = Account(email=f"{uuid.uuid4()}@example.org", provider="imap", config={})
+        db.add(account)
+        db.flush()
+        messages = [Message(account_id=account.id, remote_id=str(i), internet_message_id=f"<{i}@x>",
+                            subject="same", from_address="origin@example.org") for i in range(250)]
+        db.add_all(messages)
+        db.flush()
+        db.add_all(MessageBody(message_id=m.id, reply_link=[m.internet_message_id, "<0@x>" if i == 1 else None])
+                   for i, m in enumerate(messages))
+        db.flush()
+        counts = []
+
+        def capture(conn, cursor, statement, parameters, context, many):
+            if statement.lstrip().upper().startswith("SELECT"):
+                counts.append(cursor.rowcount)
+
+        conn = db.connection()
+        event.listen(conn, "after_cursor_execute", capture)
+        try:
+            assert {row["id"] for row in conversation(db, messages[1])} == {m.id for m in messages[:2]}
+        finally:
+            event.remove(conn, "after_cursor_execute", capture)
+        assert sum(counts) < 20
+
+
+@pytest.mark.skipif(not os.environ.get("MAIL_CORE_DATABASE_URL"), reason="PG required")
+def test_conversation_lookup_plan_and_unresolved_parent_fanout():
+    from sqlalchemy import event, text
+    from mail_core.mail.storage.models import Account, Message, MessageBody
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.application.correspondence import conversation
+
+    def nodes(plan):
+        yield plan
+        for child in plan.get("Plans", []):
+            yield from nodes(child)
+
+    with get_session_factory().begin() as db:
+        a = Account(email=f"{uuid.uuid4()}@example.org", provider="imap", config={})
+        db.add(a)
+        db.flush()
+
+        def add(key, parent=None):
+            m = Message(account_id=a.id, remote_id=str(uuid.uuid4()), internet_message_id=key,
+                        subject="same", from_address="sender@example.org")
+            db.add(m)
+            db.flush()
+            db.add(MessageBody(message_id=m.id, reply_link=[key, parent]))
+            db.flush()
+            return m
+
+        root = add("<root@x>")
+        focus = add("<focus@x>", "<root@x>")
+        missing = add("<missing@x>", "<absent@x>")
+        duplicate = add("<duplicate@x>", "<ambiguous@x>")
+        add("<ambiguous@x>")
+        add("<ambiguous@x>")
+        conn = db.connection()
+
+        def measure():
+            conn.exec_driver_sql("ANALYZE messages")
+            conn.exec_driver_sql("ANALYZE message_bodies")
+            statements = []
+
+            def capture(conn, cursor, statement, parameters, context, many):
+                if statement.lstrip().upper().startswith("SELECT"):
+                    statements.append((statement, parameters, cursor.rowcount))
+
+            event.listen(conn, "after_cursor_execute", capture)
+            try:
+                for message, expected in [(focus, {root.id, focus.id}), (missing, {missing.id}),
+                                          (duplicate, {duplicate.id})]:
+                    assert {r["id"] for r in conversation(db, message)} == expected
+            finally:
+                event.remove(conn, "after_cursor_execute", capture)
+            assert max(n for _, _, n in statements) < 10
+            scans = []
+            for sql, params, _ in statements:
+                plan = conn.exec_driver_sql("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, params).scalar()[0]["Plan"]
+                for node in nodes(plan):
+                    if node.get("Relation Name") in {"messages", "message_bodies"}:
+                        scans.append((node["Actual Rows"] + node.get("Rows Removed by Filter", 0)) * node["Actual Loops"])
+            return max(scans)
+
+        initial = measure()
+        db.execute(text("""
+            WITH inserted AS (
+                INSERT INTO messages (id, account_id, remote_id, internet_message_id, subject, from_address)
+                SELECT gen_random_uuid(), :aid, i::text, '<other' || i || '@x>', 'same', 'sender@example.org'
+                FROM generate_series(1, 3000) AS i RETURNING id, remote_id, internet_message_id
+            )
+            INSERT INTO message_bodies (message_id, reply_link)
+            SELECT id, jsonb_build_array(internet_message_id, CASE WHEN remote_id::int % 2 = 0
+                THEN '<absent@x>' ELSE '<ambiguous@x>' END) FROM inserted
+        """), {"aid": a.id})
+        assert measure() <= initial + 32

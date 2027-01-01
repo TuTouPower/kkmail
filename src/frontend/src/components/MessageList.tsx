@@ -1,3 +1,4 @@
+import { ComposeButton } from './compose_button'
 import { SwipeRow } from './swipe_row'
 import { maskCodes } from '../lib/mask_codes'
 import { CodeButtons, RecentCodes } from './verification_codes'
@@ -391,6 +392,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
             </div>
           </div>
           <div className="list-primary-actions">
+            <ComposeButton />
             <button data-ui="ML03" className={`list-primary-btn ${isSyncing ? 'loading' : ''}`} title="立即同步" aria-label="立即同步" disabled={isSyncing} onClick={syncCurrentScope} >
               <RefreshCw size={16} className={isSyncing ? 'spin' : ''} />
             </button>

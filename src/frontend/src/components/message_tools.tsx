@@ -1,3 +1,7 @@
+import { usePopover } from '../design-system/usePopover'
+import { PopoverSurface } from '../design-system/PopoverSurface'
+import { createPortal } from 'react-dom'
+import { Link, FileCode, Ellipsis } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { apiRequest } from '../api/client'
 import { mailCoreToMailItem, postMailCoreSyncMessageBody, type MailCoreMessage } from '../api/mailCore'
@@ -14,7 +18,7 @@ export function MailTarget() {
     let pending: AbortController | undefined
     let resetting = false
     const unsubscribe = useMailStore.subscribe((state, previous) => {
-      if (resetting || (state.selectedKey === previous.selectedKey && state.view === previous.view)) return
+      if (resetting || (state.selectedKey === previous.selectedKey && state.view === previous.view && state.outboxOpen === previous.outboxOpen)) return
       pending?.abort()
       setError('')
       if (state.selectedKey || location.hash.startsWith('#message=')) {
@@ -43,7 +47,7 @@ export function MailTarget() {
         if (controller.signal.aborted || location.hash !== hash) return
         if (row.id !== id) throw new Error()
         useMailStore.setState({ selectedKey: row.id, linkedMail: mailCoreToMailItem(row), mobileView: 'detail',
-          settingsOpen: false, selectedIds: [], mobileSidebarOpen: false })
+          outboxOpen: false, outgoingId: undefined, settingsOpen: false, selectedIds: [], mobileSidebarOpen: false })
       } catch {
         if (!controller.signal.aborted && location.hash === hash) setError('邮件不存在或无法访问')
       }
@@ -74,7 +78,8 @@ async function loadSource(id: string, signal: AbortSignal, syncing: boolean) {
   throw new Error('source unavailable')
 }
 
-export function MessageTools({ id, syncing = false }: { id: string; syncing?: boolean }) {
+export function MessageTools({ id, syncing = false, target, compact, children }: { id: string; syncing?: boolean; target?: HTMLElement | null; compact?: boolean; children?: React.ReactNode }) {
+  const { open: moreOpen, anchorRef: moreAnchorRef, popoverRef: morePopoverRef, placement: morePlacement, transformOrigin: moreTransformOrigin, portalTarget: morePortalTarget, toggle: moreToggle, hide: moreHide } = usePopover<HTMLButtonElement>({align:'end'})
   const [feedback, setFeedback] = useState('')
   const [open, setOpen] = useState(false)
   const [source, setSource] = useState<string>()
@@ -106,14 +111,28 @@ export function MessageTools({ id, syncing = false }: { id: string; syncing?: bo
       if (!controller.signal.aborted) setSource(value)
     }).catch(() => { if (!controller.signal.aborted) setError(true) })
   }
-  return <div ref={anchor}>
-    <button className="sort-btn" onClick={() => void copy()}>复制邮件链接</button>
-    <button className="sort-btn" onClick={toggle}>{open ? '关闭原文' : '查看原始邮件'}</button>
+  const label = open ? '关闭原文' : '查看原始邮件'
+  const content = <div ref={anchor}>
     {feedback && <span role="status">{feedback}</span>}
     {open && (error ? <span role="alert">暂时无法获取原文，关闭后可重试</span> :
       source === undefined ? <span role="status">正在获取原文…</span> :
         <pre style={{ maxHeight: '40dvh', overflow: 'auto', fontSize: 12 }}>{source}</pre>)}
   </div>
+  const actions = <>
+    <button className="reader-action" title="复制邮件链接" aria-label="复制邮件链接" onClick={()=>void copy()}><Link size={17}/></button>
+    <button className="reader-action" title={label} aria-label={label} onClick={toggle}><FileCode size={17}/></button>
+    {children}
+  </>
+  return <>
+    {compact ? <>
+      <button className="reader-action" aria-label="更多操作" title="更多操作" ref={moreAnchorRef}
+        aria-expanded={moreOpen} onClick={moreToggle}><Ellipsis size={18}/></button>
+      <PopoverSurface controller={{ open: moreOpen, popoverRef: morePopoverRef, placement: morePlacement, transformOrigin: moreTransformOrigin, portalTarget: morePortalTarget }} className="remote-image-menu" role="group" aria-label="更多邮件操作">
+        <div className="reader-overflow" onClick={()=>moreHide(true)}>{actions}</div>
+      </PopoverSurface>
+    </> : actions}
+    {target ? createPortal(content,target) : content}
+  </>
 }
 
 export function AttachmentLinks({ href, name, mime, size }: { href?: string; name: string; mime?: string; size?: string }) {

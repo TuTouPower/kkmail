@@ -18,7 +18,11 @@ interface MailUiState {
   hideCodes: boolean
   linkedMail?: MailItem
   composeSeed?: Editor
-  composePanel?: 'edit' | 'box' | 'drafts' | 'mini' | null
+  composePanel?: 'edit' | 'mini' | null
+  outboxOpen: boolean
+  outgoingId?: string
+  openOutbox: () => void
+  threadEnabled: boolean
   senderId?: string
   theme: 'dark' | 'light' | 'system'
   setTheme: (theme: 'dark' | 'light' | 'system') => void
@@ -77,6 +81,8 @@ interface MailUiState {
 // State every view switch must reset, shared by setView/openSmartView so the
 // two cannot drift: selection is dropped, the reader returns to the list, and the mobile drawer closes.
 const navigationReset = () => ({
+  outboxOpen: false,
+  outgoingId: undefined,
   selectedKey: null,
   selectedIds: [] as string[],
   linkedMail: undefined,
@@ -119,6 +125,9 @@ export const useMailStore = create<MailUiState>()(
       openSmartView: (filter) => set({ ...navigationReset(), view: { type: 'allInbox' }, listFilter: filter }),
       selectedKey: null,
       hideCodes: true,
+      threadEnabled: true,
+      outboxOpen: false,
+      openOutbox: () => set({ ...navigationReset(), outboxOpen: true }),
       setSelectedKey: (key) => set(key === null
         ? { selectedKey: null, linkedMail: undefined, mobileView: 'list' }
         : { selectedKey: key, linkedMail: undefined }),

@@ -1,3 +1,4 @@
+import { OutboxList, OutboxReader } from './components/local_outbox'
 import { MailTarget } from './components/message_tools'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
@@ -25,6 +26,7 @@ const SettingsPage = lazy(() => import('./components/SettingsModal'))
 const UiReferenceOverlay = lazy(() => import('./components/UiReferenceOverlay'))
 
 function App() {
+  const outboxOpen = useMailStore(s => s.outboxOpen)
   const composePanel = useMailStore(s => s.composePanel)
   const theme = useMailStore((s) => s.theme)
   const mobileView = useMailStore((s) => s.mobileView)
@@ -261,7 +263,7 @@ function App() {
           ) : (
             <>
               <ErrorBoundary inline fallbackTitle="邮件列表加载失败" resetKey={listResetKey}>
-                <MessageList sidebarToggleRef={sidebarToggleRef} />
+                {outboxOpen ? <OutboxList sidebarToggleRef={sidebarToggleRef} /> : <MessageList sidebarToggleRef={sidebarToggleRef} />}
               </ErrorBoundary>
               {wide && (
                 <ColumnResize
@@ -293,7 +295,7 @@ function App() {
               )}
               <ErrorBoundary inline fallbackTitle="邮件详情加载失败" resetKey={readerResetKey}>
                 <Suspense fallback={null}>
-                  <MessageReader />
+                  {outboxOpen ? <OutboxReader /> : <MessageReader />}
                 </Suspense>
               </ErrorBoundary>
             </>

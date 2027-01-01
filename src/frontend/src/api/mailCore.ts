@@ -87,7 +87,7 @@ export function postMailCoreSyncMessageBody(messageId: string, signal?: AbortSig
   return postJson(`/api/mail/messages/${encodeURIComponent(messageId)}/sync-body`, {}, { signal }) }
 export function mailCoreAttachmentUrl(attachmentId: string): string { return `${apiBaseUrl()}/api/mail/attachments/${encodeURIComponent(attachmentId)}` }
 function detailBodyType(raw: string): MailDetail['body_type'] { return raw === 'html' || raw === 'text' ? raw : undefined }
-export function mailCoreToMailDetail(d: MailCoreMessageDetail): MailDetail { return { id: d.id, codes: d.verification?.codes, subject: d.subject, from: d.from, fromAddress: d.from_address, fromName: d.from_name, to: d.to,
+export function mailCoreToMailDetail(d: MailCoreMessageDetail): MailDetail { return { recipientAlias: d.recipient_alias, id: d.id, codes: d.verification?.codes, subject: d.subject, from: d.from, fromAddress: d.from_address, fromName: d.from_name, to: d.to,
     cc: d.cc || undefined, toAddresses: (d.to_addresses || []).map((entry) => ({ name: entry.name, address: entry.address, text: entry.text ?? null, })),
     ccAddresses: (d.cc_addresses || []).map((entry) => ({ name: entry.name, address: entry.address, text: entry.text ?? null, })), date: d.date, body: d.body, body_type: detailBodyType(d.body_type),
     parse_error: d.parse_error ?? null, color_scheme_hint: d.color_scheme_hint ?? null, is_archived: d.is_archived ?? null, archive_state: d.archive_state ?? null,

@@ -70,6 +70,7 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
     await expect(page.locator('.detail-subject')).toContainText('欢迎体验 kkmail 邮件内核')
 
     const reader = page.locator('.reader-pane')
+    await reader.getByText('账户信息',{exact:true}).click()
     await reader.locator('.reader-location').getByRole('button', { name: '复制邮箱地址 user@example.com' }).click()
     await expect(page.getByText('已复制地址')).toBeVisible()
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('user@example.com')

@@ -41,7 +41,7 @@ from mail_core.mail.application.mutations import (
     set_message_read,
     trash_message,
 )
-from mail_core.mail.application.verification_codes import Verification, for_ids, recent
+from mail_core.mail.application.verification_codes import Verification, confirmed_alias, for_ids, recent
 from mail_core.mail.application.queries import (
     messages_by_ids,
     AccountInboxStatsOut,
@@ -215,6 +215,7 @@ class RemoteImageMappingOut(BaseModel):
 
 
 class MessageDetailOut(BaseModel):
+    recipient_alias: str | None = None
     verification: Verification | None = None
     id: str
     account_id: str
@@ -766,6 +767,7 @@ def api_get_message(message_id: UUID) -> MessageDetailOut:
             remote_images_allowed=allowed,
             can_allow_sender=can_allow,
         )
+        response.recipient_alias = confirmed_alias(session, detail.account_id, detail.to_addresses)
         response.verification = for_ids(session, [message_id]).get(message_id)
         return response
 

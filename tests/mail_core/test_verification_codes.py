@@ -90,3 +90,24 @@ def test_dates_quoted_html_and_repeated_code_expiry():
     assert not result.codes
     result = identify("OTP 001234", "OTP 001234. Valid for 5 minutes.", now)
     assert result.codes == ["001234"] and result.expires_at == now + timedelta(minutes=5)
+
+
+@pytest.mark.skipif(not os.environ.get("MAIL_CORE_DATABASE_URL"), reason="PG required")
+def test_reader_alias_only_from_one_trusted_recipient_on_same_account():
+    from uuid import uuid4
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.storage.models import Account, AccountAlias
+    from mail_core.mail.application.verification_codes import confirmed_alias
+
+    with get_session_factory().begin() as session:
+        account = Account(email=f"{uuid4()}@example.org", provider="imap", config={})
+        session.add(account)
+        session.flush()
+        for source in ("manual", "provider", "metadata"):
+            session.add(AccountAlias(account_id=account.id, alias_email=f"{source}@example.org", source=source))
+        session.flush()
+        assert confirmed_alias(session, account.id, ["manual@example.org"]) == "manual@example.org"
+        assert confirmed_alias(session, account.id, ["metadata@example.org"]) is None
+        assert confirmed_alias(session, account.id, ["manual@example.org", "provider@example.org"]) is None
+        assert confirmed_alias(session, account.id, [account.email, "provider@example.org"]) is None
+        assert confirmed_alias(session, uuid4(), ["manual@example.org"]) is None

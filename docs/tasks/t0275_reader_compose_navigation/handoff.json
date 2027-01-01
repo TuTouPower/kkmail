@@ -1,0 +1,16 @@
+{
+  "tid": "t0275",
+  "attempt": 1,
+  "execution_id": "39b50c4b562a4ad0ba9ce68e3eec7608",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0275_reader_compose_navigation",
+  "base_sha": "a6548e76ee80dc9a9400354a4d6d2c99a3002ee2",
+  "spec_source_sha": "563c314a9cbed28a05e98d8e8d51fc815d7f3e5d",
+  "tests": "二轮修复后定向 PG 5 通过，composer 5 通过，lint 通过。首轮PostgreSQL 会话、出站与迁移 32 通过，别名专项 1 通过；Vitest 相关组件 197 通过，补充后 local_outbox 单文件 4 通过；变更前端 lint、构建、布局、OpenAPI 校验通过。",
+  "blackbox": "二轮修复后单 worker 定向运行 IMAP 建号、发件箱分栏及默认会话 3 通过，证据 .scratch/e2e_t0275/stack_targeted.log 与 .scratch/e2e_t0275/related_pg.log。首轮FastAPI + Worker + PostgreSQL + Chromium，登录、写信、最小化、刷新、分栏查看、手机返回与续写、取消回复、回复引用、发件人筛选和地址直达通过（.scratch/e2e_t0275/full.log 前 14 例，非全套结论）。Chromium 360px 与 1440px 标题及工具栏几何、点击和复制地址 3 例通过（.scratch/e2e_t0275/toolbar.log）。",
+  "review": "代码、测试 Round 2 均 PASS，首轮 5 项均已修复。",
+  "review_scope": "0c8ddd1860aa200f",
+  "follow_up_tasks": [],
+  "findings": []
+}

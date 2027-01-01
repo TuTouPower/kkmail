@@ -54,7 +54,7 @@ function renderDisclosureIcon(expanded: boolean) {
 }
 
 function Sidebar() {
-  const composing = useMailStore(s => s.composePanel)
+  const outboxOpen = useMailStore(s => s.outboxOpen)
   const view = useMailStore((state) => state.view)
   const setView = useMailStore((state) => state.setView)
   const setSearch = useMailStore((state) => state.setSearch)
@@ -632,11 +632,11 @@ function Sidebar() {
   ) {
     const key = scope.type === 'all' ? `all:${category}` : `group:${scope.id}:${category}`
     const expanded = expandedCategories.includes(key)
-    const active =
+    const active = !outboxOpen && (
       scope.type === 'all'
         ? (category === 'inbox' && view.type === 'allInbox' && listFilter === 'all') ||
           (view.type === 'favorite' && !view.accountId && view.category === category)
-        : view.type === 'group' && view.groupId === scope.id && view.category === category
+        : view.type === 'group' && view.groupId === scope.id && view.category === category)
     const availableAccounts =
       scope.type === 'all'
         ? visibleAccounts
@@ -649,7 +649,7 @@ function Sidebar() {
 
     const accountRows = categoryAccounts.map((account) => {
       const unread = accountUnread(account.id)
-      const activeAccount = view.type === 'favorite' && view.category === category && view.accountId === account.id
+      const activeAccount = !outboxOpen && view.type === 'favorite' && view.category === category && view.accountId === account.id
       return (
         <div key={account.id} className="tree-category-account-row">
           <button
@@ -742,7 +742,7 @@ function Sidebar() {
   ) {
     const expanded = expandedAccounts.includes(account.id)
     const unread = accountUnread(account.id)
-    const selected = view.type === 'account' && view.accountId === account.id
+    const selected = !outboxOpen && view.type === 'account' && view.accountId === account.id
     const targetContext = sourceList === 'master' ? 'master' : `group:${ownerGroupId}`
     return (
       <div
@@ -938,13 +938,9 @@ function Sidebar() {
       tabIndex={drawerOpen ? -1 : undefined}
     >
       <div className="sidebar-scroll tree-sidebar-scroll">
-        <div className="settings-dialog-actions">
-          <button className="settings-button is-primary" onClick={() => useMailStore.setState({ composePanel: 'edit', mobileSidebarOpen: false })}>{composing === 'mini' ? '继续写信' : '写信'}</button>
-          {composing !== 'mini' && composing !== 'edit' && <>
-            <button className="settings-button" onClick={() => useMailStore.setState({ composePanel: 'drafts', mobileSidebarOpen: false })}>本地草稿</button>
-            <button className="settings-button" onClick={() => useMailStore.setState({ composePanel: 'box', mobileSidebarOpen: false })}>发件箱</button>
-          </>}
-        </div>
+        <button className="settings-button" aria-pressed={outboxOpen} onClick={useMailStore.getState().openOutbox}>
+          <Inbox size={16} />本地发件箱
+        </button>
         <SenderPicker />
         {actionError && (
           <div className="tree-action-error" role="alert">

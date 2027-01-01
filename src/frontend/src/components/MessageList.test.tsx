@@ -207,7 +207,7 @@ describe('<MessageList />', () => {
     expect(calls.some((u) => u.startsWith('/api/mail/search?q=zz'))).toBe(true)
   })
 
-  it('keeps account and server order across conversation, search paging and return', async () => {
+  it('default thread keeps account and server order across search paging and return', async () => {
     const previous = globalThis.fetch
     vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
       if (url.startsWith('/api/mail/messages/p')) {
@@ -229,16 +229,15 @@ describe('<MessageList />', () => {
     await typeInto(container.querySelector('input[name=search]'), 'page-test')
     await waitFor(() => expect(subjects(container)).toEqual(['Subject p1']))
     await click(container.querySelector('article.message-row'))
-    const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label)!
-    await waitFor(() => expect(button('查看会话')).toBeTruthy())
-    await click(button('查看会话'))
+    await waitFor(() => expect(container.querySelector('[aria-label="单封模式"]')?.getAttribute('aria-pressed')).toBe('true'))
     await waitFor(() => expect(container.textContent).toContain('related@sender.test'))
     const { act } = await import('react')
     await act(async () => {
       intersectionCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
     })
     await waitFor(() => expect(subjects(container)).toEqual(['Subject p1', 'Subject p2']))
-    await click(button('单封模式'))
+    await click(container.querySelector('[aria-label="单封模式"]'))
+    expect(container.querySelector('[aria-label="邮件会话"]')).toBeNull()
     await click(container.querySelectorAll('article.message-row')[1])
     await waitFor(() => expect(useMailStore.getState().selectedKey).toBe('p2'))
     await click(container.querySelector('article.message-row'))

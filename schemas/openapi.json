@@ -644,6 +644,13 @@
       },
       "ConversationEntry": {
         "properties": {
+          "codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Codes",
+            "type": "array"
+          },
           "date": {
             "anyOf": [
               {
@@ -1488,6 +1495,17 @@
               }
             ],
             "title": "Parse Error"
+          },
+          "recipient_alias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recipient Alias"
           },
           "remote_images": {
             "default": [],
@@ -6519,6 +6537,16 @@
             "schema": {
               "default": false,
               "title": "Exclude Draft",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "visible_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Visible Only",
               "type": "boolean"
             }
           },

@@ -238,3 +238,54 @@ def test_outbox_list_is_projected_summary_with_pagination(setup_sender):
     assert c.get("/api/outgoing", params={"limit": 1, "before_id": first["id"]}).status_code == 422
     detail = c.get(f"/api/outgoing/{ids[0]}").json()
     assert detail["draft"]["text"] == "body-older" and "due_at" in detail
+
+
+def test_local_outbox_filters_accepted_before_limit(setup_sender):
+    client, payload = setup_sender
+    uid = uuid.uuid4()
+    assert client.put(f"/api/outgoing/{uid}?revision=0", json=payload).is_success
+    with get_session_factory().begin() as session:
+        receipt = OutgoingMessage(id=uuid.uuid4(), revision=1, state="accepted", updated_at=datetime.now(timezone.utc),
+                                  content={"history": True, "subject": "history"})
+        session.add(receipt)
+        session.flush()
+        rid = receipt.id
+    assert client.get('/api/outgoing?limit=1').json()[0]['id'] == str(rid)
+    assert client.get('/api/outgoing?visible_only=true&limit=1').json()[0]['id'] == str(uid)
+
+
+def test_local_edits_and_receipt_do_not_mutate_provider_folders(setup_sender):
+    from mail_core.mail.storage.models import Folder, FolderStats, Message, MessageLocation, RemoteOperation
+
+    client, payload = setup_sender
+    aid = uuid.UUID(payload["sender_id"])
+    expected = {}
+    with get_session_factory().begin() as session:
+        for role in ("drafts", "sent"):
+            folder = Folder(account_id=aid, name=role, role=role, remote_id=role)
+            message = Message(account_id=aid, remote_id=role, subject=role, from_address="sender@example.org")
+            session.add_all([folder, message])
+            session.flush()
+            session.add_all([MessageLocation(message_id=message.id, folder_id=folder.id),
+                             FolderStats(folder_id=folder.id, total_count=1, unread_count=0)])
+            expected[role] = (message.id, 1, 0)
+
+    def assert_remote_unchanged():
+        with get_session_factory()() as session:
+            rows = session.execute(select(Folder.role, MessageLocation.message_id,
+                                          FolderStats.total_count, FolderStats.unread_count)
+                                   .join(MessageLocation, MessageLocation.folder_id == Folder.id)
+                                   .join(FolderStats, FolderStats.folder_id == Folder.id)
+                                   .where(Folder.account_id == aid)).all()
+            assert len(rows) == 2
+            assert {role: (mid, total, unread) for role, mid, total, unread in rows} == expected
+            assert session.scalar(select(RemoteOperation.id).where(RemoteOperation.account_id == aid)) is None
+
+    url = "/api/outgoing/" + str(uuid.uuid4())
+    assert client.put(url + "?revision=0", json=payload).is_success
+    assert_remote_unchanged()
+    assert client.delete(url + "?revision=1").is_success
+    with get_session_factory().begin() as session:
+        session.add(OutgoingMessage(id=uuid.uuid4(), revision=1, state="accepted",
+                                    content={"sender_id": str(aid)}, updated_at=datetime.now(timezone.utc)))
+    assert_remote_unchanged()

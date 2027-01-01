@@ -394,6 +394,11 @@ class MessageLocation(Base):
 
 class MessageBody(Base):
     __tablename__ = "message_bodies"
+    __table_args__ = (
+        Index("ix_message_bodies_link_0", text("(reply_link ->> 0)"), postgresql_using="hash"),
+        Index("ix_message_bodies_link_1", text("(reply_link ->> 1)"), postgresql_using="hash"),
+        Index("ix_message_bodies_pending", "message_id", postgresql_where=text("reply_link IS NULL")),
+    )
 
     message_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

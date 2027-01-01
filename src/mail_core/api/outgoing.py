@@ -59,6 +59,7 @@ def _summary(row) -> dict:
 def messages(
     state: Literal["draft", "waiting", "sending", "accepted", "partial", "rejected", "unknown"] | None = None,
     exclude_draft: bool = False,
+    visible_only: bool = False,
     limit: int = Query(100, ge=1, le=500),
     before_updated_at: datetime | None = None,
     before_id: UUID | None = None,
@@ -70,6 +71,8 @@ def messages(
     page = select(OutgoingMessage.id).order_by(*ordering).limit(limit)
     if state:
         page = page.where(OutgoingMessage.state == state)
+    if visible_only:
+        page = page.where(OutgoingMessage.state != "accepted")
     if exclude_draft:
         page = page.where(OutgoingMessage.state != "draft")
     if before_updated_at is not None and before_id is not None:
@@ -209,6 +212,7 @@ class OriginalDraft(BaseModel):
 
 
 class ConversationEntry(BaseModel):
+    codes: list[str] = Field(default_factory=list)
     id: UUID
     sender: str
     date: datetime | None
@@ -223,5 +227,11 @@ def original(uid: UUID, action: Literal["reply", "all", "forward", "conversation
         if message is None:
             raise HTTPException(404, "原信不存在")
         if action == "conversation":
-            return conversation(session, message)
+            from mail_core.mail.application.verification_codes import for_ids
+            rows = [row for row in conversation(session, message) if row["id"] != uid]
+            hints = for_ids(session, [row["id"] for row in rows])
+            for row in rows:
+                if row["id"] in hints:
+                    row["codes"] = hints[row["id"]].codes
+            return rows
         return derive(session, message, action)

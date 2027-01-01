@@ -20,7 +20,8 @@
     - 不安全请求自动带 `X-CSRF-Token`，缺失立即 Fail-Closed；
     - 响应式断点的唯一来源为 `src/frontend/src/design-system/breakpoints.ts`，由 `viewport.ts` 复用；全部 design-system CSS 的 `@media` 与 `@container` 宽度（min/max 与 range 语法）必须经 `check_layout_contracts.mjs` 校验一致，禁止手工同步注释；导航统一走 Zustand store。
 5. **工具栏布局契约**：
-    - 所有顶部工具栏（阅读页、列表、设置）使用共享 `.app-toolbar` 原语：主信息槽 `.app-toolbar-primary` 为 `flex:1; min-width:0` 并省略溢出文本，操作槽 `.app-toolbar-actions` 为常规 flex 项 `flex:0 0 auto`；
+    - 所有顶部工具栏（阅读页、列表、设置）使用共享 `.app-toolbar` 原语：主信息槽 `.app-toolbar-primary` 为 `flex:1; min-width:0`，列表和设置省略溢出文本，阅读器标题允许换行，操作槽 `.app-toolbar-actions` 为常规 flex 项 `flex:0 0 auto`；
+    - 阅读器标题与操作区首行对齐，窄屏通过更多操作访问收起的按钮。会话默认开启，切信保留本页选择。发件人与收件人地址可复制，收件别名仅展示本账号唯一确认且不同于主地址的匹配项。
     - 严禁以绝对定位把操作按钮覆盖到主信息之上；窄屏（≤断点）时保持 36px 点击目标，次要信息省略或换行，不得切掉账号地址等主信息；
     - `npm run css:check` 的 `check_layout_contracts.mjs` 同时校验断点单一来源与操作槽不使用绝对定位。
 6. **密钥与凭据规范**：

@@ -1218,6 +1218,8 @@ export interface components {
         };
         /** ConversationEntry */
         ConversationEntry: {
+            /** Codes */
+            codes?: string[];
             /** Date */
             date: string | null;
             /**
@@ -1501,6 +1503,8 @@ export interface components {
             is_read: boolean | null;
             /** Parse Error */
             parse_error: string | null;
+            /** Recipient Alias */
+            recipient_alias?: string | null;
             /**
              * Remote Images
              * @default []
@@ -3852,6 +3856,7 @@ export interface operations {
             query?: {
                 state?: ("draft" | "waiting" | "sending" | "accepted" | "partial" | "rejected" | "unknown") | null;
                 exclude_draft?: boolean;
+                visible_only?: boolean;
                 limit?: number;
                 before_updated_at?: string | null;
                 before_id?: string | null;

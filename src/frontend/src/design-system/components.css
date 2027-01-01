@@ -1928,3 +1928,27 @@
   .settings-dialog { padding: 20px 16px; }
   .column-resize { display: none; }
 }
+
+.message-paper .reader-toolbar {
+  align-items: flex-start;
+  min-height: 36px;
+  height: auto;
+  padding: 0;
+  border: 0;
+  margin-bottom: 8px;
+}
+.reader-toolbar .detail-subject {
+  color: var(--text);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.reader-toolbar-actions { gap: 0; }
+.reader-account { font-size: 11px; color: var(--muted); margin-bottom: 8px; }
+.reader-account summary { cursor: pointer; }
+.reader-overflow button.reader-action {
+  width: auto;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.reader-overflow button::after { content: attr(aria-label); }

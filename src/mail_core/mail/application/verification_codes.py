@@ -82,6 +82,17 @@ def destination(recipients, primary, known):
     return matches.pop() if len(matches) == 1 else primary
 
 
+def confirmed_alias(session, account_id, recipients):
+    primary = session.scalar(select(Account.email).where(Account.id == account_id))
+    if not primary:
+        return None
+    known = set(session.scalars(select(AccountAlias.alias_email).where(
+        AccountAlias.account_id == account_id, AccountAlias.source.in_(["provider", "manual"])
+    )))
+    address = destination(recipients, primary, {a.lower() for a in known} | {primary.lower()})
+    return address if address.lower() != primary.lower() else None
+
+
 def recent(session):
     now = datetime.now(timezone.utc)
     inbox = select(MessageLocation.id).join(Folder, Folder.id == MessageLocation.folder_id).where(
