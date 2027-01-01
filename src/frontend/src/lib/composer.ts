@@ -1,3 +1,4 @@
+import type { paths } from '../api/generated/schema'
 import type { schemas } from '../api/schemaTypes'
 import { newUuid } from './account_providers'
 
@@ -8,12 +9,7 @@ export type Outgoing = Omit<schemas['OutgoingSummary'], 'state' | 'refused' | 's
   refused: string[]
   subject: string | null
 }
-export type OutgoingDetail = Omit<schemas['OutgoingDetail'], 'state' | 'refused' | 'subject' | 'draft'> & {
-  state: OutgoingState
-  refused: string[]
-  subject: string | null
-  draft: Draft
-}
+export type OutgoingDetail = paths['/api/outgoing/{uid}']['get']['responses'][200]['content']['application/json']
 export type Editor = { id: string; revision: number; draft: Draft; state?: OutgoingState; refused?: string[] }
 export function newEditor(sender_id?: string): Editor {
   return { id: newUuid(), revision: 0, draft: { sender_id, to: '', cc: '', bcc: '', subject: '', text: '', files: [] } }

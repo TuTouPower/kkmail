@@ -175,9 +175,10 @@ function OutboxDetail({ row }: {row: Outgoing}) {
     enabled: !row.history,
     retry:false,
   })
-  const draft = detail.data?.draft
+  const history = row.history || detail.data?.history
+  const draft = detail.data && !detail.data.history ? detail.data.draft : undefined
   async function act(action: 'delete' | 'undo' | 'edit') {
-    if (busy || (action==='delete' && !window.confirm('删除这封待发送邮件？'))) return
+    if (history || busy || (action==='delete' && !window.confirm('删除这封待发送邮件？'))) return
     setBusy(true)
     setNotice('')
     try {
@@ -202,7 +203,7 @@ function OutboxDetail({ row }: {row: Outgoing}) {
       }
       if (!draft || detail.data?.revision !== row.revision || detail.data.state !== row.state) throw new Error('请刷新后重试')
       if (useMailStore.getState().composePanel) throw new Error('请先关闭当前写信窗口')
-      const copy = {...draft}
+      const copy = {...draft, files: draft.files ?? []}
       let revision = row.revision
       if (row.state !== 'draft') {
         if (row.state === 'partial') {
@@ -227,15 +228,25 @@ function OutboxDetail({ row }: {row: Outgoing}) {
     <p>{row.sender} · {states[row.state]} · {new Date(row.submitted_at ?? row.updated_at).toLocaleString()}</p>
     {row.refused.length > 0 && <p>拒收：{row.refused.join(', ')}</p>}
     {notice && <p role="alert">{notice}</p>}
-    {!row.history && <fieldset disabled={busy} style={{border:0,padding:0}}>
+    {history && <p>历史回执</p>}
+    {!history && <fieldset disabled={busy} style={{border:0,padding:0}}>
       {row.state==='waiting' && <Undo key={row.revision} row={row} action={()=>void act('undo')}/>}
       {['draft','partial','rejected'].includes(row.state) && <button disabled={!draft} onClick={()=>void act('edit')}>
         {row.state==='partial'?'编辑拒收地址':'继续编辑'}</button>}
       {row.state==='draft' && <button onClick={()=>void act('delete')}>删除</button>}
-      {detail.isError && <button onClick={()=>void detail.refetch()}>重新读取详情</button>}
+      {detail.isError && <><p role="alert">{errorMessage(detail.error, '读取详情失败')}</p>
+        <button onClick={()=>void detail.refetch()}>重新读取详情</button></>}
     </fieldset>}
-    {draft && <><p>收件人：{draft.to}</p>{draft.cc && <p>抄送：{draft.cc}</p>}{draft.bcc && <p>密送：{draft.bcc}</p>}
-      {draft.files.map(f=><div key={f.id}>{f.name}</div>)}
-      <div style={{whiteSpace:'pre-wrap'}}>{draft.text}</div></>}
+    {!history && draft && <DraftContent draft={draft}/>}
   </article>
+}
+
+function DraftContent({ draft }: { draft: Extract<OutgoingDetail, { history: false }>['draft'] }) {
+  return <>
+    <p>收件人：{draft.to}</p>
+    {draft.cc && <p>抄送：{draft.cc}</p>}
+    {draft.bcc && <p>密送：{draft.bcc}</p>}
+    {draft.files?.map(file => <div key={file.id}>{file.name}</div>)}
+    <div style={{ whiteSpace: 'pre-wrap' }}>{draft.text}</div>
+  </>
 }

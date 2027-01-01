@@ -1795,16 +1795,50 @@ export interface components {
             /** Warn Identity */
             warn_identity: boolean;
         };
-        /** OutgoingDetail */
-        OutgoingDetail: {
+        /** OutgoingDraftDetail */
+        OutgoingDraftDetail: {
             draft: components["schemas"]["Draft"];
             /** Due At */
             due_at?: string | null;
             /**
              * History
-             * @default false
+             * @constant
              */
-            history: boolean;
+            history: false;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Refused */
+            refused?: string[];
+            /** Revision */
+            revision: number;
+            /** Sender */
+            sender?: string | null;
+            /** Sender Id */
+            sender_id?: string | null;
+            /** State */
+            state: string;
+            /** Subject */
+            subject?: string | null;
+            /** Submitted At */
+            submitted_at?: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** OutgoingReceipt */
+        OutgoingReceipt: {
+            /** Due At */
+            due_at?: string | null;
+            /**
+             * History
+             * @constant
+             */
+            history: true;
             /**
              * Id
              * Format: uuid
@@ -1863,6 +1897,11 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** OutgoingValidationError */
+        OutgoingValidationError: {
+            /** Detail */
+            detail: string;
         };
         /** PageOut */
         PageOut: {
@@ -3900,13 +3939,13 @@ export interface operations {
                     "application/json": components["schemas"]["OutgoingSummary"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Unprocessable Content */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["OutgoingValidationError"];
                 };
             };
         };
@@ -3933,13 +3972,13 @@ export interface operations {
                     "application/json": components["schemas"]["OriginalDraft"] | components["schemas"]["ConversationEntry"][];
                 };
             };
-            /** @description Validation Error */
+            /** @description Unprocessable Content */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["OutgoingValidationError"];
                 };
             };
         };
@@ -3961,16 +4000,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OutgoingDetail"];
+                    "application/json": components["schemas"]["OutgoingDraftDetail"] | components["schemas"]["OutgoingReceipt"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Unprocessable Content */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["OutgoingValidationError"];
                 };
             };
         };
@@ -4001,13 +4040,13 @@ export interface operations {
                     "application/json": components["schemas"]["OutgoingSummary"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Unprocessable Content */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["OutgoingValidationError"];
                 };
             };
         };
@@ -4034,13 +4073,13 @@ export interface operations {
                     "application/json": boolean;
                 };
             };
-            /** @description Validation Error */
+            /** @description Unprocessable Content */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["OutgoingValidationError"];
                 };
             };
         };
@@ -4067,13 +4106,13 @@ export interface operations {
                     "application/json": components["schemas"]["OutgoingSummary"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Unprocessable Content */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["OutgoingValidationError"];
                 };
             };
         };
@@ -4100,13 +4139,13 @@ export interface operations {
                     "application/json": components["schemas"]["OutgoingSummary"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Unprocessable Content */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["OutgoingValidationError"];
                 };
             };
         };

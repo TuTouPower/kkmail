@@ -242,3 +242,19 @@ test('deleting the selected draft exits mobile detail even if the next list read
   await waitFor(()=>expect(useMailStore.getState().mobileView).toBe('list'))
   expect(useMailStore.getState().outgoingId).toBeUndefined()
 })
+
+test('a historical detail cannot be converted to a retry by an outdated summary',async()=>{
+  const row={...item('receipt-only'),state:'partial',history:false,refused:['lost@example.org']}
+  const calls:string[]=[]
+  vi.stubGlobal('fetch',async(url:string,init:RequestInit)=>{
+    calls.push(init.method+' '+url)
+    return Response.json(url.includes('visible_only')?[row]:{...row,history:true})
+  })
+  const {button,container}=await open()
+  await waitFor(()=>expect(button('receipt-only')).toBeTruthy())
+  await click(button('receipt-only'))
+  await waitFor(()=>expect(container.textContent).toContain('历史回执'))
+  expect(button('编辑拒收地址')).toBeFalsy()
+  expect(button('删除')).toBeFalsy()
+  expect(calls.every(call=>call.startsWith('GET '))).toBe(true)
+})
