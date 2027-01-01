@@ -672,4 +672,189 @@ test.describe('侧栏账号文件夹树布局与交互 (AC-001 ~ AC-004)', () =>
     await expect(acc2Row.locator('.tree-label', { hasText: /^收件箱 · INBOX$/ })).toBeVisible()
     await expect(acc2Row.locator('.tree-label', { hasText: /^收件箱 · AltInbox$/ })).toBeVisible()
   })
+
+  test('t0282: 本地目录位于所有账号下，几何对齐、图标独立、随父折叠且独占选中', async ({ page }) => {
+    await setupStubApi(page, { authedInitially: true, accounts, folderStatsByAccount })
+    await page.goto('/')
+    await page.setViewportSize({ width: 1200, height: 800 })
+    const section = page.locator('.tree-section').filter({ has: page.locator('[data-ui="SB12"]') })
+    await expect(section.locator('[data-ui="SB25"]')).toBeVisible({ timeout: 10000 })
+    await expect(section.locator('[data-ui="SB25"]')).toHaveText('本地发件箱')
+    await expect(section.locator('[data-ui="SB26"]')).toHaveText('验证码')
+    await expect(page.locator('.settings-button')).toHaveCount(0)
+
+    const measureRows = () => page.evaluate(() => {
+      const sectionElement = document.querySelector('[data-ui="SB12"]')!.closest('.tree-section')!
+      const selectors = [
+        '[data-ui="SB13"][aria-label="所有收件箱"]',
+        '[data-ui="SB13"][aria-label="所有未读"]',
+        '[data-ui="SB25"]',
+        '[data-ui="SB26"]',
+      ]
+      return selectors.map(selector => {
+        const button = sectionElement.querySelector(selector) as HTMLElement
+        const svg = button.querySelector('svg')!
+        const label = button.querySelector('.tree-label')!
+        const heading = button.closest('.tree-category-heading')!
+        const box = button.getBoundingClientRect()
+        const icon = svg.getBoundingClientRect()
+        const text = label.getBoundingClientRect()
+        return {
+          selector,
+          height: box.height,
+          iconX: icon.x,
+          iconWidth: icon.width,
+          labelX: text.x,
+          iconClass: svg.getAttribute('class') || '',
+          disclosureButton: heading.querySelector('button.tree-disclosure') !== null,
+          disclosureSlot: heading.querySelector('.tree-disclosure-slot') !== null,
+        }
+      })
+    })
+
+    const assertAligned = (rows: Awaited<ReturnType<typeof measureRows>>) => {
+      const base = rows[0]
+      for (const row of rows) {
+        expect(Math.abs(row.height - base.height)).toBeLessThanOrEqual(1)
+        expect(Math.abs(row.iconX - base.iconX)).toBeLessThanOrEqual(1)
+        expect(Math.abs(row.labelX - base.labelX)).toBeLessThanOrEqual(1)
+        expect(Math.abs(row.iconWidth - base.iconWidth)).toBeLessThanOrEqual(1)
+      }
+      expect(new Set(rows.map(row => row.iconClass)).size).toBe(4)
+      for (const row of rows.slice(2)) {
+        expect(row.disclosureButton).toBe(false)
+        expect(row.disclosureSlot).toBe(true)
+      }
+    }
+
+    assertAligned(await measureRows())
+
+    await section.locator('[data-ui="SB25"]').click()
+    await expect(section.locator('.tree-category-heading.active [data-ui="SB25"]')).toHaveCount(1)
+    await expect(section.locator('.tree-category-heading.active')).toHaveCount(1)
+    await section.locator('[data-ui="SB26"]').click()
+    await expect(section.locator('.tree-category-heading.active [data-ui="SB26"]')).toHaveCount(1)
+    await expect(section.locator('.tree-category-heading.active')).toHaveCount(1)
+    await section.locator('[data-ui="SB13"][aria-label="所有收件箱"]').click()
+    await expect(section.locator('.tree-category-heading.active [data-ui="SB13"]')).toHaveCount(1)
+    await expect(section.locator('.tree-category-heading.active')).toHaveCount(1)
+
+    await section.locator('[data-ui="SB12"]').click()
+    await expect(section.locator('[data-ui="SB25"]')).toHaveCount(0)
+    await expect(section.locator('[data-ui="SB26"]')).toHaveCount(0)
+    await section.locator('[data-ui="SB12"]').click()
+    await expect(section.locator('[data-ui="SB25"]')).toBeVisible()
+
+    await page.setViewportSize({ width: 375, height: 667 })
+    await page.locator('.sidebar-expand-btn').click()
+    await expect(page.locator('aside.sidebar')).toBeVisible()
+    assertAligned(await measureRows())
+  })
+
+  test('t0282: 验证码目录默认隐藏、揭示后首行大号等宽数字且窄屏不被长地址挤压', async ({ page }) => {
+    await setupStubApi(page, { authedInitially: true, accounts, folderStatsByAccount })
+    const record = {
+      id: 'code-1', account_id: 'acc-1', account_email: 'alpha@example.com',
+      from_address: 'very-long-sender-name-that-must-wrap-inside-the-card@example.com',
+      subject: '验证码通知', sort_time: '2027-01-01T00:00:00Z', is_read: false,
+      verification: { codes: ['001234', '002345'], recipient: 'alpha@example.com', expires_at: '2099-01-01T00:00:00Z' },
+    }
+    await page.route('**/verification-codes**', route => route.fulfill({ json: { items: [record], indexing: false } }))
+    await page.route('**/messages/*/locate', route => route.fulfill({ json: record }))
+    await page.setViewportSize({ width: 360, height: 740 })
+    await page.goto('/')
+    await page.locator('.sidebar-expand-btn').click()
+    await page.getByRole('button', { name: '验证码', exact: true }).click()
+    const pane = page.getByRole('region', { name: '验证码列表' })
+    const article = pane.locator('article').first()
+    await expect(article).toBeVisible()
+    await expect(article.locator('.code-digits')).toHaveCount(0)
+    await expect(article.locator('button.code-copy-btn')).toHaveCount(2)
+    await expect(article.locator('button.code-copy-btn').first()).toHaveText('复制码1')
+    await expect(article).not.toContainText('001234')
+
+    await pane.getByRole('checkbox').uncheck()
+    const digits = article.locator('.code-digits')
+    await expect(digits).toHaveCount(2)
+    await expect(digits.first()).toHaveText('001234')
+    await expect(article.locator('.code-candidates')).toBeVisible()
+    const measure = () => article.evaluate(node => {
+      const candidates = node.querySelector('.code-candidates') as HTMLElement
+      const origin = node.querySelector('.code-origin') as HTMLElement
+      const originStrong = origin.querySelector('strong') as HTMLElement
+      const digitsElement = node.querySelector('.code-digits') as HTMLElement
+      const values = [...node.querySelectorAll('.code-digits')].map(item => item.getBoundingClientRect())
+      const originBox = origin.getBoundingClientRect()
+      const cardBox = node.getBoundingClientRect()
+      const style = getComputedStyle(digitsElement)
+      const rgb = (value: string) => (value.match(/[\d.]+/g) || []).map(Number)
+      const luminance = (color: number[]) => {
+        const channels = color.slice(0, 3).map(channel => {
+          const scaled = channel / 255
+          return scaled <= 0.03928 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4
+        })
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+      }
+      const backgroundOf = (element: HTMLElement) => {
+        let current: HTMLElement | null = element
+        while (current) {
+          const parts = rgb(getComputedStyle(current).backgroundColor)
+          if (parts.length >= 3 && (parts.length < 4 || parts[3] > 0.5)) return parts
+          current = current.parentElement
+        }
+        return [255, 255, 255]
+      }
+      const foreground = rgb(style.color)
+      const background = backgroundOf(digitsElement)
+      const light = luminance(foreground)
+      const dark = luminance(background)
+      const contrast = (Math.max(light, dark) + 0.05) / (Math.min(light, dark) + 0.05)
+      return {
+        viewport: window.innerWidth,
+        fontSize: parseFloat(style.fontSize),
+        originFontSize: parseFloat(getComputedStyle(originStrong).fontSize),
+        fontWeight: Number(style.fontWeight),
+        fontFamily: style.fontFamily.toLowerCase(),
+        contrast,
+        selected: node.classList.contains('selected'),
+        candidatesTop: candidates.getBoundingClientRect().top,
+        originTop: originBox.top,
+        values: values.map(box => ({ left: box.left, right: box.right, width: box.width, height: box.height })),
+        originRight: originBox.right,
+        cardRight: cardBox.right,
+        cardLeft: cardBox.left,
+      }
+    })
+    const assertReadable = (layout: Awaited<ReturnType<typeof measure>>) => {
+      expect(layout.fontSize).toBeGreaterThan(layout.originFontSize)
+      expect(layout.fontWeight).toBeGreaterThanOrEqual(700)
+      expect(layout.fontFamily).toContain('mono')
+      expect(layout.contrast).toBeGreaterThanOrEqual(4.5)
+      for (const value of layout.values) {
+        expect(value.width).toBeGreaterThan(0)
+        expect(value.height).toBeGreaterThan(0)
+        expect(value.left).toBeGreaterThanOrEqual(0)
+        expect(value.right).toBeLessThanOrEqual(layout.viewport)
+      }
+      expect(layout.originRight).toBeLessThanOrEqual(layout.cardRight + 1)
+      expect(layout.cardLeft).toBeGreaterThanOrEqual(0)
+    }
+    const lightLayout = await measure()
+    expect(lightLayout.candidatesTop).toBeLessThanOrEqual(lightLayout.originTop)
+    assertReadable(lightLayout)
+
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'dark' })
+    assertReadable(await measure())
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light' })
+
+    await expect(article.getByText(/预计过期/)).toBeVisible()
+    await expect(article.getByText('alpha@example.com')).toBeVisible()
+    await page.setViewportSize({ width: 1200, height: 800 })
+    await article.getByRole('button', { name: /打开原信/ }).click()
+    const selected = pane.locator('article.selected').first()
+    await expect(selected).toBeVisible()
+    const selectedLayout = await measure()
+    expect(selectedLayout.selected).toBe(true)
+    assertReadable(selectedLayout)
+  })
 })

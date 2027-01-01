@@ -53,7 +53,6 @@ export function fetchMailCoreInbox(q: MailCoreInboxQuery = {}): Promise<MailCore
   if (q.folder_id) params.set('folder_id', q.folder_id)
   return apiRequest(`/api/mail/inbox?${params.toString()}`, { signal: q.signal }) }
 export function fetchMailCoreSearch(query: string, opts: { accountId?: string
-    exactSender?: boolean
     groupId?: string
     folderId?: string
     folderRole?: string
@@ -63,7 +62,6 @@ export function fetchMailCoreSearch(query: string, opts: { accountId?: string
     limit?: number
     offset?: number
     signal?: AbortSignal } = {},): Promise<MailCoreSearchPage> { const params = new URLSearchParams({ q: query, limit: String(opts.limit ?? 50), offset: String(opts.offset ?? 0) })
-  if (opts.exactSender) params.set('exact_sender', 'true')
   if (opts.accountId) params.set('account_id', opts.accountId)
   if (opts.groupId) params.set('group_id', opts.groupId)
   if (opts.folderId) params.set('folder_id', opts.folderId)
@@ -91,7 +89,9 @@ export function mailCoreToMailDetail(d: MailCoreMessageDetail): MailDetail { ret
     cc: d.cc || undefined, toAddresses: (d.to_addresses || []).map((entry) => ({ name: entry.name, address: entry.address, text: entry.text ?? null, })),
     ccAddresses: (d.cc_addresses || []).map((entry) => ({ name: entry.name, address: entry.address, text: entry.text ?? null, })), date: d.date, body: d.body, body_type: detailBodyType(d.body_type),
     parse_error: d.parse_error ?? null, color_scheme_hint: d.color_scheme_hint ?? null, is_archived: d.is_archived ?? null, archive_state: d.archive_state ?? null,
-    archive_has_error: d.archive_has_error ?? false, remote_images_allowed: d.remote_images_allowed ?? false, can_allow_sender: d.can_allow_sender ?? false,
+    archive_has_error: d.archive_has_error ?? false, remote_images_allowed: d.remote_images_allowed ?? false,
+    remote_images_message_allowed: d.remote_images_message_allowed ?? false, remote_images_sender_allowed: d.remote_images_sender_allowed ?? false,
+    can_allow_sender: d.can_allow_sender ?? false,
     remote_images: (d.remote_images || []).map((img) => ({ url: img.url, proxy_url: img.proxy_url, })), has_attachments: d.has_attachments, attachments: d.attachments.map((a: MailCoreAttachment) => ({
       id: a.id, name: a.name, size: a.size ?? undefined, contentType: a.contentType ?? undefined, is_inline: a.is_inline, content_id: a.content_id ?? null, preview_url: a.preview_url ?? null, })), } }
 export async function allowMessageRemoteImages(messageId: string, signal?: AbortSignal): Promise<boolean> { const res = await postJson<RemoteImagesAllowedOut>(`/api/mail/messages/${encodeURIComponent(messageId)}/allow-remote-images`, {}, signal ? { signal } : undefined,)

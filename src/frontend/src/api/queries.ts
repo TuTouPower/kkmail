@@ -50,6 +50,8 @@ export interface MailDetail {
   archive_state?: string | null
   archive_has_error?: boolean
   remote_images_allowed?: boolean
+  remote_images_message_allowed?: boolean
+  remote_images_sender_allowed?: boolean
   can_allow_sender?: boolean
   remote_images?: Array<{
     url: string
@@ -91,6 +93,7 @@ export const queryKeys = {
   accounts: ['accounts'] as const,
   sidebarLayout: ['sidebar-layout'] as const,
   settings: ['settings'] as const,
+  verificationCodes: ['mail-core', 'verification-codes'] as const,
   stats: ['mail-core', 'stats'] as const,
   statsForAccounts: (accountIds: readonly string[]) =>
     ['mail-core', 'stats', [...accountIds].sort().join(',')] as const,

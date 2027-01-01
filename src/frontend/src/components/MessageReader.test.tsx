@@ -218,13 +218,17 @@ beforeEach(() => {
       })
     }
     if (u === '/api/mail/messages/m-2') {
-      const allowed = posts.some((p) => p.url.includes('/messages/m-2/allow-remote-images'))
+      const messageAllowed = posts.some((p) => p.url.includes('/messages/m-2/allow-remote-images'))
+      const senderAllowed = posts.some((p) => p.url === '/api/mail/senders/allow-remote-images')
+      const allowed = messageAllowed || senderAllowed
       return json({
         id: 'm-2', account_id: 'acc-1', subject: 'Html with remote image', from_address: 'bob@x.test', from_name: 'Bob',
         from: 'Bob <bob@x.test>', to: 'box@x.test', cc: '', date: '2026-10-20T09:00:00Z', is_read: true,
         is_flagged: false, has_attachments: false, snippet: null,
         body: '<p>Remote image mail</p><img src="https://tracker.test/pixel.png">', body_type: 'html',
-        parse_error: null, attachments: [], remote_images_allowed: allowed, can_allow_sender: true,
+        parse_error: null, attachments: [],
+        remote_images_allowed: allowed, remote_images_message_allowed: messageAllowed, remote_images_sender_allowed: senderAllowed,
+        can_allow_sender: true,
         remote_images: allowed
           ? [{ url: 'https://tracker.test/pixel.png', proxy_url: '/api/mail/messages/m-2/remote-images?url=https%3A%2F%2Ftracker.test%2Fpixel.png&token=tok' }]
           : [],
@@ -236,7 +240,8 @@ beforeEach(() => {
         from: 'Carol <carol@x.test>', to: 'box@x.test', cc: '', date: '2026-10-20T10:00:00Z', is_read: true,
         is_flagged: false, has_attachments: false, snippet: null,
         body: '<p>Another remote image</p><img src="https://tracker.test/other.png">', body_type: 'html',
-        parse_error: null, attachments: [], remote_images_allowed: false, can_allow_sender: true,
+        parse_error: null, attachments: [], remote_images_allowed: false,
+        remote_images_message_allowed: false, remote_images_sender_allowed: false, can_allow_sender: true,
       })
     }
     if (u === '/api/mail/messages/m-5') {
@@ -330,7 +335,7 @@ beforeEach(() => {
     return json({ detail: 'unexpected' }, 404)
   }))
   queryClient.setQueryData(queryKeys.inbox(ALL_ACCOUNTS), [item, nullDateItem, htmlItemWithImages, htmlItemOther, htmlItemLightRich, htmlItemUnquotedImg, htmlItemScriptOnlyImg, failedItem, failedItemWithSnippet, emptyNormalItem, unarchivedItem, syncFailedItem])
-  useMailStore.setState({ selectedKey: 'm-1', theme: 'dark' })
+  useMailStore.setState({ selectedKey: 'm-1', theme: 'dark', threadEnabled: true })
 })
 
 afterEach(() => {
@@ -372,21 +377,21 @@ describe('<MessageReader />', () => {
 
   it('re-renders when a cached field outside id/is_flagged/is_read/subject changes (A123)', async () => {
     const { container } = await render(<MessageReader />)
-    await waitFor(() => expect(container.querySelector('.reader-location')?.textContent).toBe('box@x.test'))
-    // accountEmail is rendered by the reader (toolbar ownership) but was
-    // missing from the old snapshot, so this cache update never reached it.
+    await waitFor(() => expect(container.querySelector('[data-ui="MR07"]')?.textContent).toBe('收件人：box@x.test'))
+    expect(container.querySelector('.reader-recipient-account')).toBeNull()
+    // accountEmail is rendered near recipients when it differs from the To address.
     act(() => {
       queryClient.setQueryData(queryKeys.inbox(ALL_ACCOUNTS), [{ ...item, accountEmail: 'other@x.test' }])
     })
     // Assert synchronously: the snapshot change itself must drive the
     // re-render. (A waitFor would mask the bug — any incidental later
     // re-render picks up the fresh row from the cache scan.)
-    expect(container.querySelector('.reader-location')?.textContent).toBe('other@x.test')
+    expect(container.querySelector('.reader-recipient-account')?.textContent).toBe('收件账号：other@x.test')
   })
 
   it('keeps toolbar actions in the shared non-overlay contract', async () => {
     const { container } = await render(<MessageReader />)
-    await waitFor(() => expect(container.querySelector('.reader-location')?.textContent).toBe('box@x.test'))
+    await waitFor(() => expect(container.querySelector('[data-ui="MR07"]')).not.toBeNull())
     expect(container.querySelector('.reader-toolbar')?.classList.contains('app-toolbar')).toBe(true)
     expect(container.querySelector('.reader-toolbar-actions')?.classList.contains('app-toolbar-actions')).toBe(true)
   })
@@ -413,7 +418,7 @@ describe('<MessageReader />', () => {
     expect(container.textContent).toContain('正在加载正文…')
     expect(container.textContent).not.toContain('Hidden preview')
     expect(container.querySelector('[data-ui="MR07"]')).toBeNull()
-    expect(container.querySelector('.reader-location')?.textContent).toBe('box@x.test')
+    expect(container.querySelector('.reader-recipient-account')).toBeNull()
     expect(container.querySelector('.email-body')).toBeNull()
     expect(container.querySelector('.empty-body-placeholder')).toBeNull()
   })
@@ -513,7 +518,7 @@ describe('<MessageReader />', () => {
     expect(detailError?.context?.error).not.toContain('detail-secret')
     expect(detailError?.context?.message_id).toBe('m-1')
     expect(container.querySelector('[data-ui="MR07"]')).toBeNull()
-    expect(container.querySelector('.reader-location')?.textContent).toBe('box@x.test')
+    expect(container.querySelector('.reader-recipient-account')).toBeNull()
     expect(container.querySelector('.email-body')).toBeNull()
     expect(container.querySelector('.empty-body-placeholder')).toBeNull()
   })
@@ -546,6 +551,21 @@ describe('<MessageReader />', () => {
     await waitFor(() => expect(container.querySelector('[data-ui="MR06"]')?.textContent).toBe('Ann'))
     expect(container.textContent).toContain('发件人：ann@x.test')
     await waitFor(() => expect(container.querySelector('[data-ui="MR07"]')?.textContent).toBe('收件人：box@x.test'))
+  })
+
+  it('omits the account label when To already matches the owning account and shows it near recipients otherwise (AC-0007)', async () => {
+    const originalFetch = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const response = await originalFetch(url, init)
+      if (String(url) !== '/api/mail/messages/m-1') return response
+      return json({ ...await response.json(), to: 'box@x.test', to_addresses: [{ name: null, address: 'box@x.test' }] })
+    }))
+    const { container } = await render(<MessageReader />)
+    await waitFor(() => expect(container.querySelector('[data-ui="MR07"]')?.textContent).toBe('收件人：box@x.test'))
+    expect(container.textContent).not.toContain('账户信息')
+    expect(container.querySelector('details.reader-account')).toBeNull()
+    expect(container.querySelector('.reader-recipient-account')).toBeNull()
+    expect(container.querySelector('[data-ui="MR07"] button[aria-label="复制邮箱地址 box@x.test"]')).not.toBeNull()
   })
 
   it('copies reader ownership, sender, each recipient and cc address without changing selection', async () => {
@@ -591,9 +611,9 @@ describe('<MessageReader />', () => {
     const { container } = await render(<MessageReader />)
 
     await waitFor(() => {
-      expect(container.querySelector('[data-ui="MR07"]')?.textContent).toBe('收件人：first@x.test, second@x.test')
+      expect(container.querySelector('[data-ui="MR07"]')?.textContent).toBe('收件人：first@x.test, second@x.test收件账号：box@x.test')
     })
-    expect(container.querySelector('.reader-location')?.textContent).toBe('box@x.test')
+    expect(container.querySelector('.reader-recipient-account')?.textContent).toBe('收件账号：box@x.test')
   })
 
   it.each([
@@ -611,10 +631,10 @@ describe('<MessageReader />', () => {
     const { container } = await render(<MessageReader />)
 
     await waitFor(() => {
-      expect(container.querySelector('[data-ui="MR07"]')?.textContent).toBe('收件人：')
+      expect(container.querySelector('[data-ui="MR07"]')?.textContent).toBe('收件人：收件账号：box@x.test')
     })
-    expect(container.querySelector('.reader-location')?.textContent).toBe('box@x.test')
-    expect(container.querySelector('[data-ui="MR07"]')?.textContent).not.toContain('box@x.test')
+    expect(container.querySelector('[data-ui="MR07"] .reader-address-item:first-child')?.textContent).toBe('收件人：')
+    expect(container.querySelector('.reader-recipient-account')?.textContent).toBe('收件账号：box@x.test')
     expect(container.querySelector('[data-ui="MR07"]')?.textContent).not.toContain('blind-copy@x.test')
   })
 
@@ -632,14 +652,13 @@ describe('<MessageReader />', () => {
     }))
     const { container } = await render(<MessageReader />)
     await waitFor(() => {
-      expect(container.querySelector('[data-ui="MR07"]')?.textContent).toBe('收件人：first@x.test')
+      expect(container.querySelector('[data-ui="MR07"]')?.textContent).toBe('收件人：first@x.test收件账号：box@x.test')
     })
 
     act(() => useMailStore.setState({ selectedKey: 'm-2' }))
     await waitFor(() => {
-      expect(container.querySelector('[data-ui="MR07"]')?.textContent).toBe('收件人：')
+      expect(container.querySelector('[data-ui="MR07"]')?.textContent).toBe('收件人：收件账号：box@x.test')
     })
-    expect(container.querySelector('.reader-location')?.textContent).toBe('box@x.test')
     expect(container.querySelector('[data-ui="MR07"]')?.textContent).not.toContain('first@x.test')
   })
 
@@ -699,80 +718,103 @@ describe('<MessageReader />', () => {
     await waitFor(() => expect(container.querySelector('[aria-label=取消标记]')).not.toBeNull())
   })
 
-  // t116 replacement note: preserves full t104 split-button/popover/Escape/outside-click
-  // and allow-remote-images verification while replacing the removed anti-tracking
-  // hover lecture on MR12 (#44: no title attribute, aria-label is '远程图片已拦截').
-  it('t116/t104: shows a compact image notice without anti-tracking hover prose and a sender menu that toggles and closes on Escape (#44)', async () => {
+  it('t0284 AC-0001~AC-0003: shows one toolbar image icon, stateful menu, keyboard and in-place authorization', async () => {
     useMailStore.setState({ selectedKey: 'm-2' })
     const { container } = await render(<MessageReader />)
 
-    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
-    const notice = container.querySelector('[data-ui=MR12]') as HTMLElement
-    expect(notice).not.toBeNull()
-    expect(notice.getAttribute('title')).toBeNull()
-    expect(notice.getAttribute('aria-label')).toBe('远程图片已拦截')
-    expect(container.querySelector('.remote-image-info')).toBeNull()
-    expect(container.querySelector('[aria-label=更多图片选项]')).not.toBeNull()
-    expect(container.textContent).not.toContain('始终加载此发件人的图片')
+    await waitFor(() => expect(container.querySelector('[data-ui="MR16"]')).not.toBeNull())
+    expect(container.querySelector('.remote-image-notice')).toBeNull()
+    expect(container.querySelector('[data-ui=MR12]')).toBeNull()
+    expect(container.querySelector('[data-ui=MR13]')).toBeNull()
+    expect(container.querySelector('[aria-label=更多图片选项]')).toBeNull()
+    expect(container.querySelector('.remote-image-arrow')).toBeNull()
+    const trigger = () => container.querySelector('[data-ui="MR16"]') as HTMLButtonElement
+    expect(trigger().classList.contains('reader-action')).toBe(true)
+    expect(trigger().getAttribute('data-image-state')).toBe('blocked')
+    expect(trigger().getAttribute('title')).toBe('远程图片已拦截')
+    expect(trigger().getAttribute('aria-label')).toBe('远程图片已拦截')
+    const imageSvg = trigger().querySelector('svg')
+    const replySvg = container.querySelector('[aria-label="回复"] svg')
+    expect(imageSvg?.getAttribute('width')).toBe('17')
+    expect(imageSvg?.getAttribute('height')).toBe('17')
+    expect(replySvg?.getAttribute('width')).toBe('17')
+    expect(replySvg?.getAttribute('height')).toBe('17')
+    expect(imageSvg?.classList.contains('lucide-image-off')).toBe(true)
+    expect(container.querySelector('.reader-toolbar-actions [data-ui="MR16"]')).toBe(trigger())
 
-    const arrow = container.querySelector('[aria-label=更多图片选项]') as HTMLButtonElement
-    await click(arrow)
+    const iframeBeforeMenu = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
+    const srcdocBeforeMenu = iframeBeforeMenu.srcdoc
+    expect(srcdocBeforeMenu).not.toContain('/remote-images?url=')
+    await click(trigger())
     await waitFor(() => expect(document.querySelector('[role=menu]')).not.toBeNull())
-    expect(arrow.getAttribute('aria-expanded')).toBe('true')
-    expect(document.querySelector('[role=menu]')?.textContent).toContain('始终加载此发件人的图片')
-    await waitFor(() => expect(document.activeElement?.textContent).toContain('始终加载此发件人的图片'))
-
-    await click(arrow)
-    await waitFor(() => expect(document.querySelector('[role=menu]')).toBeNull())
-    expect(arrow.getAttribute('aria-expanded')).toBe('false')
-    expect(document.activeElement).toBe(arrow)
-
-    await click(arrow)
-    await waitFor(() => expect(document.querySelector('[role=menu]')).not.toBeNull())
+    expect(trigger().getAttribute('aria-expanded')).toBe('true')
+    expect(posts).toHaveLength(0)
+    expect(iframeBeforeMenu.srcdoc).toBe(srcdocBeforeMenu)
+    expect((container.querySelector('iframe.email-body-frame') as HTMLIFrameElement).srcdoc).not.toContain('/remote-images?url=')
+    expect([...document.querySelectorAll('[role=menu] [role=menuitem]')].map((n) => n.textContent)).toEqual(['仅加载本封图片', '始终允许此发件人'])
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('仅加载本封图片'))
+    await act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    expect(document.activeElement?.textContent).toBe('始终允许此发件人')
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     await waitFor(() => expect(document.querySelector('[role=menu]')).toBeNull())
-    expect(arrow.getAttribute('aria-expanded')).toBe('false')
-    expect(document.activeElement).toBe(arrow)
+    expect(document.activeElement).toBe(trigger())
 
-    await click(arrow)
+    await click(trigger())
     await waitFor(() => expect(document.querySelector('[role=menu]')).not.toBeNull())
-    await act(async () => {
-      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
-    })
-    await waitFor(() => expect(document.querySelector('[role=menu]')).toBeNull())
-    expect(arrow.getAttribute('aria-expanded')).toBe('false')
-
-    const main = container.querySelector('.remote-image-main') as HTMLButtonElement
-    await click(main)
+    const messageItem = [...document.querySelectorAll('[role=menuitem]')].find((node) => node.textContent === '仅加载本封图片')
+    await click(messageItem!)
     await waitFor(() => {
       expect(posts.some((p) => p.url === '/api/mail/messages/m-2/allow-remote-images')).toBe(true)
       const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
       expect(iframe.srcdoc).toContain('/api/mail/messages/m-2/remote-images')
+      expect(trigger().getAttribute('data-image-state')).toBe('message')
     })
-    expect(container.textContent).not.toContain('远程图片已拦截')
+    expect(trigger().getAttribute('title')).toBe('已允许本封图片')
+    expect(trigger().getAttribute('aria-label')).toBe('已允许本封图片')
+    expect(trigger().querySelector('svg')?.classList.contains('lucide-image')).toBe(true)
+    expect(container.querySelector('.reader-toolbar-actions [data-ui="MR16"]')).toBe(trigger())
 
-    useMailStore.setState({ selectedKey: 'm-3' })
-    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
+    await click(trigger())
+    await waitFor(() => expect(document.querySelector('[role=menu]')).not.toBeNull())
+    expect([...document.querySelectorAll('[role=menu] [role=menuitem]')].map((n) => n.textContent)).toEqual(['始终允许此发件人'])
+    await click(document.querySelector('[role=menuitem]'))
+    await waitFor(() => {
+      expect(posts.some((p) => p.url === '/api/mail/senders/allow-remote-images')).toBe(true)
+      expect(trigger().getAttribute('data-image-state')).toBe('sender')
+    })
+    expect(trigger().getAttribute('title')).toBe('已允许此发件人的图片')
+    expect(trigger().getAttribute('aria-label')).toBe('已允许此发件人的图片')
+    expect(trigger().querySelector('svg')?.classList.contains('lucide-images')).toBe(true)
+    await click(trigger())
+    await waitFor(() => expect(document.querySelector('[role=menu]')).not.toBeNull())
+    expect([...document.querySelectorAll('[role=menu] [role=menuitem]')].map((n) => n.textContent)).toEqual(['已允许此发件人的图片'])
+
+    await act(async () => { useMailStore.setState({ selectedKey: 'm-3' }) })
+    await waitFor(() => expect(trigger().getAttribute('data-image-state')).toBe('blocked'))
+    expect(trigger().getAttribute('title')).toBe('远程图片已拦截')
     const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
     expect(iframe.srcdoc).not.toContain('img-src https:')
   })
 
-  it('shows the notice for an unquoted img src but not for markup stripped inside a script (A277)', async () => {
+  it('shows the image icon for an unquoted img src but not for markup stripped inside a script (A277)', async () => {
     useMailStore.setState({ selectedKey: 'm-5' })
     const { container } = await render(<MessageReader />)
-    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
+    await waitFor(() => expect(container.querySelector('[data-ui="MR16"]')).not.toBeNull())
+    expect(container.querySelector('[data-ui="MR16"]')?.getAttribute('data-image-state')).toBe('blocked')
     const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
     expect(iframe.srcdoc).toContain('https://tracker.test/unquoted.png')
     expect(iframe.srcdoc).not.toContain('img-src https:')
 
     useMailStore.setState({ selectedKey: 'm-6' })
     await waitFor(() => {
-      const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement | null
-      expect(iframe?.srcdoc).toContain('No real image')
+      const frame = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement | null
+      expect(frame?.srcdoc).toContain('No real image')
     })
-    expect(container.textContent).not.toContain('远程图片已拦截')
+    expect(container.querySelector('[data-ui="MR16"]')).toBeNull()
     expect((container.querySelector('iframe.email-body-frame') as HTMLIFrameElement).srcdoc).not.toContain('tracker.test')
   })
 
@@ -1172,20 +1214,20 @@ describe('<MessageReader />', () => {
     expect(container.textContent).not.toContain('同步邮件正文失败')
   })
 
-  it('allows sender remote images from the menu and triggers invalidation (t066 AC-005)', async () => {
+  it('allows sender remote images from the icon menu and updates the icon to stacked images (t066 AC-005, t0284 AC-0002)', async () => {
     useMailStore.setState({ selectedKey: 'm-2' })
     const { container } = await render(<MessageReader />)
 
-    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
-    await click(container.querySelector('[aria-label=更多图片选项]')!)
-    const senderAllowBtn = Array.from(document.querySelectorAll('[role=menuitem]')).find((b) =>
-      b.textContent?.includes('始终加载此发件人的图片'),
-    )
+    await waitFor(() => expect(container.querySelector('[data-ui="MR16"]')?.getAttribute('data-image-state')).toBe('blocked'))
+    await click(container.querySelector('[data-ui="MR16"]'))
+    await waitFor(() => expect(document.querySelector('[role=menu]')).not.toBeNull())
+    const senderAllowBtn = [...document.querySelectorAll('[role=menuitem]')].find((b) => b.textContent === '始终允许此发件人')
     expect(senderAllowBtn).toBeDefined()
     await click(senderAllowBtn!)
 
     await waitFor(() => {
       expect(posts.some((p) => p.url === '/api/mail/senders/allow-remote-images')).toBe(true)
+      expect(container.querySelector('[data-ui="MR16"]')?.getAttribute('data-image-state')).toBe('sender')
     })
     expect(document.querySelector('[role=menu]')).toBeNull()
   })
@@ -1242,49 +1284,59 @@ describe('<MessageReader />', () => {
     expect(stored.state?.viewModeOverrides).toBeUndefined()
   })
 
-  it('hides the sender menu when can_allow_sender is false (t066 AC-006)', async () => {
-    // m-5 has an unquoted remote image but invalid/missing can_allow_sender
+  it('hides the long-term sender option when can_allow_sender is false (t066 AC-006, t0284 AC-0003)', async () => {
     useMailStore.setState({ selectedKey: 'm-5' })
     const { container } = await render(<MessageReader />)
 
-    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
-    expect(container.querySelector('[aria-label=更多图片选项]')).toBeNull()
-    expect(container.textContent).not.toContain('始终加载此发件人的图片')
+    await waitFor(() => expect(container.querySelector('[data-ui="MR16"]')).not.toBeNull())
+    await click(container.querySelector('[data-ui="MR16"]'))
+    await waitFor(() => expect(document.querySelector('[role=menu]')).not.toBeNull())
+    const labels = [...document.querySelectorAll('[role=menu] [role=menuitem]')].map((node) => node.textContent)
+    expect(labels).toEqual(['仅加载本封图片'])
+    expect(container.textContent).not.toContain('始终允许此发件人')
   })
 
-  it('shows error when allow request fails and allows retry (t066 AC-013)', async () => {
+  it('keeps the original image state on failure, shows inline feedback and allows retry (t066 AC-013, t0284 AC-0003)', async () => {
     const originalFetch = globalThis.fetch
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    let fail = true
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
       const u = String(url)
-      if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
-      if (u.startsWith('/api/accounts')) return json({ accounts: [], total: 0, limit: 200, offset: 0, has_more: false })
       if (u === '/api/mail/messages/m-2') {
-        return json({
-          id: 'm-2', account_id: 'acc-1', subject: 'Html with remote image', from_address: 'bob@x.test', from_name: 'Bob',
-          from: 'Bob <bob@x.test>', to: 'box@x.test', cc: '', date: '2026-10-20T09:00:00Z', is_read: true,
-          is_flagged: false, has_attachments: false, snippet: null,
-          body: '<p>Remote image mail</p><img src="https://tracker.test/pixel.png">', body_type: 'html',
-          parse_error: null, attachments: [], remote_images_allowed: false, can_allow_sender: true,
+        const response = await originalFetch(url, init)
+        const data = await response.json()
+        return json(fail ? data : {
+          ...data, remote_images_allowed: true, remote_images_message_allowed: true, remote_images_sender_allowed: false,
+          remote_images: [{ url: 'https://tracker.test/pixel.png', proxy_url: '/api/mail/messages/m-2/remote-images?url=pixel&token=tok' }],
         })
       }
       if (u.endsWith('/allow-remote-images')) {
-        return json({ detail: 'Database error' }, 500)
+        posts.push({ url: u, body: init.body ? JSON.parse(String(init.body)) : {} })
+        return fail ? json({ detail: 'Database error' }, 500) : json({ success: true, remote_images_allowed: true })
       }
-      return json({ detail: 'unexpected' }, 404)
+      return originalFetch(url, init)
     }))
 
     try {
       useMailStore.setState({ selectedKey: 'm-2' })
       const { container } = await render(<MessageReader />)
+      const trigger = () => container.querySelector('[data-ui="MR16"]') as HTMLButtonElement
+      await waitFor(() => expect(trigger()?.getAttribute('data-image-state')).toBe('blocked'))
+      await click(trigger())
+      await waitFor(() => expect(document.querySelector('[role=menu]')).not.toBeNull())
+      await click(document.querySelector('[role=menuitem]'))
 
-      await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
-      const main = container.querySelector('.remote-image-main') as HTMLButtonElement
-      await click(main)
+      await waitFor(() => expect(container.querySelector('[role=alert]')?.textContent).toContain('Database error'))
+      expect(trigger().getAttribute('data-image-state')).toBe('blocked')
+      expect(trigger().getAttribute('title')).toBe('远程图片已拦截')
+      expect(document.querySelector('[role=menu]')).toBeNull()
 
-      // Error message appears and the notice remains visible so the user can retry
-      await waitFor(() => expect(container.textContent).toContain('Database error'))
-      expect(container.textContent).toContain('远程图片已拦截')
-      expect(container.querySelector('.remote-image-main')).not.toBeNull()
+      fail = false
+      await click(trigger())
+      await waitFor(() => expect(document.querySelector('[role=menu]')).not.toBeNull())
+      await click(document.querySelector('[role=menuitem]'))
+      await waitFor(() => expect(trigger().getAttribute('data-image-state')).toBe('message'))
+      expect(container.querySelector('[role=alert]')).toBeNull()
+      expect(posts.filter((p) => p.url === '/api/mail/messages/m-2/allow-remote-images')).toHaveLength(2)
     } finally {
       vi.stubGlobal('fetch', originalFetch)
     }
@@ -1474,7 +1526,7 @@ describe('<MessageReader />', () => {
     useMailStore.setState({ selectedKey: 'm-2' })
     const { container } = await render(<MessageReader />)
 
-    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
+    await waitFor(() => expect(container.querySelector('[data-ui="MR16"]')?.getAttribute('data-image-state')).toBe('blocked'))
     await click(container.querySelector('[data-ui=MR14]')!)
     await waitFor(() => expect(translateCalls).toHaveLength(1))
     expect(translateCalls[0].body.segments).toEqual(['Remote image mail'])
@@ -1487,6 +1539,7 @@ describe('<MessageReader />', () => {
     const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
     expect(iframe.srcdoc).not.toContain('<script')
     expect(iframe.srcdoc).toContain('https://tracker.test/pixel.png')
+    expect(container.querySelector('[data-ui="MR16"]')?.getAttribute('data-image-state')).toBe('blocked')
   })
 
   it('keeps the original readable and deduplicates repeated clicks while translating (t103 AC-004)', async () => {
@@ -1532,11 +1585,15 @@ describe('<MessageReader />', () => {
   it('preserves image authorization and dark-mode view when toggling translation (t103 AC-007)', async () => {
     useMailStore.setState({ selectedKey: 'm-2', theme: 'light', mailBodyDarkMode: 'smart' })
     const { container } = await render(<MessageReader />)
-    await waitFor(() => expect(container.textContent).toContain('远程图片已拦截'))
-    await click(container.querySelector('.remote-image-main')!)
+    const trigger = () => container.querySelector('[data-ui="MR16"]') as HTMLButtonElement
+    await waitFor(() => expect(trigger()?.getAttribute('data-image-state')).toBe('blocked'))
+    await click(trigger())
+    await waitFor(() => expect(document.querySelector('[role=menu]')).not.toBeNull())
+    await click(document.querySelector('[role=menuitem]'))
     await waitFor(() => {
       const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
       expect(iframe.srcdoc).toContain('/api/mail/messages/m-2/remote-images')
+      expect(trigger().getAttribute('data-image-state')).toBe('message')
     })
 
     await click(container.querySelector('[data-ui=MR14]')!)
@@ -1544,12 +1601,14 @@ describe('<MessageReader />', () => {
       const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
       expect(iframe.srcdoc).toContain('/api/mail/messages/m-2/remote-images')
     })
+    expect(trigger().getAttribute('data-image-state')).toBe('message')
+    expect(trigger().getAttribute('title')).toBe('已允许本封图片')
     await click(container.querySelector('[data-ui=MR14]')!)
     await waitFor(() => {
       const iframe = container.querySelector('iframe.email-body-frame') as HTMLIFrameElement
       expect(iframe.srcdoc).toContain('/api/mail/messages/m-2/remote-images')
     })
-    expect(container.textContent).not.toContain('远程图片已拦截')
+    expect(trigger().getAttribute('data-image-state')).toBe('message')
   })
 
   it('discards a late translation response after switching messages (t103 AC-005)', async () => {
@@ -1656,7 +1715,7 @@ it('opens an authenticated deep link outside the initial page without changing t
   window.history.replaceState(null,'','/#message=' + id)
   const { container } = await render(<><MailTarget /><MessageReader /></>)
   await waitFor(() => expect(container.querySelector('.email-body-text')?.textContent).toBe('offscreen message body'))
-  expect(container.querySelector('.reader-location')?.textContent).toContain('other@example.org')
+  expect(container.querySelector('.reader-recipient-account')?.textContent).toContain('other@example.org')
   expect(queryClient.getQueryData(queryKeys.inbox(ALL_ACCOUNTS))).toBe(inbox)
 })
 
@@ -1672,5 +1731,9 @@ it.each(['confirmed@example.org','box@x.test', null])('shows only confirmed dist
   const {container}=await render(<MessageReader/>)
   await waitFor(()=>expect(container.textContent).toContain('会话读取失败'))
   expect(container.textContent).toContain('plain body text')
+  expect(container.querySelector('[aria-label="查看会话"], [aria-label="单封模式"]')).toBeNull()
   expect(container.textContent?.includes('收件别名')).toBe(alias==='confirmed@example.org')
+  if (alias === 'confirmed@example.org') {
+    expect(container.querySelector('.reader-alias-line button[aria-label="复制邮箱地址 confirmed@example.org"]')).not.toBeNull()
+  }
 })

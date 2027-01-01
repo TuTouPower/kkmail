@@ -7,7 +7,8 @@ export function sanitizeMailHtml(html: string): string { return DOMPurify.saniti
     FORBID_ATTR: ['srcset', 'formaction', 'action', 'ping', 'background'], ALLOW_UNKNOWN_PROTOCOLS: false, }) }
 export type MailHtmlClassification = 'plain' | 'light' | 'dark'
 export type PreparedMailHtml = { sanitizedHtml: string
-  classification: MailHtmlClassification }
+  classification: MailHtmlClassification
+  hasRemoteImages: boolean }
 export type InlineAttachmentCandidate = { content_id?: string | null
   preview_url?: string | null
   is_inline?: boolean }
@@ -139,11 +140,14 @@ function classifySanitizedMailHtml(sanitized: string): MailHtmlClassification { 
   if (hasExplicitDark) return 'dark'
   return 'plain' }
 export function prepareMailHtml(html: string, attachments?: InlineAttachmentCandidate[], remoteImages?: RemoteImageMapping[], serverColorHint?: string | null,): PreparedMailHtml {
-  let rewritten = rewriteCidImages(html, attachments)
-  if (remoteImages && remoteImages.length > 0) { rewritten = rewriteRemoteImages(rewritten, remoteImages) }
+  const cidHtml = rewriteCidImages(html, attachments)
+  const rewritten = remoteImages && remoteImages.length > 0 ? rewriteRemoteImages(cidHtml, remoteImages) : cidHtml
   const sanitizedHtml = sanitizeMailHtml(rewritten)
+  const hasRemote = remoteImages && remoteImages.length > 0
+    ? hasRemoteImages(sanitizeMailHtml(cidHtml))
+    : hasRemoteImages(sanitizedHtml)
   const classification: MailHtmlClassification = serverColorHint === 'dark' || serverColorHint === 'light' ? serverColorHint : classifySanitizedMailHtml(sanitizedHtml)
-  return { sanitizedHtml, classification, } }
+  return { sanitizedHtml, classification, hasRemoteImages: hasRemote, } }
 export function classifyMailHtml(html: string, attachments?: InlineAttachmentCandidate[], remoteImages?: RemoteImageMapping[],): MailHtmlClassification {
   if (!html || typeof html !== 'string') return 'plain'
   return prepareMailHtml(html, attachments, remoteImages).classification }

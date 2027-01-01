@@ -16,6 +16,7 @@ from mail_core.mail.application.remote_images import (
     allow_sender_remote_images,
     is_remote_images_allowed,
     list_allowed_senders,
+    remote_image_authorization,
     normalize_sender_email,
     remove_allowed_sender,
 )
@@ -130,12 +131,16 @@ def test_message_and_sender_allow_truth_table():
     with Session() as session:
         # Initially: not allowed
         assert not is_remote_images_allowed(session, msg_id, "allowed-sender@partner.org")
+        initial = remote_image_authorization(session, msg_id, "allowed-sender@partner.org")
+        assert (initial.message_allowed, initial.sender_allowed, initial.allowed) == (False, False, False)
 
         # Case 1: Single message allow
         assert allow_message_remote_images(session, msg_id)
         session.commit()
 
         assert is_remote_images_allowed(session, msg_id, "other@domain.com")
+        message_only = remote_image_authorization(session, msg_id, "other@domain.com")
+        assert (message_only.message_allowed, message_only.sender_allowed, message_only.allowed) == (True, False, True)
 
         # Idempotent re-allow message
         assert allow_message_remote_images(session, msg_id)
@@ -143,6 +148,7 @@ def test_message_and_sender_allow_truth_table():
 
     # Case 2: Sender allow
     msg_id_2 = _seed_message(from_address="  ALLOWED-SENDER@partner.org  ")
+    other_sender_msg = _seed_message(from_address="other-sender@partner.org")
     with Session() as session:
         # Before sender allow: msg_id_2 not allowed
         assert not is_remote_images_allowed(session, msg_id_2, "allowed-sender@partner.org")
@@ -153,6 +159,11 @@ def test_message_and_sender_allow_truth_table():
 
         # Now msg_id_2 is allowed by sender match
         assert is_remote_images_allowed(session, msg_id_2, "  ALLOWED-SENDER@partner.org  ")
+        assert not is_remote_images_allowed(session, other_sender_msg, "other-sender@partner.org")
+        sender_only = remote_image_authorization(session, msg_id_2, "  ALLOWED-SENDER@partner.org  ")
+        assert (sender_only.message_allowed, sender_only.sender_allowed, sender_only.allowed) == (False, True, True)
+        both = remote_image_authorization(session, msg_id, "allowed-sender@partner.org")
+        assert (both.message_allowed, both.sender_allowed, both.allowed) == (True, True, True)
 
         # Idempotent re-allow sender
         rec2 = allow_sender_remote_images(session, "Allowed-Sender@Partner.Org")
@@ -170,6 +181,10 @@ def test_message_and_sender_allow_truth_table():
         # After removing sender: msg_id_2 is no longer allowed, but msg_id is still allowed by single message record
         assert not is_remote_images_allowed(session, msg_id_2, "allowed-sender@partner.org")
         assert is_remote_images_allowed(session, msg_id, "allowed-sender@partner.org")
+        revoked = remote_image_authorization(session, msg_id, "allowed-sender@partner.org")
+        assert (revoked.message_allowed, revoked.sender_allowed, revoked.allowed) == (True, False, True)
+        blocked = remote_image_authorization(session, msg_id_2, "allowed-sender@partner.org")
+        assert (blocked.message_allowed, blocked.sender_allowed, blocked.allowed) == (False, False, False)
 
 
 @_db_required
@@ -241,3 +256,15 @@ def test_sender_allow_cross_accounts():
         # Both account 1 and account 2 messages now allowed
         assert is_remote_images_allowed(session, m1_id, "partner@cross-account.org")
         assert is_remote_images_allowed(session, m2_id, "PARTNER@cross-account.org")
+
+
+@_db_required
+def test_remote_image_authorization_ignores_invalid_sender():
+    msg_id = _seed_message(from_address="invalid sender")
+    with get_session_factory()() as session:
+        auth = remote_image_authorization(session, msg_id, "invalid sender")
+        assert (auth.message_allowed, auth.sender_allowed, auth.allowed) == (False, False, False)
+        assert allow_message_remote_images(session, msg_id)
+        session.commit()
+        auth = remote_image_authorization(session, msg_id, "invalid sender")
+        assert (auth.message_allowed, auth.sender_allowed, auth.allowed) == (True, False, True)

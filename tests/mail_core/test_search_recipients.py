@@ -124,22 +124,30 @@ def test_recipient_address_in_search_and_account():
         assert "billing-alias@custom.io" in target_dto.recipient_addresses
 
 
-def test_exact_sender_and_literal_match_context():
+def test_full_sender_address_search_and_literal_match_context():
     from mail_core.mail.application.search import search_messages_page, match_contexts
     with get_session_factory()() as session:
         acc = Account(email="scope@example.org", provider="imap")
         session.add(acc)
         session.flush()
-        ids = []
-        for address in ("a@example.org", "ba@example.org"):
-            msg = Message(account_id=acc.id, remote_id=address, from_name="Same",
-                          from_address=address, subject="a@example.org", to_addresses=["proof@example.org"])
-            session.add(msg)
-            session.flush()
-            upsert_message_search(session, message_id=msg.id)
-            ids.append(msg.id)
+        first = Message(account_id=acc.id, remote_id="full-1", from_name="Alpha",
+                        from_address="alice@example.org", subject="Quarterly note",
+                        to_addresses=["proof@example.org"])
+        second = Message(account_id=acc.id, remote_id="full-2", from_name="Beta",
+                         from_address="bob@other.test", subject="Quarterly note",
+                         to_addresses=["proof@other.test"])
+        session.add_all([first, second])
         session.flush()
-        page = search_messages_page(session, query="A@example.org", account_ids=[acc.id], exact_sender=True)
-        assert [m.id for m in page.items] == ids[:1] and page.total == 1
-        assert match_contexts(session, ids, "proof")[ids[0]].startswith("收件人")
-        assert match_contexts(session, ids, "absent") == {}
+        upsert_message_search(session, message_id=first.id)
+        upsert_message_search(session, message_id=second.id)
+        session.flush()
+        page = search_messages_page(session, query="alice@example.org", account_ids=[acc.id])
+        assert [m.id for m in page.items] == [first.id]
+        assert page.total == 1
+        assert second.id not in {m.id for m in page.items}
+        contexts = match_contexts(session, [first.id, second.id], "alice@example.org")
+        assert contexts[first.id].startswith("发件人")
+        assert "alice@example.org" in contexts[first.id]
+        assert second.id not in contexts
+        assert match_contexts(session, [first.id], "proof")[first.id].startswith("收件人")
+        assert match_contexts(session, [first.id], "absent") == {}

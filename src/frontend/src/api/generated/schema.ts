@@ -1246,15 +1246,6 @@ export interface components {
             /** Text */
             text: string | null;
         };
-        /** DiskUsage */
-        DiskUsage: {
-            /** Free */
-            free: number;
-            /** Total */
-            total: number;
-            /** Used */
-            used: number;
-        };
         /** Draft */
         Draft: {
             /**
@@ -1527,6 +1518,16 @@ export interface components {
              * @default false
              */
             remote_images_allowed: boolean;
+            /**
+             * Remote Images Message Allowed
+             * @default false
+             */
+            remote_images_message_allowed: boolean;
+            /**
+             * Remote Images Sender Allowed
+             * @default false
+             */
+            remote_images_sender_allowed: boolean;
             /** Snippet */
             snippet: string | null;
             /** Subject */
@@ -2152,7 +2153,6 @@ export interface components {
         StorageOverview: {
             /** Accounts */
             accounts: components["schemas"]["AccountUsage"][];
-            disk: components["schemas"]["DiskUsage"] | null;
             /** Drafts */
             drafts: number;
             /** Logical */
@@ -3644,7 +3644,6 @@ export interface operations {
         parameters: {
             query: {
                 q: string;
-                exact_sender?: boolean;
                 account_id?: string | null;
                 group_id?: string | null;
                 folder_id?: string | null;

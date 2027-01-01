@@ -1,0 +1,16 @@
+{
+  "tid": "t0287",
+  "attempt": 1,
+  "execution_id": "d88d6d33e38a45c4a8caa90ad9693d5d",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0287_storage_app_usage_only",
+  "base_sha": "9363ff58dd2fd6f474b3641c6eda6c508bcfdcd5",
+  "spec_source_sha": "8dddfcf819c9700e9b3307533d58aec16b935420",
+  "tests": "后端靶向 PG 套件 `scripts/run-mail-core-tests.sh run -k \"storage_overview or openapi_contract or quota\"` 27 项通过；前端 `npm test` 78 文件 783 项通过（含 OpenAPI 漂移与 CSS/布局检查），`npx tsc -b`、`npm run lint`、`npm run build` 通过；`md_format.py --changed --check`、`git diff --check`、`check_doc_sensitive.py --check` 通过。证据见 `.scratch/e2e_t0287/backend_targeted.log`、`.scratch/e2e_t0287/backend_targeted_summary.json`、`.scratch/e2e_t0287/frontend_test.log`、`.scratch/e2e_t0287/frontend_lint.log`、`.scratch/e2e_t0287/frontend_build.log`、`.scratch/e2e_t0287/checks.log`、`.scratch/e2e_t0287/doc_sensitive.log`。",
+  "blackbox": "真实 FastAPI、Worker、PostgreSQL、IMAP 与 Chromium 执行 `scripts/run_full_stack_e2e.py`，17 项通过；存储页覆盖首次进入与刷新响应无整盘字段、无进度条和磁盘提示、刷新失败隐藏旧值并可重试、重试恢复且全过程无业务写请求。证据见 `.scratch/e2e_t0287/full_stack.log`、`.scratch/e2e_t0287/api.log`、`.scratch/e2e_t0287/worker.log`、`.scratch/e2e_t0287/summary.md`。",
+  "review": "full 级独立代码与测试 review 共 1 轮；两份报告均 `verdict: PASS`，5 条 AC 均 `TICK-VALID/re_verified`，无 finding。",
+  "review_scope": "b6be76c7d2e57c56",
+  "follow_up_tasks": [],
+  "findings": []
+}

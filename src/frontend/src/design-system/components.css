@@ -1337,56 +1337,7 @@
   cursor: not-allowed;
 }
 
-/* t103: compact remote-image notice and in-place translation controls */
-.remote-image-notice {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-2);
-  color: var(--text);
-  font-size: 12px;
-}
-
-.remote-image-notice-label {
-  font-weight: 600;
-}
-
-.remote-image-split {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-.remote-image-main,
-.remote-image-arrow {
-  min-height: 28px;
-  padding: 3px 10px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.remote-image-main {
-  border-radius: 6px 0 0 6px;
-}
-
-.remote-image-arrow {
-  border-radius: 0 6px 6px 0;
-}
-
-.remote-image-main:disabled,
-.remote-image-arrow:disabled {
-  opacity: 0.6;
-  cursor: wait;
-}
-
+/* t103/t0284: compact remote-image menu and in-place translation controls */
 .remote-image-menu {
   position: fixed;
   z-index: var(--z-popover);
@@ -1411,13 +1362,62 @@
   cursor: pointer;
 }
 
-.remote-image-menu button:hover,
-.remote-image-menu button:focus-visible {
+.remote-image-menu button:hover:not(:disabled),
+.remote-image-menu button:focus-visible:not(:disabled) {
   background: var(--surface-hover);
+}
+
+.remote-image-menu button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.remote-image-menu-status {
+  padding: 8px 10px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .remote-image-error {
   color: var(--red);
+}
+
+.reader-image-error {
+  margin: -4px 0 8px;
+  text-align: right;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.reader-address-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.reader-address-item {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.reader-address-line .copy-address-control {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.reader-address-line .copy-address-text {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-align: left;
 }
 
 .reader-translation-lang {
@@ -1943,8 +1943,6 @@
   overflow-wrap: anywhere;
 }
 .reader-toolbar-actions { gap: 0; }
-.reader-account { font-size: 11px; color: var(--muted); margin-bottom: 8px; }
-.reader-account summary { cursor: pointer; }
 .reader-overflow button.reader-action {
   width: auto;
   display: flex;
@@ -1954,19 +1952,84 @@
 .reader-overflow button::after { content: attr(aria-label); }
 
 .code-record {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
   padding: 10px;
   margin-bottom: 4px;
   overflow-wrap: anywhere;
 }
 .code-record.selected { box-shadow: inset 0 0 0 1px var(--text); }
+.code-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.code-candidate {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.code-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 600;
+}
+.code-copy-btn:hover {
+  background: var(--blue-soft);
+  border-color: var(--blue);
+}
+.code-value-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text);
+}
+.code-value-btn:hover { background: var(--surface-hover); }
+.code-value-btn svg { color: var(--blue); }
+.code-digits {
+  flex-shrink: 0;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.code-feedback {
+  font-size: 12px;
+  color: var(--muted);
+}
 .code-origin {
   display: grid;
   gap: 4px;
   width: 100%;
+  min-width: 0;
   color: var(--text);
   background: transparent;
   border: 0;
   text-align: left;
   cursor: pointer;
 }
+.code-origin strong,
+.code-origin span { overflow-wrap: anywhere; }
 .code-origin small { color: var(--muted); }

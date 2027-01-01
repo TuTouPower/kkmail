@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { createThrottledInvalidator, extractMessageIds, shouldInvalidateMailCoreInbox, useMailCoreRealtime } from './useMailCoreRealtime'
+import { createThrottledInvalidator, extractMessageIds, shouldInvalidateMailCoreInbox, shouldInvalidateVerification, useMailCoreRealtime } from './useMailCoreRealtime'
 import { queryClient, queryKeys, setReadOptimistic, type MailItem } from '../api/queries'
 import * as sseModule from '../api/sseStream'
 import { UNAUTHORIZED_EVENT } from '../api/client'
@@ -49,9 +49,10 @@ describe('createThrottledInvalidator', () => {
     })
     vi.advanceTimersByTime(100)
 
-    expect(mockQc.invalidateQueries).toHaveBeenCalledTimes(2)
+    expect(mockQc.invalidateQueries).toHaveBeenCalledTimes(3)
     expect(mockQc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['detail', 'mail-core', 'm-archive'] })
     expect(mockQc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['detail', 'mail-core', 'm-archive-2'] })
+    expect(mockQc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['mail-core', 'verification-codes'] })
     vi.useRealTimers()
   })
 
@@ -64,6 +65,7 @@ describe('createThrottledInvalidator', () => {
     vi.advanceTimersByTime(100)
 
     expect(mockQc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['detail', 'mail-core'] })
+    expect(mockQc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['mail-core', 'verification-codes'] })
     vi.useRealTimers()
   })
 
@@ -87,7 +89,8 @@ describe('createThrottledInvalidator', () => {
     // List and stats caches are invalidated separately; details for id-1 and id-2 once each.
     expect(mockQc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['detail', 'mail-core', 'id-1'] })
     expect(mockQc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['detail', 'mail-core', 'id-2'] })
-    expect(mockQc.invalidateQueries).toHaveBeenCalledTimes(4)
+    expect(mockQc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['mail-core', 'verification-codes'] })
+    expect(mockQc.invalidateQueries).toHaveBeenCalledTimes(5)
 
     const invalidations = (mockQc.invalidateQueries as unknown as ReturnType<typeof vi.fn>).mock.calls
       .map(([options]) => options as { predicate?: (query: unknown) => boolean })
@@ -114,11 +117,111 @@ describe('createThrottledInvalidator', () => {
     await vi.advanceTimersByTimeAsync(100)
 
     const calls = (mockQc.invalidateQueries as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([arg]) => arg)
-    expect(calls).toHaveLength(5)
+    expect(calls).toHaveLength(6)
     expect(calls).toContainEqual({ queryKey: ['accounts'] })
     expect(calls).toContainEqual({ queryKey: ['groups'] })
     expect(calls).toContainEqual({ queryKey: ['sidebar-layout'] })
+    expect(calls).toContainEqual({ queryKey: ['mail-core', 'verification-codes'] })
     expect(calls.some((arg) => (arg as { predicate?: unknown }).predicate)).toBe(true)
+    vi.useRealTimers()
+  })
+
+  it('invalidates verification caches for archive, folder removal and reconcile events', () => {
+    expect(shouldInvalidateVerification('archive.progress', { message_id: 'm', state: 'archive_complete' })).toBe(true)
+    expect(shouldInvalidateVerification('archive.completed', { completed: 1 })).toBe(true)
+    expect(shouldInvalidateVerification('archive.progress', { message_ids: ['m'], state: 'archive_pending' })).toBe(false)
+    expect(shouldInvalidateVerification('folder.stats_updated', { folder_id: 'f', folder_removed: true })).toBe(true)
+    expect(shouldInvalidateVerification('folder.stats_updated', { folder_id: 'f', reconcile_deleted: 2 })).toBe(true)
+    expect(shouldInvalidateVerification('folder.stats_updated', { folder_id: 'f' })).toBe(false)
+  })
+
+  it('removes revoked records from cached verification pages before refetching', async () => {
+    queryClient.clear()
+    const page = (items: Array<Record<string, unknown>>) => ({ pages: [{ items, indexing: false }], pageParams: [''] })
+    const rows = [
+      { id: 'keep', account_id: 'acc-1', locations: [{ folder_id: 'f-keep', role: 'inbox' }] },
+      { id: 'gone', account_id: 'acc-1', locations: [{ folder_id: 'f-gone', role: 'inbox' }] },
+    ]
+    queryClient.setQueryData(queryKeys.verificationCodes, page(rows))
+    const throttler = createThrottledInvalidator(queryClient, 0)
+    throttler.handleEvent('message.removed', { message_id: 'gone' })
+    throttler.flush()
+    let cached = queryClient.getQueryData(queryKeys.verificationCodes) as { pages: Array<{ items: Array<{ id: string; locations?: Array<{ folder_id: string }> }> }> }
+    expect(cached.pages[0].items.map(item => item.id)).toEqual(['keep'])
+
+    queryClient.setQueryData(queryKeys.verificationCodes, page([
+      { id: 'keep', account_id: 'acc-1', locations: [{ folder_id: 'f-keep', role: 'inbox' }] },
+      { id: 'folder', account_id: 'acc-1', locations: [{ folder_id: 'f-gone', role: 'inbox' }] },
+      { id: 'multi', account_id: 'acc-1', locations: [
+        { folder_id: 'f-gone', role: 'inbox' }, { folder_id: 'f-keep', role: 'archive' },
+      ] },
+    ]))
+    throttler.handleEvent('folder.stats_updated', { folder_id: 'f-gone', folder_removed: true })
+    throttler.flush()
+    cached = queryClient.getQueryData(queryKeys.verificationCodes) as typeof cached
+    expect(cached.pages[0].items.map(item => item.id)).toEqual(['keep', 'multi'])
+    expect(cached.pages[0].items[1].locations).toEqual([{ folder_id: 'f-keep', role: 'archive' }])
+
+    queryClient.setQueryData(queryKeys.verificationCodes, page([
+      { id: 'keep', account_id: 'acc-1', locations: [{ folder_id: 'f-keep', role: 'inbox' }] },
+      { id: 'disabled', account_id: 'acc-2', locations: [{ folder_id: 'f-keep', role: 'inbox' }] },
+    ]))
+    throttler.handleEvent('account.updated', { account_id: 'acc-2', sync_enabled: false })
+    throttler.flush()
+    cached = queryClient.getQueryData(queryKeys.verificationCodes) as typeof cached
+    expect(cached.pages[0].items.map(item => item.id)).toEqual(['keep'])
+
+    queryClient.setQueryData(queryKeys.verificationCodes, page([
+      { id: 'keep', account_id: 'acc-1', locations: [{ folder_id: 'f-keep', role: 'inbox' }] },
+      { id: 'deleted', account_id: 'acc-3', locations: [{ folder_id: 'f-keep', role: 'inbox' }] },
+    ]))
+    throttler.handleEvent('account.updated', { account_id: 'acc-3', deleted: true })
+    throttler.flush()
+    cached = queryClient.getQueryData(queryKeys.verificationCodes) as typeof cached
+    expect(cached.pages[0].items.map(item => item.id)).toEqual(['keep'])
+
+    queryClient.setQueryData(queryKeys.verificationCodes, page([
+      { id: 'keep', account_id: 'acc-1', locations: [{ folder_id: 'f-keep', role: 'inbox' }] },
+      { id: 'reconcile', account_id: 'acc-1', locations: [{ folder_id: 'f-gone', role: 'inbox' }] },
+    ]))
+    throttler.handleEvent('folder.stats_updated', { folder_id: 'f-gone', reconcile_deleted: 2 })
+    throttler.flush()
+    cached = queryClient.getQueryData(queryKeys.verificationCodes) as typeof cached
+    expect(cached.pages[0].items.map(item => item.id)).toEqual(['keep', 'reconcile'])
+
+    queryClient.setQueryData(queryKeys.verificationCodes, page([
+      { id: 'keep', account_id: 'acc-1', locations: [{ folder_id: 'f-keep', role: 'inbox' }] },
+      { id: 'archived', account_id: 'acc-1', locations: [{ folder_id: 'f-keep', role: 'inbox' }] },
+      { id: 'batch', account_id: 'acc-1', locations: [{ folder_id: 'f-keep', role: 'inbox' }] },
+    ]))
+    throttler.handleEvent('archive.progress', { completed: 1, failed: 1, message_ids: ['batch', 'other'] })
+    throttler.flush()
+    cached = queryClient.getQueryData(queryKeys.verificationCodes) as typeof cached
+    expect(cached.pages[0].items.map(item => item.id)).toEqual(['keep', 'archived', 'batch'])
+
+    throttler.handleEvent('archive.progress', { message_id: 'archived', message_ids: ['archived'], state: 'archive_complete' })
+    throttler.flush()
+    cached = queryClient.getQueryData(queryKeys.verificationCodes) as typeof cached
+    expect(cached.pages[0].items.map(item => item.id)).toEqual(['keep', 'batch'])
+    throttler.cancel()
+    queryClient.clear()
+  })
+
+  it('cancels an in-flight verification query before invalidating on removal', async () => {
+    vi.useFakeTimers()
+    const order: string[] = []
+    const mockQc = {
+      invalidateQueries: vi.fn(async (arg?: { queryKey?: unknown }) => {
+        if (JSON.stringify(arg?.queryKey) === '["mail-core","verification-codes"]') order.push('invalidate')
+      }),
+      cancelQueries: vi.fn(async () => { order.push('cancel') }),
+    } as unknown as typeof queryClient
+    const throttler = createThrottledInvalidator(mockQc, 100)
+    throttler.handleEvent('message.removed', { message_id: 'gone' })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(mockQc.cancelQueries).toHaveBeenCalledWith({ queryKey: ['mail-core', 'verification-codes'] })
+    expect(mockQc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['mail-core', 'verification-codes'] })
+    expect(order).toEqual(['cancel', 'invalidate'])
     vi.useRealTimers()
   })
 

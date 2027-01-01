@@ -1,0 +1,19 @@
+{
+  "tid": "t0282",
+  "attempt": 1,
+  "execution_id": "8d402bfe752b4393ba7b8b282d97f6f8",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0282_verification_background_index",
+  "base_sha": "8dddfcf819c9700e9b3307533d58aec16b935420",
+  "spec_source_sha": "8dddfcf819c9700e9b3307533d58aec16b935420",
+  "tests": "后端回归 `scripts/run-mail-core-tests.sh run -k \"test_verification_codes or test_account_health_state_machine or test_account_update_lock_order or test_sidebar_group_scope or test_sync_delta or test_sync_engine_failure_unit or test_sync_retry_queue or test_t092_orthogonal_folder_lifecycle or test_sync_high_hardening or test_a320_folder_pause_revival\"` 92 passed；前端 `vitest run` 77 文件 773 passed、`tsc -b`、CSS token 与布局契约检查通过；Playwright stub `sidebar_tree.spec.ts`、`message_navigation.spec.ts` 与 `outbox_pagination.spec.ts` 共 24 passed",
+  "blackbox": "真实运行载体 FastAPI + Worker + PostgreSQL + SPA；`python3 scripts/run_full_stack_e2e.py` 17 passed，覆盖未打开目录前 Worker 后台整理完成、验证码目录遮码/揭示/复制与真实剪贴板、深浅色/选中态/相对字号/对比度、原信入口不改剪贴板及侧栏本地目录访问；证据目录 `.scratch/e2e_t0282/`（`full_stack.log`、`api_8cc01a36a44d.log`、`worker_8cc01a36a44d.log`、`stub_e2e.log`、`backend_tests_round3.log`、`frontend_tests.log`、`frontend_css_check.log`）",
+  "review": "Round 3 PASS（review_code.md 零 finding，review_test.md coverage 8/8 TICK-VALID；Round 1 的 2 important + 5 minor、Round 2 的 1 important + 2 minor 均已修闭环；Round 1 minor t0282_code_f0004 遗留 -> t0288，Round 3 minor t0282_test_f0009 遗留 -> t0289）",
+  "review_scope": "c2e7de0988533c4b",
+  "follow_up_tasks": [
+    "t0288",
+    "t0289"
+  ],
+  "findings": []
+}

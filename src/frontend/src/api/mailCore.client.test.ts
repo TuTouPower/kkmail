@@ -204,6 +204,8 @@ describe('mail endpoints', () => {
       body_type: 'empty', parse_error: null, is_archived: true,
       archive_state: 'archive_complete', archive_has_error: false,
       remote_images_allowed: false,
+      remote_images_message_allowed: false,
+      remote_images_sender_allowed: false,
       can_allow_sender: true,
       remote_images: [],
       attachments: [{ id: 'att', name: 'a.pdf', contentType: null, size: null, is_inline: false }],

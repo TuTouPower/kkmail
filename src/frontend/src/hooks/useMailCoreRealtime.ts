@@ -31,17 +31,113 @@ export function extractMessageIds(data: unknown): string[] {
   return []
 }
 export const REALTIME_THROTTLE_MS = 150
+type VerificationLocation = { folder_id?: unknown; role?: unknown }
+type VerificationRecord = { id?: unknown; account_id?: unknown; locations?: VerificationLocation[] }
+type VerificationPage = { items?: VerificationRecord[] }
+type VerificationPages = { pages?: VerificationPage[] }
+const ELIGIBLE_CODE_ROLES = new Set(['inbox', 'archive', 'other', 'junk'])
+function eventObject(data: unknown): Record<string, unknown> {
+  return data && typeof data === 'object' ? data as Record<string, unknown> : {}
+}
+function archiveAdvanced(data: unknown): boolean {
+  const payload = eventObject(data)
+  return payload.state === 'archive_complete' || Number(payload.completed) > 0
+}
+export function shouldInvalidateVerification(eventType: string, data: unknown): boolean {
+  if (eventType === 'message.removed' || eventType === 'message.upserted' ||
+    eventType === 'account.updated' || eventType === 'client.resync_hint') return true
+  if (eventType === 'archive.progress' || eventType === 'archive.completed') {
+    return archiveAdvanced(data)
+  }
+  if (eventType !== 'folder.stats_updated') return false
+  const payload = eventObject(data)
+  return payload.folder_removed === true || Number(payload.reconcile_deleted) > 0
+}
+function filterVerificationCache(qc: typeof queryClient, events: Array<{ type: string; data: unknown }>) {
+  const setter = (qc as unknown as {
+    setQueriesData?: (filters: { queryKey: readonly unknown[] }, updater: (old: unknown) => unknown) => unknown
+  }).setQueriesData
+  if (typeof setter !== 'function') return
+  const removedIds = new Set<string>()
+  const terminalAccounts = new Set<string>()
+  const removedFolders = new Set<string>()
+  for (const event of events) {
+    const payload = eventObject(event.data)
+    if (event.type === 'message.removed') {
+      for (const id of extractMessageIds(event.data)) removedIds.add(id)
+    } else if (event.type === 'archive.progress' || event.type === 'archive.completed') {
+      if (payload.state !== 'archive_complete') continue
+      for (const id of extractMessageIds(event.data)) removedIds.add(id)
+    } else if (event.type === 'account.updated') {
+      const accountId = typeof payload.account_id === 'string' ? payload.account_id : ''
+      if (accountId && (payload.deleted === true || payload.sync_enabled === false)) {
+        terminalAccounts.add(accountId)
+      }
+    } else if (event.type === 'folder.stats_updated') {
+      const folderId = typeof payload.folder_id === 'string' ? payload.folder_id : ''
+      if (folderId && payload.folder_removed === true) {
+        removedFolders.add(folderId)
+      }
+    }
+  }
+  if (!removedIds.size && !terminalAccounts.size && !removedFolders.size) return
+  setter.call(qc, { queryKey: queryKeys.verificationCodes }, (old: unknown) => {
+    const data = old as VerificationPages | undefined
+    if (!data || !Array.isArray(data.pages)) return old
+    let changed = false
+    const pages = data.pages.map(page => {
+      if (!Array.isArray(page?.items)) return page
+      let pageChanged = false
+      const items: VerificationRecord[] = []
+      for (const record of page.items) {
+        if (!record || typeof record !== 'object') { items.push(record); continue }
+        if (removedIds.has(String(record.id ?? ''))) { pageChanged = true; continue }
+        if (terminalAccounts.has(String(record.account_id ?? ''))) { pageChanged = true; continue }
+        if (removedFolders.size > 0 && Array.isArray(record.locations)) {
+          const remaining = record.locations.filter(location => !removedFolders.has(String(location.folder_id ?? '')))
+          if (remaining.length !== record.locations.length) {
+            const stillEligible = remaining.some(location => location.role === undefined ||
+              ELIGIBLE_CODE_ROLES.has(String(location.role)))
+            if (!stillEligible) { pageChanged = true; continue }
+            pageChanged = true
+            items.push({ ...record, locations: remaining })
+            continue
+          }
+        }
+        items.push(record)
+      }
+      if (items.length !== page.items.length) pageChanged = true
+      if (!pageChanged) return page
+      changed = true
+      return { ...page, items }
+    })
+    return changed ? { ...data, pages } : old
+  })
+}
 export function createThrottledInvalidator(qc: typeof queryClient, delayMs = REALTIME_THROTTLE_MS) {
   let timer: ReturnType<typeof setTimeout> | null = null
   let invalidateMailLists = false
   let invalidateMailStats = false
   let invalidateAccounts = false
   let invalidateAllDetails = false
+  let verificationEvents: Array<{ type: string; data: unknown }> = []
   const detailIdsToInvalidate = new Set<string>()
   function flush() {
     if (timer !== null) {
       clearTimeout(timer)
       timer = null
+    }
+    if (verificationEvents.length > 0) {
+      const events = verificationEvents
+      verificationEvents = []
+      filterVerificationCache(qc, events)
+      const key = queryKeys.verificationCodes
+      const cancel = (qc as Partial<typeof queryClient>).cancelQueries
+      if (typeof cancel === 'function') {
+        void cancel.call(qc, { queryKey: key }).then(() => qc.invalidateQueries({ queryKey: key }))
+      } else {
+        void qc.invalidateQueries({ queryKey: key })
+      }
     }
     if (invalidateAccounts) {
       invalidateAccounts = false
@@ -82,6 +178,9 @@ export function createThrottledInvalidator(qc: typeof queryClient, delayMs = REA
   }
   function handleEvent(type: string, data: unknown) {
     let scheduled = false
+    if (shouldInvalidateVerification(type, data)) {
+      verificationEvents.push({ type, data })
+    }
     if (type === 'client.resync_hint') {
       invalidateAccounts = true
       invalidateMailLists = true
@@ -135,6 +234,7 @@ export function createThrottledInvalidator(qc: typeof queryClient, delayMs = REA
     invalidateMailStats = false
     invalidateAccounts = false
     invalidateAllDetails = false
+    verificationEvents = []
   }
   function handleRecovery() {
     handleEvent('client.resync_hint', null)

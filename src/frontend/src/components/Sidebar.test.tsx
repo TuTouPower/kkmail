@@ -1490,4 +1490,57 @@ describe('<Sidebar />', () => {
     expect(nonSelectableRoleRow?.disabled).toBe(true)
     expect(nonSelectableRoleRow?.querySelector('.unread-badge-unknown')).toBeNull()
   })
+
+  it('keeps both local folders under all accounts with aligned rows, distinct icons and exclusive selection', async () => {
+    const calls = mockApi()
+    const { container } = await render(<Sidebar />)
+    await waitFor(() => expect(container.querySelector('[data-ui="SB12"]')).not.toBeNull())
+    const section = container.querySelector('[data-ui="SB12"]')!.closest('.tree-section')!
+    const outbox = section.querySelector('[data-ui="SB25"]') as HTMLButtonElement
+    const codes = section.querySelector('[data-ui="SB26"]') as HTMLButtonElement
+    expect(outbox?.textContent).toContain('本地发件箱')
+    expect(codes?.textContent).toContain('验证码')
+    expect(container.querySelector('.settings-button')).toBeNull()
+    expect(section.querySelectorAll('[data-ui="SB25"]')).toHaveLength(1)
+    expect(section.querySelectorAll('[data-ui="SB26"]')).toHaveLength(1)
+
+    const outboxHeading = outbox.closest('.tree-category-heading')!
+    const codesHeading = codes.closest('.tree-category-heading')!
+    expect(outboxHeading.querySelector('button.tree-disclosure')).toBeNull()
+    expect(outboxHeading.querySelector('.tree-disclosure-slot')).not.toBeNull()
+    expect(codesHeading.querySelector('button.tree-disclosure')).toBeNull()
+    expect(codesHeading.querySelector('.tree-disclosure-slot')).not.toBeNull()
+
+    const iconClass = (root: Element) => root.querySelector('svg')?.getAttribute('class') || ''
+    const allCategoryIcons = [...section.querySelectorAll('[data-ui="SB13"], [data-ui="SB12"]')].map(iconClass)
+    const outboxIcon = iconClass(outbox)
+    const codesIcon = iconClass(codes)
+    expect(outboxIcon).toContain('lucide-upload')
+    expect(codesIcon).toContain('lucide-keyboard')
+    expect(outboxIcon).not.toBe(codesIcon)
+    expect(allCategoryIcons.every(name => name !== outboxIcon && name !== codesIcon)).toBe(true)
+    await waitFor(() => expect(container.querySelector('.tree-groups-section')?.textContent).toContain('税务归档'))
+    expect(container.querySelector('.tree-groups-section [data-ui="SB25"], .tree-groups-section [data-ui="SB26"]')).toBeNull()
+
+    await click(outbox)
+    expect(useMailStore.getState().outboxOpen).toBe(true)
+    expect(useMailStore.getState().codesOpen).toBe(false)
+    expect(outboxHeading.classList.contains('active')).toBe(true)
+    expect(section.querySelectorAll('.tree-category-heading.active')).toHaveLength(1)
+
+    await click(codes)
+    expect(codesHeading.classList.contains('active')).toBe(true)
+    expect(outboxHeading.classList.contains('active')).toBe(false)
+    expect(section.querySelectorAll('.tree-category-heading.active')).toHaveLength(1)
+
+    await click(section.querySelector('[data-ui="SB13"][aria-label="所有收件箱"]'))
+    expect(useMailStore.getState().codesOpen).toBe(false)
+    expect(useMailStore.getState().outboxOpen).toBe(false)
+    expect(section.querySelectorAll('.tree-category-heading.active')).toHaveLength(1)
+
+    await click(container.querySelector('[data-ui="SB12"]'))
+    expect(section.querySelector('[data-ui="SB25"]')).toBeNull()
+    expect(section.querySelector('[data-ui="SB26"]')).toBeNull()
+    expect(calls.some(call => call.method !== 'GET')).toBe(false)
+  })
 })

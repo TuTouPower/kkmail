@@ -595,8 +595,16 @@ export async function setupStubApi(page: Page, options: SetupStubApiOptions = {}
     // 6. Search
     if (path === '/api/mail/search') {
       const q = url.searchParams.get('q') || ''
-      const filtered = messages.filter((m) => m.subject.includes(q) || m.body_preview.includes(q))
-      const items = filtered.map((m) => ({
+      const lower = q.toLowerCase()
+      const filtered = messages.filter((m) =>
+        m.subject.toLowerCase().includes(lower) ||
+        m.body_preview.toLowerCase().includes(lower) ||
+        m.from.toLowerCase().includes(lower),
+      )
+      const offset = Number(url.searchParams.get('offset') || 0)
+      const limit = Number(url.searchParams.get('limit') || 50)
+      const page = filtered.slice(offset, offset + limit)
+      const items = page.map((m) => ({
         id: m.id,
         subject: m.subject,
         from_address: m.from,
@@ -610,10 +618,36 @@ export async function setupStubApi(page: Page, options: SetupStubApiOptions = {}
         account_id: m.accountId,
         account_email: currentAccounts.find((account) => account.id === m.accountId)?.email ?? null,
       }))
+      const contexts = Object.fromEntries(
+        page.map((m) => [
+          m.id,
+          m.subject.toLowerCase().includes(lower)
+            ? `主题 · ${m.subject}`
+            : m.from.toLowerCase().includes(lower)
+              ? `发件人 · ${m.from}`
+              : `正文 · ${m.body_preview}`,
+        ]),
+      )
       return route.fulfill({
         status: 200,
-        json: { query: q, items, total: filtered.length, offset: 0, next_offset: null },
+        json: {
+          query: q,
+          items,
+          contexts,
+          total: filtered.length,
+          offset,
+          next_offset: offset + page.length < filtered.length ? offset + page.length : null,
+          next_cursor: null,
+          unread_total: page.filter((m) => !m.is_read).length,
+        },
       })
+    }
+
+    // 6.1 Conversation history
+    if (path.startsWith('/api/outgoing/original/') && method === 'GET') {
+      if (url.searchParams.get('action') === 'conversation') {
+        return route.fulfill({ status: 200, json: [] })
+      }
     }
 
     // 7. Message detail
@@ -624,16 +658,24 @@ export async function setupStubApi(page: Page, options: SetupStubApiOptions = {}
       if (!hit) {
         return route.fulfill({ status: 404, json: { detail: '邮件未找到' } })
       }
+      const messageAllowed = allowedMessageIds.has(hit.id)
+      const senderAllowed = allowedSendersList.some((s) => s.from_address === hit.from.trim().toLowerCase())
+      const allowed = messageAllowed || senderAllowed
+      const toAddress = hit.to || 'user@example.com'
       return route.fulfill({
         status: 200,
         json: {
           id: hit.id,
           subject: hit.subject,
+          from: `${hit.from.split('@')[0]} <${hit.from}>`,
           from_address: hit.from,
           from_name: hit.from.split('@')[0],
-          to_addresses: [{ address: hit.to || 'user@example.com' }],
+          to: toAddress,
+          to_addresses: [{ name: null, address: toAddress, text: null }],
+          cc: '',
           cc_addresses: [],
           sort_time: hit.date,
+          date: hit.date,
           is_read: hit.is_read,
           is_flagged: hit.is_flagged,
           has_attachments: hit.has_attachments,
@@ -642,13 +684,10 @@ export async function setupStubApi(page: Page, options: SetupStubApiOptions = {}
           body_html: hit.body_html,
           body_type: 'html',
           parse_error: hit.parse_error ?? null,
-          remote_images_allowed:
-            allowedMessageIds.has(hit.id) ||
-            allowedSendersList.some((s) => s.from_address === hit.from.trim().toLowerCase()),
-          remote_images: (
-            allowedMessageIds.has(hit.id) ||
-            allowedSendersList.some((s) => s.from_address === hit.from.trim().toLowerCase())
-          )
+          remote_images_allowed: allowed,
+          remote_images_message_allowed: messageAllowed,
+          remote_images_sender_allowed: senderAllowed,
+          remote_images: allowed
             ? (hit.id === 'msg-00000000-0000-0000-0000-000000000006'
                 ? [
                     'https://tracker.test/unquoted.png',

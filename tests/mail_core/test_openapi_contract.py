@@ -53,6 +53,15 @@ def test_export_openapi_check_cli_passes():
     assert proc.returncode == 0, proc.stderr or proc.stdout
 
 
+def test_storage_overview_contract_excludes_disk_usage():
+    schema = json.loads(OPENAPI_PATH.read_text(encoding="utf-8"))
+    components = schema["components"]["schemas"]
+    props = components["StorageOverview"]["properties"]
+    assert set(props) == {"logical", "unique", "saved", "drafts", "outbox", "accounts"}
+    assert "disk" not in props
+    assert "DiskUsage" not in components
+
+
 def test_openapi_documents_core_mail_and_account_routes():
     schema = json.loads(OPENAPI_PATH.read_text(encoding="utf-8"))
     paths = schema["paths"]

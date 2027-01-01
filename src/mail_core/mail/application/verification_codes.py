@@ -94,25 +94,69 @@ def confirmed_alias(session, account_id, recipients):
     return address if address.lower() != primary.lower() else None
 
 
-def _index_batch(session, batch):
-    pending = select(Message.id).where(Message.has_code.is_(None)).order_by(Message.id)
-    ids = list(session.scalars(pending.limit(batch).with_for_update(skip_locked=True)))
-    if ids:
-        hints = for_ids(session, ids)
-        for present in (True, False):
-            group = [uid for uid, hint in hints.items() if bool(hint.codes) == present]
-            if group:
-                session.execute(update(Message).where(Message.id.in_(group)).values(has_code=present))
-    return session.scalar(pending.limit(1)) is not None
-
-
-def code_page(session, limit, cursor, batch=200):
-    position = decode_cursor(cursor) if cursor else None
-    indexing = _index_batch(session, batch)
-    eligible = select(MessageLocation.id).join(Folder, Folder.id == MessageLocation.folder_id).where(
-        MessageLocation.message_id == Message.id, Folder.account_id == Message.account_id,
-        Folder.role.in_(["inbox", "archive", "other", "junk"]), active_folder_clause(),
+def eligible_location_clause():
+    return select(MessageLocation.id).join(Folder, Folder.id == MessageLocation.folder_id).where(
+        MessageLocation.message_id == Message.id,
+        Folder.account_id == Message.account_id,
+        Folder.role.in_(["inbox", "archive", "other", "junk"]),
+        active_folder_clause(),
     ).exists()
+
+
+def _pending_where():
+    return (
+        Message.has_code.is_(None),
+        Message.account_id.in_(select(Account.id).where(Account.sync_enabled.is_(True))),
+        eligible_location_clause(),
+    )
+
+
+def _pending_query():
+    return select(Message.id).where(*_pending_where()).order_by(
+        Message.code_dirty.desc(),
+        Message.sort_time.desc().nulls_last(),
+        Message.id.desc(),
+    )
+
+
+def index_pending(session, batch=200):
+    ids = list(
+        session.scalars(_pending_query().limit(batch).with_for_update(skip_locked=True))
+    )
+    if not ids:
+        return 0
+    hints = for_ids(session, ids)
+    for present in (True, False):
+        group = [uid for uid, hint in hints.items() if bool(hint.codes) == present]
+        if group:
+            session.execute(
+                update(Message)
+                .where(Message.id.in_(group))
+                .values(has_code=present, code_dirty=False)
+            )
+    return len(ids)
+
+
+def has_pending(session):
+    pending = select(Message.id).where(*_pending_where())
+    return bool(session.scalar(select(pending.exists())))
+
+
+def run_index_batch(session_factory, batch=200):
+    with session_factory() as session:
+        try:
+            processed = index_pending(session, batch=batch)
+            session.commit()
+            return processed
+        except Exception:
+            session.rollback()
+            raise
+
+
+def code_page(session, limit, cursor):
+    position = decode_cursor(cursor) if cursor else None
+    indexing = has_pending(session)
+    eligible = eligible_location_clause()
     query = _sources().join(Account, Account.id == Message.account_id).add_columns(Account.id, Account.email).where(
         Message.has_code.is_(True), Account.sync_enabled.is_(True), eligible
     )

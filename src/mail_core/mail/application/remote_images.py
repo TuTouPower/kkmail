@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -60,25 +61,44 @@ def normalize_sender_email(address: str | None) -> str:
     return lower
 
 
-def is_remote_images_allowed(
+@dataclass(frozen=True)
+class RemoteImageAuthorization:
+    message_allowed: bool
+    sender_allowed: bool
+
+    @property
+    def allowed(self) -> bool:
+        return self.message_allowed or self.sender_allowed
+
+
+def remote_image_authorization(
     session: Session, message_id: uuid.UUID, from_address: str | None
-) -> bool:
+) -> RemoteImageAuthorization:
     msg = session.get(Message, message_id)
-    if msg is not None and msg.remote_images_allowed:
-        return True
+    message_allowed = bool(msg is not None and msg.remote_images_allowed)
+    sender_allowed = False
     if from_address:
         try:
             norm_addr = normalize_sender_email(from_address)
-            sender_allowed = session.scalar(
-                select(SenderRemoteImageAllow.id).where(
-                    SenderRemoteImageAllow.from_address == norm_addr
+            sender_allowed = (
+                session.scalar(
+                    select(SenderRemoteImageAllow.id).where(
+                        SenderRemoteImageAllow.from_address == norm_addr
+                    )
                 )
+                is not None
             )
-            if sender_allowed is not None:
-                return True
         except InvalidSenderEmailError:
             pass
-    return False
+    return RemoteImageAuthorization(
+        message_allowed=message_allowed, sender_allowed=sender_allowed
+    )
+
+
+def is_remote_images_allowed(
+    session: Session, message_id: uuid.UUID, from_address: str | None
+) -> bool:
+    return remote_image_authorization(session, message_id, from_address).allowed
 
 
 def allow_message_remote_images(session: Session, message_id: uuid.UUID) -> bool:

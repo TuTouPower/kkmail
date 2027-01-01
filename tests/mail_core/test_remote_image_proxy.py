@@ -468,6 +468,60 @@ def test_remote_image_proxy_sender_allowlist_and_revocation(monkeypatch: pytest.
     assert revoked_resp.status_code == 403
 
 
+@_db_required
+def test_remote_image_proxy_revocation_keeps_message_allow_and_blocks_old_links(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MAIL_CORE_SECRET_KEY", "test-secret-key-for-proxy-t0284-revoke")
+    client = TestClient(app)
+    sender_email = "mixed@marketing.test"
+    Session = get_session_factory()
+    with Session() as session:
+        acc = Account(
+            id=uuid.uuid4(),
+            email=f"mixed-{uuid.uuid4().hex[:8]}@test.local",
+            provider="stub",
+            credential_ref="cred_ref",
+        )
+        session.add(acc)
+        session.flush()
+        msg1 = Message(
+            id=uuid.uuid4(), account_id=acc.id, remote_id="mixed-1",
+            from_address=sender_email, to_addresses=["owner@test.local"],
+            subject="Mixed 1", snippet="...",
+        )
+        msg2 = Message(
+            id=uuid.uuid4(), account_id=acc.id, remote_id="mixed-2",
+            from_address=sender_email, to_addresses=["owner@test.local"],
+            subject="Mixed 2", snippet="...",
+        )
+        session.add_all([msg1, msg2])
+        session.flush()
+        allow_message_remote_images(session, msg1.id)
+        sender_allow = allow_sender_remote_images(session, sender_email)
+        sender_allow_id = sender_allow.id
+        session.commit()
+        msg1_id, msg2_id = msg1.id, msg2.id
+
+    img_url = "https://images.example.com/mixed.png"
+    token1 = sign_remote_image_proxy_token(msg1_id, img_url)
+    token2 = sign_remote_image_proxy_token(msg2_id, img_url)
+
+    def mock_fetch(url: str, transport: Any = None) -> tuple[str, Iterator[bytes]]:
+        return "image/png", iter([PNG_BYTES])
+
+    monkeypatch.setattr("mail_core.api.mail.fetch_safe_remote_image", mock_fetch)
+    assert client.get(f"/api/mail/messages/{msg1_id}/remote-images?url={img_url}&token={token1}").status_code == 200
+    assert client.get(f"/api/mail/messages/{msg2_id}/remote-images?url={img_url}&token={token2}").status_code == 200
+
+    with Session() as session:
+        assert remove_allowed_sender(session, sender_allow_id)
+        session.commit()
+
+    # Old links are rechecked against live authorization: msg1 keeps its message-level allow, msg2 blocks.
+    assert client.get(f"/api/mail/messages/{msg1_id}/remote-images?url={img_url}&token={token1}").status_code == 200
+    blocked = client.get(f"/api/mail/messages/{msg2_id}/remote-images?url={img_url}&token={token2}")
+    assert blocked.status_code == 403
+
+
 def test_svg_response_is_rejected_with_415_semantics(monkeypatch: pytest.MonkeyPatch) -> None:
     class _SvgHandler(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802

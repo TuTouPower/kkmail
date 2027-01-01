@@ -11,10 +11,12 @@ import {
   Folder as FolderIcon,
   FolderPlus,
   Inbox,
+  Keyboard,
   MailOpen,
   Plus,
   Search,
   Settings,
+  Upload,
   X,
 } from 'lucide-react'
 import { motion } from 'motion/react'
@@ -939,9 +941,6 @@ function Sidebar() {
       tabIndex={drawerOpen ? -1 : undefined}
     >
       <div className="sidebar-scroll tree-sidebar-scroll">
-        <button className="settings-button" aria-pressed={outboxOpen} onClick={useMailStore.getState().openOutbox}>
-          <Inbox size={16} />本地发件箱
-        </button>
         <SenderPicker />
         {actionError && (
           <div className="tree-action-error" role="alert">
@@ -974,10 +973,38 @@ function Sidebar() {
               <span className="tree-label">所有账号</span>
             </button>
           </div>
-          {sidebarSections.allAccounts && <div className={'tree-category-heading' + (codesOpen ? ' active' : '')} style={{ paddingLeft:24 }}>
-            <button className="tree-nav-row tree-category-row" aria-pressed={codesOpen}
-              onClick={useMailStore.getState().openCodes}><MailOpen size={16}/><span className="tree-label">验证码</span></button>
-          </div>}
+          {sidebarSections.allAccounts && (
+            <>
+              <div className={'tree-category-heading' + (outboxOpen ? ' active' : '')} style={{ paddingLeft: 24 }}>
+                <span className="tree-disclosure-slot" aria-hidden="true" />
+                <button
+                  data-ui="SB25"
+                  type="button"
+                  className="tree-nav-row tree-category-row"
+                  aria-label="本地发件箱"
+                  aria-pressed={outboxOpen}
+                  onClick={useMailStore.getState().openOutbox}
+                >
+                  <Upload size={16} aria-hidden="true" />
+                  <span className="tree-label">本地发件箱</span>
+                </button>
+              </div>
+              <div className={'tree-category-heading' + (codesOpen ? ' active' : '')} style={{ paddingLeft: 24 }}>
+                <span className="tree-disclosure-slot" aria-hidden="true" />
+                <button
+                  data-ui="SB26"
+                  type="button"
+                  className="tree-nav-row tree-category-row"
+                  aria-label="验证码"
+                  aria-pressed={codesOpen}
+                  onClick={useMailStore.getState().openCodes}
+                >
+                  <Keyboard size={16} aria-hidden="true" />
+                  <span className="tree-label">验证码</span>
+                </button>
+              </div>
+            </>
+          )}
           {sidebarSections.allAccounts &&
             (IS_TEST_ENV ? (
               <div>{CATEGORY_ITEMS.map(({ category, label, icon: Icon }) => renderCategory(category, label, Icon, { type: 'all' }))}</div>

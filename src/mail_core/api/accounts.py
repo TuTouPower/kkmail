@@ -12,7 +12,6 @@ from pydantic import BaseModel, Field, field_validator, field_serializer
 from mail_core.accounts import StaleSidebarLayoutError
 from mail_core.api.deps import require_auth
 from mail_core.db.session import get_session_factory
-from mail_core.blobs.archive import blob_root
 from mail_core.blobs.storage_overview import StorageOverview, overview
 from mail_core.security.auth import AuthPrincipal
 from mail_core.security.redact import safe_error
@@ -495,7 +494,7 @@ def api_delete_group(group_id: UUID) -> Response:
 def api_storage_overview(response: Response):
     response.headers["Cache-Control"] = "no-store"
     with get_session_factory()() as session:
-        return overview(session, blob_root())
+        return overview(session)
 
 
 @router.get("/api/settings", response_model=SettingsOut)

@@ -731,29 +731,6 @@
         "title": "ConversationEntry",
         "type": "object"
       },
-      "DiskUsage": {
-        "properties": {
-          "free": {
-            "title": "Free",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          },
-          "used": {
-            "title": "Used",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "total",
-          "used",
-          "free"
-        ],
-        "title": "DiskUsage",
-        "type": "object"
-      },
       "Draft": {
         "properties": {
           "bcc": {
@@ -1551,6 +1528,16 @@
           "remote_images_allowed": {
             "default": false,
             "title": "Remote Images Allowed",
+            "type": "boolean"
+          },
+          "remote_images_message_allowed": {
+            "default": false,
+            "title": "Remote Images Message Allowed",
+            "type": "boolean"
+          },
+          "remote_images_sender_allowed": {
+            "default": false,
+            "title": "Remote Images Sender Allowed",
             "type": "boolean"
           },
           "snippet": {
@@ -3339,16 +3326,6 @@
             "title": "Accounts",
             "type": "array"
           },
-          "disk": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DiskUsage"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "drafts": {
             "title": "Drafts",
             "type": "integer"
@@ -3371,7 +3348,6 @@
           }
         },
         "required": [
-          "disk",
           "logical",
           "unique",
           "saved",
@@ -6088,16 +6064,6 @@
               "minLength": 1,
               "title": "Q",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "exact_sender",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Exact Sender",
-              "type": "boolean"
             }
           },
           {

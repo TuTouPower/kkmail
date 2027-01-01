@@ -58,6 +58,10 @@ export function useReaderTranslation({
     () => (displayBody && html ? prepareMailHtml(displayBody, detail?.attachments, detail?.remote_images, detail?.color_scheme_hint) : null),
     [displayBody, html, detail?.attachments, detail?.remote_images, detail?.color_scheme_hint],
   )
+  const hasRemoteImageContent = useMemo(
+    () => Boolean(body && html && prepareMailHtml(body, detail?.attachments, undefined, detail?.color_scheme_hint).hasRemoteImages),
+    [body, html, detail?.attachments, detail?.color_scheme_hint],
+  )
   // oxlint-disable react/set-state-in-effect -- clear request state from the previously selected message.
   useEffect(() => {
     translationGenerationRef.current += 1
@@ -170,5 +174,5 @@ export function useReaderTranslation({
       }))
     }
   }
-  return { currentTranslation, translationStatus, showingTranslation, displayBody, preparedMailHtml, showOriginal, setShowOriginal, handleTranslate }
+  return { currentTranslation, translationStatus, showingTranslation, displayBody, preparedMailHtml, hasRemoteImageContent, showOriginal, setShowOriginal, handleTranslate }
 }

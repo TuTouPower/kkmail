@@ -68,6 +68,27 @@ with imaplib.IMAP4('127.0.0.1', int(port), timeout=10) as mailbox:
         message.add_attachment(b'<script>bad()</script>', maintype='application', subtype='pdf', filename='fake.pdf')
         message.add_attachment(base64.b64decode(pdf), maintype='application', subtype='pdf', filename='sample.pdf')
         assert mailbox.append('INBOX', None, None, message.as_bytes())[0] == 'OK'
+    fixtures = [
+        ('Fixture conversation root', today - timedelta(minutes=35), '<fixture-conv-root@kkmail.test>', None, 'First message in fixture conversation.'),
+        ('Fixture conversation reply', today - timedelta(minutes=30), '<fixture-conv-reply@kkmail.test>', '<fixture-conv-root@kkmail.test>', 'Reply in fixture conversation.'),
+        ('Fixture conversation second root', today - timedelta(minutes=45), '<fixture-conv-second-root@kkmail.test>', None, 'First message in second conversation.'),
+        ('Fixture conversation second reply', today - timedelta(minutes=40), '<fixture-conv-second-reply@kkmail.test>', '<fixture-conv-second-root@kkmail.test>', 'Reply in second conversation.'),
+        ('Fixture conversation independent', today - timedelta(minutes=25), '<fixture-conv-independent@kkmail.test>', None, 'Independent notice from same sender.'),
+    ]
+    for fixture_subject, sent_at, message_id, parent_id, body in fixtures:
+        if mailbox.search(None, 'SUBJECT', '"' + fixture_subject + '"')[1][0]:
+            continue
+        message = EmailMessage(policy=SMTP)
+        message['Subject'] = fixture_subject
+        message['From'] = user
+        message['To'] = user
+        message['Date'] = format_datetime(sent_at)
+        message['Message-ID'] = message_id
+        if parent_id:
+            message['In-Reply-To'] = parent_id
+            message['References'] = parent_id
+        message.set_content(body)
+        assert mailbox.append('INBOX', None, None, message.as_bytes())[0] == 'OK'
 `], { input: JSON.stringify([IMAP_PORT, IMAP_USER, IMAP_PASS, pdf.toString("base64")]) })
 })
 
@@ -774,9 +795,48 @@ test('默认会话切换、取消回复与引用原信保存待发送', async ({
   await page.goto('/')
   await page.locator('#login-password').fill(E2E_PASSWORD)
   await page.locator('button[type="submit"]').click()
-  await page.locator('.message-row').first().click()
-  await page.getByRole('button', { name: '单封模式' }).click()
-  await page.getByRole('button', { name: '查看会话', exact: true }).click()
+  const row = (subject: string) => page.locator('.message-row').filter({ hasText: subject }).first()
+  await expect(row('Fixture conversation reply')).toBeVisible({ timeout: 15000 })
+  await row('Fixture conversation reply').click()
+  const reader = page.locator('.reader-pane')
+  await expect(reader.locator('.detail-subject')).toHaveText('Fixture conversation reply', { timeout: 15000 })
+  await expect(reader.locator('.email-body-text')).toContainText('Reply in fixture conversation.')
+  const history = reader.locator('[aria-label="邮件会话"]')
+  await expect(history).toBeVisible()
+  await expect(history.locator('details')).toHaveCount(1)
+  await expect(history).toContainText('First message in fixture conversation.')
+  await expect(history).not.toContainText('Reply in fixture conversation.')
+  await expect(reader.getByRole('button', { name: '单封模式' })).toHaveAttribute('aria-pressed', 'true')
+  const selectedUrl = page.url()
+
+  // Actions still target the selected mail and keep the selection stable.
+  await reader.locator('[aria-label="标记邮件"]').click()
+  await expect(reader.locator('[aria-label="取消标记"]')).toBeVisible()
+  await reader.locator('[aria-label="取消标记"]').click()
+  await expect(reader.locator('[aria-label="标记邮件"]')).toBeVisible()
+  expect(page.url()).toBe(selectedUrl)
+
+  await reader.getByRole('button', { name: '单封模式' }).click()
+  await expect(history).toHaveCount(0)
+  await expect(reader.getByRole('button', { name: '查看会话', exact: true })).toBeVisible()
+
+  // An independent notification from the same sender has no conversation toggle.
+  await row('Fixture conversation independent').click()
+  await expect(reader.locator('.detail-subject')).toHaveText('Fixture conversation independent', { timeout: 15000 })
+  await expect(reader.locator('.email-body-text')).toContainText('Independent notice from same sender.')
+  await expect(reader.locator('[aria-label="单封模式"], [aria-label="查看会话"]')).toHaveCount(0)
+  await expect(reader.locator('[aria-label="邮件会话"]')).toHaveCount(0)
+
+  // A second conversation restores conversation viewing from single mode.
+  await row('Fixture conversation second reply').click()
+  await expect(reader.locator('.detail-subject')).toHaveText('Fixture conversation second reply', { timeout: 15000 })
+  await expect(reader.locator('[aria-label="查看会话"]')).toBeVisible()
+  await expect(reader.locator('[aria-label="邮件会话"]')).toHaveCount(0)
+  await reader.getByRole('button', { name: '查看会话', exact: true }).click()
+  await expect(reader.locator('[aria-label="邮件会话"]')).toContainText('First message in second conversation.')
+  await expect(reader.locator('[aria-label="邮件会话"] details')).toHaveCount(1)
+  await expect(reader.locator('[aria-label="单封模式"]')).toHaveAttribute('aria-pressed', 'true')
+
   const reply = page.getByRole('button', { name: '回复', exact: true })
   await reply.click()
   await expect(page.getByRole('menuitem',{name:'回复全部'})).toBeVisible()
@@ -786,12 +846,12 @@ test('默认会话切换、取消回复与引用原信保存待发送', async ({
   await page.getByRole('menuitem',{name:'回复',exact:true}).click()
   const dialog = page.getByRole('dialog', { name: '写信' })
   await expect(dialog.getByLabel('主题')).toHaveValue(/^Re:/i)
-  await expect(dialog.getByLabel('邮件内容')).toHaveValue(/写道/)
+  await expect(dialog.getByLabel('邮件内容')).toHaveValue(/Reply in second conversation\./)
   await expect(dialog.getByRole('status')).toContainText('草稿已保存')
   await dialog.getByRole('button', { name: '保存并关闭' }).click()
 })
 
-test('搜索清理只删除专用记录，保留高亮、快筛返回和已加载选择', async ({ page }) => {
+test('搜索清理只删除专用记录，保留高亮、完整发件地址命中与原信打开', async ({ page }) => {
   await page.addInitScript(()=>{
     if (localStorage.getItem('keep-test')) return
     localStorage.setItem('keep-test','unchanged')
@@ -801,6 +861,7 @@ test('搜索清理只删除专用记录，保留高亮、快筛返回和已加�
   await page.locator('#login-password').fill(E2E_PASSWORD)
   await page.locator('button[type="submit"]').click()
   const row = page.locator('.message-row').first()
+  await expect(row).toBeVisible({ timeout: 15000 })
   const text = (await row.locator('.subject').innerText()).trim()
   const input = page.getByLabel('搜索邮件', {exact:true})
   await input.fill(text)
@@ -809,11 +870,23 @@ test('搜索清理只删除专用记录，保留高亮、快筛返回和已加�
   await expect(page.getByText('近期验证码')).toHaveCount(0)
   expect(await page.evaluate(()=>[localStorage.getItem('mail-search-tools'),localStorage.getItem('keep-test')])).toEqual([null,'unchanged'])
   await row.click()
-  await page.getByRole('button', {name:'发件人菜单'}).click()
-  await page.getByRole('menuitem', {name:'查看该地址的来信'}).click()
-  await expect(row).toBeVisible()
-  await page.getByRole('button', {name:'返回之前的列表'}).click()
-  await expect(input).toHaveValue(text)
+  await expect(page.locator('.reader-pane .detail-subject')).toBeVisible({ timeout: 15000 })
+  await expect(page.getByRole('button', {name:'发件人菜单'})).toHaveCount(0)
+  await expect(page.getByText('查看该地址的来信')).toHaveCount(0)
+  await expect(page.getByRole('button', {name:'返回之前的列表'})).toHaveCount(0)
+
+  // Full sender address search keeps match context and supports opening the original.
+  await input.fill('alice@kkmail.test')
+  const searchRow = page.locator('.message-row').filter({ hasText: 'Fixture conversation reply' }).first()
+  await expect(searchRow).toBeVisible({ timeout: 15000 })
+  await expect(page.locator('.message-row .preview').first()).toContainText('发件人 · alice@kkmail.test')
+  await expect(page.locator('.message-row .preview mark').first()).toHaveText('alice@kkmail.test')
+  await searchRow.click()
+  await expect(page.locator('.reader-pane .detail-subject')).toHaveText('Fixture conversation reply', { timeout: 15000 })
+  await expect(page).toHaveURL(/#message=[a-f0-9-]{36}$/)
+
+  await input.fill('')
+  await expect(page.locator('.message-row').first()).toBeVisible({ timeout: 15000 })
   await page.getByRole('button',{name:'全选',exact:true}).click()
   await expect(page.getByRole('toolbar',{name:'多选操作'})).toBeVisible()
   await page.getByRole('button',{name:'取消',exact:true}).click()
@@ -825,20 +898,45 @@ test('本地验证码目录在桌面和手机打开原信，刷新恢复遮码',
   await page.goto('/')
   await page.locator('#login-password').fill(E2E_PASSWORD)
   await page.locator('button[type="submit"]').click()
+  await expect.poll(async () => {
+    const res = await page.request.get('/api/mail/verification-codes?limit=50')
+    const body = await res.json() as { indexing?: boolean; items?: Array<{ verification?: { codes?: string[] } }> }
+    return body.indexing === false && (body.items || []).some(item => item.verification?.codes?.includes('001234'))
+  }, { timeout: 20000 }).toBe(true)
   const row = page.locator('.message-row').filter({hasText:'Fixture verification code'}).first()
   await expect(row.getByRole('button',{name:'复制验证码 1'})).toHaveText('复制码')
+  const localFolders = page.locator('.tree-section').filter({ has: page.locator('[data-ui="SB12"]') })
+  await expect(localFolders.locator('[data-ui="SB25"]')).toContainText('本地发件箱')
+  await expect(localFolders.locator('[data-ui="SB26"]')).toContainText('验证码')
   const entry = page.getByRole('button',{name:'验证码',exact:true})
   await entry.click()
   const pane = page.getByRole('region',{name:'验证码列表'})
   const first = pane.locator('article').first()
   await expect(first.getByText(/预计过期|已过期/)).toBeVisible()
+  await expect(first.locator('.code-digits')).toHaveCount(0)
+  await expect(first.getByRole('button',{name:'复制验证码 1'})).toHaveText('复制码')
   await first.getByRole('button',{name:'复制验证码 1'}).click()
   await expect(first.getByText('已复制')).toBeVisible()
   expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('001234')
   await pane.getByRole('checkbox').uncheck()
-  await expect(first.getByRole('button',{name:'复制验证码 1'})).toHaveText('001234')
+  const digits = first.locator('.code-digits')
+  await expect(digits).toHaveText('001234')
+  await expect(first.getByRole('button',{name:'复制验证码 1'})).toBeVisible()
+  const style = await digits.evaluate(node => {
+    const computed = getComputedStyle(node)
+    return { size: parseFloat(computed.fontSize), weight: computed.fontWeight, family: computed.fontFamily }
+  })
+  expect(style.size).toBeGreaterThanOrEqual(20)
+  expect(Number(style.weight)).toBeGreaterThanOrEqual(700)
+  expect(style.family.toLowerCase()).toContain('mono')
+  expect(await first.locator('.code-candidates').evaluate(node => node === node.closest('article')?.firstElementChild)).toBe(true)
+  await first.getByRole('button',{name:'复制验证码 1'}).click()
+  await expect(first.getByText('已复制')).toBeVisible()
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('001234')
+  await page.evaluate(()=>navigator.clipboard.writeText('sentinel'))
   await first.getByRole('button',{name:/打开原信/}).click()
   await expect(page).toHaveURL(/#message=[a-f0-9-]{36}$/)
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('sentinel')
   const url=page.url()
   const reader=page.locator('.reader-pane')
   await expect(reader.getByRole('button',{name:'复制验证码 1'})).toHaveText('001234')
@@ -954,24 +1052,44 @@ test('同一有效 PDF 由 Chromium 设置决定查看或下载，伪装文件�
   }
 })
 
-test('存储页分开显示磁盘和去重用量，刷新不写入邮件', async ({ page }) => {
+test('存储页只显示 kkmail 文件用量并移除整盘统计', async ({ page }) => {
   test.setTimeout(60000)
   await page.goto('/')
   await page.locator('#login-password').fill(E2E_PASSWORD)
   await page.locator('button[type="submit"]').click()
   await page.getByRole('button',{name:'设置', exact:true}).click()
+  const initialPending = page.waitForResponse(r => r.url().endsWith('/api/settings/storage'))
   await page.getByRole('button',{name:'存储', exact:true}).click()
   const pane = page.locator('.settings-content-storage')
-  await expect(pane.getByText('磁盘总量')).toBeVisible({timeout:15000})
+  await expect(pane.getByText('kkmail 文件用量')).toBeVisible({timeout:15000})
   await expect(pane.getByText('去重后用量')).toBeVisible()
+  await expect(pane.getByText('按引用合计')).toBeVisible()
+  await expect(pane.getByText('去重节省')).toBeVisible()
   await expect(pane.getByText(IMAP_USER,{exact:true})).toBeVisible()
+  await expect(pane.locator('progress')).toHaveCount(0)
+  await expect(pane.getByText(/数据所在磁盘|磁盘总量|磁盘用量未知/)).toHaveCount(0)
+  const initial = await (await initialPending).json()
+  expect(Object.keys(initial).sort()).toEqual(['accounts', 'drafts', 'logical', 'outbox', 'saved', 'unique'])
+  expect(initial).not.toHaveProperty('disk')
   const writes: string[] = []
   page.on('request',r => { if (r.method() !== 'GET' && r.url().includes('/api/')) writes.push(r.method()) })
   const pending = page.waitForResponse(r => r.url().endsWith('/api/settings/storage'))
   await pane.getByRole('button',{name:'刷新用量'}).click()
   const totals = await (await pending).json()
+  expect(Object.keys(totals).sort()).toEqual(['accounts', 'drafts', 'logical', 'outbox', 'saved', 'unique'])
+  expect(totals).not.toHaveProperty('disk')
   expect(totals.logical).toBeGreaterThan(0)
   expect(totals.unique + totals.saved).toBe(totals.logical)
+  await page.route('**/api/settings/storage', route => route.fulfill({ status: 503, json: { detail: 'unavailable' } }))
+  await pane.getByRole('button',{name:'刷新用量'}).click()
+  await expect(pane.getByRole('alert')).toContainText('存储统计未知')
+  await expect(pane.getByText('去重后用量')).toHaveCount(0)
+  await page.unroute('**/api/settings/storage')
+  const retryPending = page.waitForResponse(r => r.url().endsWith('/api/settings/storage'))
+  await pane.getByRole('button',{name:'刷新用量'}).click()
+  const retried = await (await retryPending).json()
+  expect(Object.keys(retried).sort()).toEqual(['accounts', 'drafts', 'logical', 'outbox', 'saved', 'unique'])
+  await expect(pane.getByText('去重后用量')).toBeVisible()
   expect(writes).toEqual([])
 })
 

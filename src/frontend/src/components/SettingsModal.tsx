@@ -320,6 +320,7 @@ export default function SettingsPage({
       '删除账户',
       async () => {
         await api.deleteAccount(account.id)
+        qc.removeQueries({ queryKey: queryKeys.verificationCodes })
         await qc.invalidateQueries({ queryKey: queryKeys.accounts })
         setSelected((current) => new Set([...current].filter((id) => id !== account.id)))
         const state = useMailStore.getState()

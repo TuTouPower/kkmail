@@ -571,6 +571,35 @@ def recheck_unreachable_with_probe(
     return probed
 
 
+VERIFICATION_INDEX_IDLE_S = 1.0
+VERIFICATION_INDEX_ACTIVE_PAUSE_S = 0.05
+VERIFICATION_INDEX_MAX_BACKOFF_S = 60.0
+
+
+def _verification_index_loop(stop_event: threading.Event) -> None:
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.application.verification_codes import run_index_batch
+
+    failures = 0
+    while not stop_event.is_set() and not _stop_event.is_set():
+        try:
+            processed = run_index_batch(get_session_factory())
+            failures = 0
+            delay = VERIFICATION_INDEX_ACTIVE_PAUSE_S if processed else VERIFICATION_INDEX_IDLE_S
+        except Exception as exc:
+            failures += 1
+            delay = min(VERIFICATION_INDEX_MAX_BACKOFF_S, 2.0 ** min(failures - 1, 6))
+            if failures == 1 or failures % 10 == 0:
+                from mail_core.security.redact import safe_error
+
+                log.error(
+                    "verification index sweep failed (attempt %s): %s",
+                    failures,
+                    safe_error(exc),
+                )
+        stop_event.wait(timeout=delay)
+
+
 def _schedule_periodic_sync_once() -> int:
     try:
         from mail_core.db.session import get_session_factory
@@ -712,6 +741,14 @@ def run(
     )
     pool = get_coordinator_pool()
     pool.start()
+    index_stop = threading.Event()
+    index_thread = threading.Thread(
+        target=_verification_index_loop,
+        args=(index_stop,),
+        name="verification-index",
+        daemon=True,
+    )
+    index_thread.start()
     idle_manager = None
     try:
         from mail_core.sync.idle_watcher import get_idle_manager
@@ -760,6 +797,9 @@ def run(
             if sleep_s:
                 _wait_for_next_poll(sleep_s)
     finally:
+        index_stop.set()
+        if index_thread.is_alive():
+            index_thread.join(timeout=2.0)
         if idle_manager is not None:
             try:
                 idle_manager.stop()

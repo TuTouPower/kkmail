@@ -43,6 +43,8 @@ _EXPORTS: dict[str, str] = {
     "sync_message_body": "message_details",
     "InvalidSenderEmailError": "remote_images",
     "normalize_sender_email": "remote_images",
+    "RemoteImageAuthorization": "remote_images",
+    "remote_image_authorization": "remote_images",
     "is_remote_images_allowed": "remote_images",
     "allow_message_remote_images": "remote_images",
     "allow_sender_remote_images": "remote_images",

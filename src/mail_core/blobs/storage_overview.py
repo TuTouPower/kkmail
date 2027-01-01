@@ -1,15 +1,6 @@
-"""Read-only disk and referenced encrypted content counts."""
-from pathlib import Path
-import shutil
-
+"""Read-only referenced encrypted content counts."""
 from pydantic import BaseModel
 from sqlalchemy import text
-
-
-class DiskUsage(BaseModel):
-    total: int
-    used: int
-    free: int
 
 
 class AccountUsage(BaseModel):
@@ -19,21 +10,12 @@ class AccountUsage(BaseModel):
 
 
 class StorageOverview(BaseModel):
-    disk: DiskUsage | None
     logical: int
     unique: int
     saved: int
     drafts: int
     outbox: int
     accounts: list[AccountUsage]
-
-
-def disk_info(root: Path):
-    try:
-        usage = shutil.disk_usage(root)
-    except OSError:
-        return None
-    return DiskUsage(total=usage.total, used=usage.used, free=usage.free)
 
 
 # A single statement gives every total the same snapshot. Folder membership
@@ -70,11 +52,11 @@ _USAGE = text("""
 """)
 
 
-def overview(session, root: Path):
+def overview(session):
     rows = session.execute(_USAGE).all()
     counts = rows[0]
     return StorageOverview(
-        disk=disk_info(root), logical=counts.logical, unique=counts.stored,
+        logical=counts.logical, unique=counts.stored,
         saved=counts.logical - counts.stored, drafts=counts.drafts, outbox=counts.outbox,
         accounts=[AccountUsage(email=r.email, total=r.total, attachments=r.attachments)
                   for r in rows if r.email is not None],

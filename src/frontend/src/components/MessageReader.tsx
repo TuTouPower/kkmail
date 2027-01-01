@@ -2,9 +2,9 @@ import { AttachmentLinks, MessageTools } from './message_tools'
 import { maskCodes } from '../lib/mask_codes'
 import { CodeButtons } from './verification_codes'
 import Correspondence from './correspondence'
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Ellipsis, Mail, MailOpen, Trash2, Flag, ArrowLeft, RefreshCw, Sun, Moon, Languages } from 'lucide-react'
+import { Mail, MailOpen, Trash2, Flag, ArrowLeft, RefreshCw, Sun, Moon, Languages, ImageOff, Image as ImageIcon, Images } from 'lucide-react'
 import { adjacentCachedMailIds, findCachedMail, flagOptimistic, invalidateMailListQueries, invalidateMailStatsQueries, isMailListQueryKey, queryKeys, setReadOptimistic, queryClient, removeCachedMail, type MailDetail, type MailItem } from '../api/queries'
 import { api } from '../api/client'
 import { allowMessageRemoteImages, allowSenderRemoteImages, fetchMailCoreMessage, mailCoreAttachmentUrl, mailCoreToMailDetail, postMailCoreMessageTrash, postMailCoreSyncMessageBody, } from '../api/mailCore'
@@ -15,7 +15,7 @@ import { type TranslationEnginePreference } from '../lib/translationProvider'
 import { mailKey } from '../lib/mailKey'
 import { useMailStore } from '../store/mailStore'
 import { confirmAction, errorMessage } from '../lib/actions'
-import { MAIL_IFRAME_SANDBOX, buildMailSrcdoc, hasRemoteImages, isHtmlBody } from '../lib/mailBody'
+import { MAIL_IFRAME_SANDBOX, buildMailSrcdoc, isHtmlBody } from '../lib/mailBody'
 import { formatReaderDate } from '../lib/listDate'
 import { displayEmail, displayName } from '../lib/displayName'
 import { formatFileSize } from '../lib/formatSize'
@@ -62,6 +62,19 @@ function useSelectedMail(selectedKey: string | null): MailItem | undefined { con
     return next }, [selectedKey])
   const snapshot = useSyncExternalStore(subscribe, getSnapshot)
   return snapshot.mail }
+function recipientAddressSet(detail: MailDetail | undefined): Set<string> {
+  const result = new Set<string>()
+  for (const recipient of detail?.toAddresses ?? []) {
+    const address = recipient.address?.trim().toLowerCase()
+    if (address) result.add(address)
+  }
+  const rawTo = typeof detail?.to === 'string' ? detail.to : ''
+  for (const match of rawTo.matchAll(/[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g)) {
+    result.add(match[0].toLowerCase())
+  }
+  return result
+}
+
 const MessageReader = memo(function MessageReader() { const themePref = useMailStore((s) => s.theme)
   const resolvedTheme = resolveTheme(themePref)
   const mailBodyDarkModePref = useMailStore((s) => s.mailBodyDarkMode ?? 'smart')
@@ -70,7 +83,6 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
   const [extras, setExtras] = useState<HTMLDivElement | null>(null)
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const [compact, setCompact] = useState(false)
-  const { open: senderMenuOpen, anchorRef: senderMenuAnchorRef, popoverRef: senderMenuPopoverRef, placement: senderMenuPlacement, transformOrigin: senderMenuTransformOrigin, portalTarget: senderMenuPortalTarget, toggle: senderMenuToggle, hide: senderMenuHide } = usePopover<HTMLButtonElement>({initialFocus:'first-menuitem'})
   useEffect(()=>{
     if (!toolbar || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(([entry])=>setCompact(entry.contentRect.width < 500))
@@ -86,9 +98,12 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
     setAllowingImages(false)
     setAllowImagesError('') }
   const allowImagesAbortRef = useRef<AbortController | null>(null)
+  const allowImagesPendingRef = useRef(false)
   const viewModeOverrides = useMailStore((s) => s.viewModeOverrides)
   const setStoreViewModeOverride = useMailStore((s) => s.setViewModeOverride)
-  useEffect(() => { allowImagesAbortRef.current?.abort() }, [selectedKey])
+  useEffect(() => { allowImagesAbortRef.current?.abort()
+    allowImagesAbortRef.current = null
+    allowImagesPendingRef.current = false }, [selectedKey])
   const hideCodes = useMailStore(s => s.hideCodes)
   const linked = useMailStore(s => s.linkedMail)
   const selected = useSelectedMail(selectedKey) ?? (linked?.id === selectedKey ? linked : undefined)
@@ -113,35 +128,44 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
   const body = detail?.body || ''
   const html = Boolean(detail?.body && isHtmlBody(detail.body_type))
   const { open: imageMenuOpen, anchorRef: imageMenuTriggerRef, popoverRef: imageMenuRef, placement: imageMenuPlacement, transformOrigin: imageMenuOrigin, portalTarget: imageMenuPortalTarget, toggle: toggleImageMenu, hide: closeImageMenu } = usePopover<HTMLButtonElement>({ initialFocus: 'first-menuitem' })
-  const { currentTranslation, translationStatus, showingTranslation, displayBody, preparedMailHtml, showOriginal, setShowOriginal, handleTranslate } = useReaderTranslation({ selectedId: selected?.id ?? null, selectedKey, detail, body, html, settingsQuery, translationEngine })
+  const { currentTranslation, translationStatus, showingTranslation, displayBody, preparedMailHtml, hasRemoteImageContent, showOriginal, setShowOriginal, handleTranslate } = useReaderTranslation({ selectedId: selected?.id ?? null, selectedKey, detail, body, html, settingsQuery, translationEngine })
   const currentMailKey = selected ? mailKey(selected) : undefined
   const loadRemoteImages = Boolean(detail?.remote_images_allowed)
+  const remoteMessageAllowed = Boolean(detail?.remote_images_message_allowed)
+  const remoteSenderAllowed = Boolean(detail?.remote_images_sender_allowed)
   const canAllowSender = Boolean(detail?.can_allow_sender)
-  const handleAllowMessageImages = async () => { if (!selected?.id || !selectedKey) return
-    const targetKey = selectedKey
+  const remoteImageState = remoteSenderAllowed ? 'sender' : remoteMessageAllowed ? 'message' : 'blocked'
+  const remoteImageLabel = remoteImageState === 'sender' ? '已允许此发件人的图片' : remoteImageState === 'message' ? '已允许本封图片' : '远程图片已拦截'
+  const finishAllowImages = (controller: AbortController, targetKey: string) => { if (allowImagesAbortRef.current !== controller) return
+    allowImagesAbortRef.current = null
+    allowImagesPendingRef.current = false
+    if (useMailStore.getState().selectedKey === targetKey) setAllowingImages(false) }
+  const runAllowImages = async (targetKey: string, request: (signal: AbortSignal) => Promise<boolean>, onSuccess: () => Promise<void>, fallbackError: string) => { if (allowImagesPendingRef.current) return
     allowImagesAbortRef.current?.abort()
     const controller = new AbortController()
     allowImagesAbortRef.current = controller
+    allowImagesPendingRef.current = true
     setAllowingImages(true)
     setAllowImagesError('')
-    try { await allowMessageRemoteImages(selected.id, controller.signal)
+    try { await request(controller.signal)
+      if (controller.signal.aborted) return
+      if (useMailStore.getState().selectedKey === targetKey) await onSuccess()
+      else void onSuccess() } catch (err: any) { if (err?.name === 'AbortError' || controller.signal.aborted) return
       if (useMailStore.getState().selectedKey !== targetKey) return
-      queryClient.setQueryData<MailDetail>(['detail', 'mail-core', selected.id], old => (old ? { ...old, remote_images_allowed: true } : old))
-      await queryClient.invalidateQueries({ queryKey: ['detail', 'mail-core', selected.id] }) } catch (err: any) { if (err?.name === 'AbortError') return
-      if (useMailStore.getState().selectedKey !== targetKey) return
-      setAllowImagesError(errorMessage(err, '允许加载图片失败，请重试')) } finally { if (useMailStore.getState().selectedKey === targetKey) { setAllowingImages(false) } } }
-  const handleAllowSenderImages = async () => { if (!selected?.id || !selectedKey) return
+      setAllowImagesError(errorMessage(err, fallbackError)) } finally { finishAllowImages(controller, targetKey) } }
+  const handleAllowMessageImages = () => { if (!selected?.id || !selectedKey) return
+    const targetId = selected.id
     const targetKey = selectedKey
-    allowImagesAbortRef.current?.abort()
-    const controller = new AbortController()
-    allowImagesAbortRef.current = controller
-    setAllowingImages(true)
-    setAllowImagesError('')
-    try { await allowSenderRemoteImages(selected.id, controller.signal)
-      if (useMailStore.getState().selectedKey !== targetKey) return
-      await queryClient.invalidateQueries({ queryKey: ['detail'] }) } catch (err: any) { if (err?.name === 'AbortError') return
-      if (useMailStore.getState().selectedKey !== targetKey) return
-      setAllowImagesError(errorMessage(err, '发件人白名单添加失败，请重试')) } finally { if (useMailStore.getState().selectedKey === targetKey) { setAllowingImages(false) } } }
+    void runAllowImages(targetKey, signal => allowMessageRemoteImages(targetId, signal), async () => {
+      queryClient.setQueryData<MailDetail>(['detail', 'mail-core', targetId], old => (old ? { ...old, remote_images_allowed: true, remote_images_message_allowed: true } : old))
+      await queryClient.invalidateQueries({ queryKey: ['detail', 'mail-core', targetId] })
+    }, '允许加载图片失败，请重试') }
+  const handleAllowSenderImages = () => { if (!selected?.id || !selectedKey) return
+    const targetId = selected.id
+    const targetKey = selectedKey
+    void runAllowImages(targetKey, signal => allowSenderRemoteImages(targetId, signal), async () => {
+      await queryClient.invalidateQueries({ queryKey: ['detail'] })
+    }, '发件人白名单添加失败，请重试') }
   const isPendingArchive = Boolean(detail && !detail.parse_error && !detail.body && detail.is_archived === false,)
   const archiveState = detail?.archive_state
   const archiveHasError = Boolean(detail?.archive_has_error || archiveState === 'archive_failed')
@@ -274,7 +298,69 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
             </IconSwap>
           </button>
   </>
+  const handleImageMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(imageMenuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)') ?? [])
+    if (items.length === 0) return
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement)
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const delta = event.key === 'ArrowDown' ? 1 : -1
+      items[(currentIndex + delta + items.length) % items.length]?.focus()
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      items[0]?.focus()
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      items[items.length - 1]?.focus()
+    }
+  }
+  const hasRemoteImageButton = Boolean(detail && !isPendingArchive && html && hasRemoteImageContent)
+  const showSenderMenuItem = canAllowSender && !remoteSenderAllowed
+  const imageAction = hasRemoteImageButton ? <>
+    <button
+      data-ui="MR16"
+      data-image-state={remoteImageState}
+      className="reader-action"
+      ref={imageMenuTriggerRef}
+      type="button"
+      title={remoteImageLabel}
+      aria-label={remoteImageLabel}
+      aria-haspopup="menu"
+      aria-expanded={imageMenuOpen}
+      aria-busy={allowingImages || undefined}
+      onClick={toggleImageMenu}
+    >
+      {remoteImageState === 'sender' ? <Images size={17} aria-hidden="true" />
+        : remoteImageState === 'message' ? <ImageIcon size={17} aria-hidden="true" />
+          : <ImageOff size={17} aria-hidden="true" />}
+    </button>
+    <PopoverSurface
+      controller={{ open: imageMenuOpen, popoverRef: imageMenuRef, placement: imageMenuPlacement, transformOrigin: imageMenuOrigin, portalTarget: imageMenuPortalTarget }}
+      className="remote-image-menu"
+      role="menu"
+      aria-label="远程图片选项"
+      onKeyDown={handleImageMenuKeyDown}
+    >
+      {!loadRemoteImages && <button
+        type="button"
+        role="menuitem"
+        disabled={allowingImages}
+        onClick={() => { closeImageMenu(); void handleAllowMessageImages() }}
+      >仅加载本封图片</button>}
+      {showSenderMenuItem && <button
+        type="button"
+        role="menuitem"
+        disabled={allowingImages}
+        onClick={() => { closeImageMenu(); void handleAllowSenderImages() }}
+      >始终允许此发件人</button>}
+      {loadRemoteImages && !showSenderMenuItem && <div role="menuitem" aria-disabled="true" tabIndex={-1} className="remote-image-menu-status">
+        {remoteSenderAllowed ? '已允许此发件人的图片' : '已允许本封图片'}
+      </div>}
+    </PopoverSurface>
+  </> : null
   const alias = detail?.recipientAlias
+  const accountEmail = selected.accountEmail?.trim() || ''
+  const showAccount = Boolean(accountEmail && !recipientAddressSet(detail).has(accountEmail.toLowerCase()))
   const showAlias = alias && selected.accountEmail && alias.toLowerCase() !== selected.accountEmail.toLowerCase()
   return (<section className="reader-pane" aria-label="邮件正文">
       <div className="reader-scroll">
@@ -284,10 +370,12 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
           <div data-ui="MR05" className="detail-subject app-toolbar-primary">{maskCodes(detail?.subject || selected.subject, detail?.codes ?? selected.codes, hideCodes)}</div>
             <div className="reader-toolbar-actions app-toolbar-actions">
               {detail && !isPendingArchive && <Correspondence key={selected.id} id={selected.id} target={extras}/>}
+              {imageAction}
               <MessageTools key={'source-'+selected.id} id={selected.id} syncing={sourceSyncing} target={extras}
                 compact={compact}>{actions}</MessageTools>
             </div>
           </div>
+          {allowImagesError && <div className="remote-image-error reader-image-error" role="alert">{allowImagesError}</div>}
           <div className="detail-sender-line" style={{ fontSize: 12, marginBottom: 8, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
             <strong data-ui="MR06">{displayName(senderDisplay)}</strong>
             <span style={{ color: 'var(--muted)' }}> · {formatReaderDate(detail ? detail.date : selected.date)}</span>
@@ -298,27 +386,20 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
           <CollapseDisclosure open={currentTranslation?.status === 'error'}>
             {currentTranslation?.status === 'error' && (<div role="status" className="reader-translation-error">{currentTranslation.error}</div>)}
           </CollapseDisclosure>
-          <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 4, overflowWrap: 'anywhere' }}>
-            {senderAddress ? <>发件人：<CopyAddress address={senderAddress}>{senderAddress}</CopyAddress>
-            <button className="sort-btn" ref={senderMenuAnchorRef} aria-label="发件人菜单" aria-expanded={senderMenuOpen} onClick={senderMenuToggle}><Ellipsis size={15}/></button>
-            <PopoverSurface controller={{ open: senderMenuOpen, popoverRef: senderMenuPopoverRef, placement: senderMenuPlacement, transformOrigin: senderMenuTransformOrigin, portalTarget: senderMenuPortalTarget }} className="remote-image-menu" role="menu">
-            <button role="menuitem" onClick={() => {
-              senderMenuHide(true)
-              const state = useMailStore.getState()
-              const scroll = document.querySelector('.message-list')?.scrollTop ?? 0
-              useMailStore.setState({ codesOpen: false, quickSender: state.quickSender ?? { codesOpen: state.codesOpen, query: state.search, scroll, filter: state.listFilter, newest: state.sortNewest },
-                search: senderAddress, selectedIds: [], mobileView: 'list' })
-            }}>查看该地址的来信</button></PopoverSurface></> : ''}
+          <div className="reader-address-line reader-sender-address" style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 4 }}>
+            {senderAddress ? <span className="reader-address-item">发件人：<CopyAddress address={senderAddress}>{senderAddress}</CopyAddress></span> : null}
           </div>
-          {detail && (<div data-ui="MR07" style={{ color: 'var(--muted)', fontSize: 11, marginBottom: hasCc ? 4 : 16, overflowWrap: 'anywhere' }}>
-              收件人：<RecipientList raw={detail.to} addresses={detail.toAddresses} />
+          {detail && (<div data-ui="MR07" className="reader-address-line" style={{ color: 'var(--muted)', fontSize: 11, marginBottom: hasCc ? 4 : 16 }}>
+              <span className="reader-address-item">收件人：<RecipientList raw={detail.to} addresses={detail.toAddresses} /></span>
+              {showAccount && <span className="reader-address-item reader-recipient-account">收件账号：<CopyAddress address={accountEmail}>{accountEmail}</CopyAddress></span>}
             </div>)}
-          <details className="reader-account"><summary>账户信息</summary>
-            <div className="reader-location app-toolbar-primary"><CopyAddress address={selected.accountEmail}>{selected.accountEmail}</CopyAddress></div>
-          </details>
           {hasCc && detail && (
-            <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 16, overflowWrap: 'anywhere' }}>抄送：<RecipientList raw={detail.cc} addresses={detail.ccAddresses} /></div>)}
-          {showAlias && <div>收件别名：<CopyAddress address={alias}>{alias}</CopyAddress></div>}
+            <div className="reader-address-line" style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 16 }}>
+              <span className="reader-address-item">抄送：<RecipientList raw={detail.cc} addresses={detail.ccAddresses} /></span>
+            </div>)}
+          {showAlias && <div className="reader-address-line reader-alias-line" style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 16 }}>
+            <span className="reader-address-item">收件别名：<CopyAddress address={alias}>{alias}</CopyAddress></span>
+          </div>}
           <div ref={setExtras}/>
           <CodeButtons key={selected.id} codes={detail ? detail.codes : selected.codes} />
 
@@ -362,27 +443,6 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
                   </button>
                 </div>) : (<p style={{ margin: 0, fontWeight: 600 }}>邮件正文尚未完成同步</p>)}
             </div>) : html ? (<>
-              <CollapseDisclosure open={Boolean(!loadRemoteImages && preparedMailHtml && hasRemoteImages(preparedMailHtml.sanitizedHtml))}>
-                {!loadRemoteImages && preparedMailHtml && hasRemoteImages(preparedMailHtml.sanitizedHtml) && (<div data-ui="MR12" className="remote-image-notice" role="status" aria-label="远程图片已拦截">
-                    <span className="remote-image-notice-label">远程图片已拦截</span>
-                    <span data-ui="MR13" className="remote-image-split">
-                      <button type="button" className="remote-image-main" disabled={allowingImages} onClick={handleAllowMessageImages} >加载图片</button>
-                      {canAllowSender && (<>
-                          <button ref={imageMenuTriggerRef} type="button" className="remote-image-arrow" aria-label="更多图片选项" aria-haspopup="menu" aria-expanded={imageMenuOpen} disabled={allowingImages} onClick={toggleImageMenu} >▾</button>
-                          <PopoverSurface controller={{ open: imageMenuOpen, popoverRef: imageMenuRef, placement: imageMenuPlacement, transformOrigin: imageMenuOrigin, portalTarget: imageMenuPortalTarget }} className="remote-image-menu" role="menu">
-                            <button
-                              type="button"
-                              role="menuitem"
-                              disabled={allowingImages}
-                              onClick={() => { closeImageMenu()
-                                void handleAllowSenderImages() }}
-                            >始终加载此发件人的图片</button>
-                          </PopoverSurface>
-                        </>)}
-                    </span>
-                    {allowImagesError && (<span className="remote-image-error" role="alert">{allowImagesError}</span>)}
-                  </div>)}
-              </CollapseDisclosure>
               {resolvedTheme === 'dark' && mailThemeClass === 'light' && !isDarkInverted ? (<div
                   className="mail-paper-card"
                   style={{ background: 'rgb(255, 255, 255)' }}

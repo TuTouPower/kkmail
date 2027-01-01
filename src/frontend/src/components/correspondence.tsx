@@ -25,8 +25,8 @@ export default function Correspondence({ id, target }: { id: string; target?: HT
   const path = '/api/outgoing/original/' + id + '?action='
   const messages = useQuery({
     queryKey: ['mail-core', 'conversation', id],
-    queryFn: () => apiRequest<Entry[]>(path + 'conversation'),
-    enabled: thread, retry:false, staleTime: 0,
+    queryFn: ({ signal }) => apiRequest<Entry[]>(path + 'conversation', { signal }),
+    enabled: Boolean(id), retry: false, staleTime: 0,
   })
   async function compose(action: Action) {
     if (busy) return
@@ -51,18 +51,21 @@ export default function Correspondence({ id, target }: { id: string; target?: HT
     } catch (e) { setError(errorMessage(e, '读取原信失败')) }
     finally { setBusy(false) }
   }
-  const history = Array.isArray(messages.data) ? messages.data.filter(m => m.id !== id) : []
+  const history = Array.isArray(messages.data)
+    ? messages.data.filter(m => String(m.id) !== String(id))
+    : []
+  const hasHistory = messages.isSuccess && history.length > 0
+  const label = thread ? '单封模式' : '查看会话'
   const content = <>
     {error && <p role="alert">{error}</p>}
-    {thread && messages.isError && <p role="alert">会话读取失败</p>}
-    {thread && history.length > 0 && <div aria-label="邮件会话" style={{maxHeight:'35dvh',overflow:'auto',overflowWrap:'anywhere'}}>
+    {messages.isError && <p role="alert">会话读取失败</p>}
+    {thread && hasHistory && <div aria-label="邮件会话" style={{maxHeight:'35dvh',overflow:'auto',overflowWrap:'anywhere'}}>
       {history.map(m => <details key={m.id}>
         <summary>{m.sender} · {m.date && new Date(m.date).toLocaleString()} · {maskCodes(m.subject ?? '',m.codes,hidden)}</summary>
         <div style={{whiteSpace:'pre-wrap'}}>{m.text || '正文尚未同步'}</div>
       </details>)}
     </div>}
   </>
-  const label = thread ? '单封模式' : '查看会话'
   return <>
     <button ref={menuAnchorRef} className="reader-action" aria-label="回复" title="回复" aria-haspopup="menu"
       aria-expanded={menuOpen} disabled={busy} onClick={menuToggle}><Reply size={17}/></button>
@@ -71,8 +74,8 @@ export default function Correspondence({ id, target }: { id: string; target?: HT
         <button key={action} role="menuitem" onClick={()=>{ menuHide(true); void compose(action) }}>{name}</button>)}
     </PopoverSurface>
     <button className="reader-action" title="转发" aria-label="转发" disabled={busy} onClick={()=>void compose('forward')}><Forward size={17}/></button>
-    <button className="reader-action" title={label} aria-label={label} aria-pressed={thread}
-      onClick={()=>useMailStore.setState({threadEnabled:!thread})}><MessagesSquare size={17}/></button>
+    {hasHistory && <button className="reader-action" title={label} aria-label={label} aria-pressed={thread}
+      onClick={()=>useMailStore.setState({threadEnabled:!thread})}><MessagesSquare size={17}/></button>}
     {target ? createPortal(content,target) : content}
   </>
 }

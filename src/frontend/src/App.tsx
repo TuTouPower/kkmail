@@ -9,7 +9,7 @@ import LoginPage from './components/LoginPage'
 import ColumnResize from './components/ColumnResize'
 import ErrorBoundary from './components/ErrorBoundary'
 import { UNAUTHORIZED_EVENT, api } from './api/client'
-import { queryClient } from './api/queries'
+import { queryClient, queryKeys } from './api/queries'
 import './design-system/tokens.css'
 import './design-system/base.css'
 import './design-system/components.css'
@@ -28,7 +28,6 @@ const UiReferenceOverlay = lazy(() => import('./components/UiReferenceOverlay'))
 
 function App() {
   const codesOpen = useMailStore(s => s.codesOpen)
-  const filteringCodes = useMailStore(s => s.quickSender?.codesOpen)
   const outboxOpen = useMailStore(s => s.outboxOpen)
   const composePanel = useMailStore(s => s.composePanel)
   const theme = useMailStore((s) => s.theme)
@@ -138,6 +137,7 @@ function App() {
     const onUnauthorized = () => {
       setSessionCheckFailed(false)
       setAuthed(false)
+      queryClient.removeQueries({ queryKey: queryKeys.verificationCodes })
     }
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
     return () => {
@@ -184,6 +184,7 @@ function App() {
             if (consumeOAuthReturnIfPresent()) {
               setOAuthReturnPending(true)
             }
+            queryClient.removeQueries({ queryKey: queryKeys.verificationCodes })
             void queryClient.invalidateQueries()
           }}
         />
@@ -266,7 +267,7 @@ function App() {
           ) : (
             <>
               <ErrorBoundary inline fallbackTitle="邮件列表加载失败" resetKey={listResetKey}>
-                {(codesOpen || filteringCodes) && <CodeFolder active={codesOpen} sidebarToggleRef={sidebarToggleRef}/>}
+                {codesOpen && <CodeFolder active={codesOpen} sidebarToggleRef={sidebarToggleRef}/>}
                 {!codesOpen && (outboxOpen ? <OutboxList sidebarToggleRef={sidebarToggleRef} /> : <MessageList sidebarToggleRef={sidebarToggleRef} />)}
               </ErrorBoundary>
               {wide && (

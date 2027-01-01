@@ -147,7 +147,7 @@ def test_combined_sync_and_group_update_locks_sidebar_before_account(monkeypatch
     assert dto.group_id == str(group_id)
     outbox_events = list(session.info.get("_pending_bus_events", []))
     assert len(outbox_events) == 1
-    assert outbox_events[0]["payload"] == {"sync_enabled": False}
+    assert outbox_events[0]["payload"] == {"account_id": str(session.account.id), "sync_enabled": False}
     assert session.committed is True
 
 
@@ -164,7 +164,7 @@ def test_sync_preference_only_update_locks_sidebar_before_prior_read(monkeypatch
     assert dto.sync_enabled is False
     outbox_events = list(session.info.get("_pending_bus_events", []))
     assert len(outbox_events) == 1
-    assert outbox_events[0]["payload"] == {"sync_enabled": False}
+    assert outbox_events[0]["payload"] == {"account_id": str(session.account.id), "sync_enabled": False}
 
 
 def test_oauth_update_locks_sidebar_then_account_then_flow(monkeypatch):

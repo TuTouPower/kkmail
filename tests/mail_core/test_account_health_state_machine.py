@@ -206,14 +206,21 @@ def test_connectivity_success_closes_breaker_and_clears_diagnostics():
 def test_credential_and_activity_state_machine():
     acc = _account()
     session = _FakeSession(acc)
-    health.mark_credential_invalid(session, uuid.uuid4())
+    account_id = uuid.uuid4()
+    health.mark_credential_invalid(session, account_id)
     assert acc.credential_state == CredentialState.INVALID.value
     assert acc.sync_enabled is False
     assert acc.sync_activity == SyncActivity.IDLE.value
+    assert session.events[-1] == {
+        "event_type": "account.updated",
+        "account_id": str(account_id),
+        "payload": {"account_id": str(account_id), "sync_enabled": False},
+    }
 
-    health.reset_credential(session, uuid.uuid4())
+    health.reset_credential(session, account_id)
     assert acc.credential_state == CredentialState.VALID.value
     assert acc.sync_enabled is True
+    assert session.events[-1]["payload"] == {"account_id": str(account_id), "sync_enabled": True}
 
     health.set_sync_activity(session, uuid.uuid4(), active=True)
     assert acc.sync_activity == SyncActivity.SYNCING.value
