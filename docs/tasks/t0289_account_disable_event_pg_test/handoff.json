@@ -1,0 +1,11 @@
+{
+  "tid": "t0289",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "56839c288321db2bd95b198ac4b2ab9aebf98a3e",
+  "tests": "后端靶向 PG 套件 `scripts/run-mail-core-tests.sh run -k \"test_account_health_state_machine\"` 17 项通过（含新增真实 PostgreSQL 生产分支用例）；`git diff --check` 通过。证据见 `.scratch/e2e_t0289/backend_targeted.log`、`.scratch/e2e_t0289/backend_targeted_summary.json`。",
+  "blackbox": "真实 FastAPI、Worker、PostgreSQL、IMAP 与 Chromium 执行 `scripts/run_full_stack_e2e.py`，17 项通过，确认补充测试未影响生产运行链；新增 PostgreSQL 生产分支用例在真实 PG 会话提交后验证事件分发。证据见 `.scratch/e2e_t0289/full_stack.log`、`.scratch/e2e_t0289/api.log`、`.scratch/e2e_t0289/worker.log`、`.scratch/e2e_t0289/backend_targeted.log`、`.scratch/e2e_t0289/backend_targeted_summary.json`、`.scratch/e2e_t0289/summary.md`。",
+  "review": "无（delivery_mode=direct，跳过独立审阅）",
+  "follow_up_tasks": [],
+  "findings": []
+}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import errno
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -233,6 +234,53 @@ def test_credential_and_activity_state_machine():
         "sync_activity",
         "last_connectivity_error",
     }
+
+
+@pytest.mark.skipif(not os.getenv("MAIL_CORE_DATABASE_URL"), reason="PG required")
+def test_pg_credential_disable_and_reset_publish_account_updated():
+    from mail_core.db.session import get_session_factory
+    from mail_core.realtime.dispatcher import get_dispatcher
+
+    Session = get_session_factory()
+    dispatcher = get_dispatcher()
+    acc = _account()
+    acc.sync_enabled = True
+    with Session.begin() as db:
+        db.add(acc)
+        db.flush()
+        account_id = acc.id
+
+    head = dispatcher.bus_head()[1]
+    with Session.begin() as db:
+        invalidated = health.mark_credential_invalid(db, account_id)
+        assert invalidated is not None
+        assert invalidated.credential_state == CredentialState.INVALID.value
+        assert invalidated.sync_enabled is False
+        assert invalidated.sync_activity == SyncActivity.IDLE.value
+        assert health.CFG_LAST_SYNCED_AT in (invalidated.config or {})
+    events = dispatcher.fetch_since(after_seq=head, limit=100) or []
+    account_events = [
+        item for _seq, item in events
+        if item.event_type == "account.updated" and item.account_id == str(account_id)
+    ]
+    assert [item.payload for item in account_events] == [
+        {"account_id": str(account_id), "sync_enabled": False}
+    ]
+
+    head = dispatcher.bus_head()[1]
+    with Session.begin() as db:
+        reset = health.reset_credential(db, account_id)
+        assert reset is not None
+        assert reset.credential_state == CredentialState.VALID.value
+        assert reset.sync_enabled is True
+    events = dispatcher.fetch_since(after_seq=head, limit=100) or []
+    account_events = [
+        item for _seq, item in events
+        if item.event_type == "account.updated" and item.account_id == str(account_id)
+    ]
+    assert [item.payload for item in account_events] == [
+        {"account_id": str(account_id), "sync_enabled": True}
+    ]
 
 
 def test_account_failure_kind_classifies_transport_auth_and_control_flow():
