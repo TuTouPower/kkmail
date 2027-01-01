@@ -4,7 +4,7 @@ import { CodeButtons } from './verification_codes'
 import Correspondence from './correspondence'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Mail, MailOpen, Trash2, Flag, ArrowLeft, RefreshCw, Sun, Moon, Languages } from 'lucide-react'
+import { Ellipsis, Mail, MailOpen, Trash2, Flag, ArrowLeft, RefreshCw, Sun, Moon, Languages } from 'lucide-react'
 import { adjacentCachedMailIds, findCachedMail, flagOptimistic, invalidateMailListQueries, invalidateMailStatsQueries, isMailListQueryKey, queryKeys, setReadOptimistic, queryClient, removeCachedMail, type MailDetail, type MailItem } from '../api/queries'
 import { api } from '../api/client'
 import { allowMessageRemoteImages, allowSenderRemoteImages, fetchMailCoreMessage, mailCoreAttachmentUrl, mailCoreToMailDetail, postMailCoreMessageTrash, postMailCoreSyncMessageBody, } from '../api/mailCore'
@@ -67,12 +67,22 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
   const mailBodyDarkModePref = useMailStore((s) => s.mailBodyDarkMode ?? 'smart')
   const selectedKey = useMailStore((s) => s.selectedKey)
   const setSelectedKey = useMailStore((s) => s.setSelectedKey)
-  const setMobileView = useMailStore((s) => s.setMobileView)
+  const [extras, setExtras] = useState<HTMLDivElement | null>(null)
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
+  const [compact, setCompact] = useState(false)
+  const { open: senderMenuOpen, anchorRef: senderMenuAnchorRef, popoverRef: senderMenuPopoverRef, placement: senderMenuPlacement, transformOrigin: senderMenuTransformOrigin, portalTarget: senderMenuPortalTarget, toggle: senderMenuToggle, hide: senderMenuHide } = usePopover<HTMLButtonElement>({initialFocus:'first-menuitem'})
+  useEffect(()=>{
+    if (!toolbar || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry])=>setCompact(entry.contentRect.width < 500))
+    observer.observe(toolbar)
+    return ()=>observer.disconnect()
+  },[toolbar])
   const [actionStatus, setActionStatus] = useState('')
   const [allowingImages, setAllowingImages] = useState(false)
   const [allowImagesError, setAllowImagesError] = useState('')
   const [prevSelectedKey, setPrevSelectedKey] = useState(selectedKey)
   if (selectedKey !== prevSelectedKey) { setPrevSelectedKey(selectedKey)
+    setActionStatus('')
     setAllowingImages(false)
     setAllowImagesError('') }
   const allowImagesAbortRef = useRef<AbortController | null>(null)
@@ -202,20 +212,22 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
       setActionStatus('') } catch (err) { setActionStatus(errorMessage(err, '标记失败')) } }
   async function trashCurrent() { if (!selected) return
     if (!confirmAction(`将「${maskCodes(selected.subject, detail?.codes ?? selected.codes, hideCodes)}」移到废纸篓？`)) return
-    try { await postMailCoreMessageTrash(selected.id)
-      setActionStatus('')
+    const current = () => useMailStore.getState().selectedKey === selected.id
+    try {
+      const result = await postMailCoreMessageTrash(selected.id)
+      if (result.success === false) throw new Error('删除失败')
       removeCachedMail([mailKey(selected)])
-      setSelectedKey(null)
-      await Promise.all([invalidateMailListQueries(), invalidateMailStatsQueries()]) } catch (err) { setActionStatus(errorMessage(err, '删除失败')) } }
+      if (current()) setSelectedKey(null)
+      await Promise.all([invalidateMailListQueries(), invalidateMailStatsQueries()])
+    } catch (err) {
+      if (current()) setActionStatus(errorMessage(err, '删除失败'))
+    }
+  }
   async function toggleFlagged() { if (!selected) return
     try { await flagOptimistic(selected, !selected.is_flagged)
       updateLinked(selected.id, { is_flagged: !selected.is_flagged })
       setActionStatus('') } catch (err) { setActionStatus(errorMessage(err, '标记失败')) } }
-  return (<section className="reader-pane" aria-label="邮件正文">
-      <div data-ui="MR01" className="reader-toolbar app-toolbar">
-        <button className="reader-action mobile-only" title="返回列表" aria-label="返回列表" onClick={() => setMobileView('list')}><ArrowLeft size={18} /></button>
-        <div className="reader-location app-toolbar-primary"><CopyAddress address={selected.accountEmail}>{selected.accountEmail}</CopyAddress></div>
-        <div className="reader-toolbar-actions app-toolbar-actions">
+  const actions = <>
           {detail && body && (<button
               data-ui="MR14"
               className="reader-action"
@@ -261,11 +273,21 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
               <Flag size={18} />
             </IconSwap>
           </button>
-        </div>
-      </div>
+  </>
+  const alias = detail?.recipientAlias
+  const showAlias = alias && selected.accountEmail && alias.toLowerCase() !== selected.accountEmail.toLowerCase()
+  return (<section className="reader-pane" aria-label="邮件正文">
       <div className="reader-scroll">
         <div data-ui="MR08" className="message-paper">
-          <div data-ui="MR05" className="detail-subject">{maskCodes(detail?.subject || selected.subject, detail?.codes ?? selected.codes, hideCodes)}</div>
+          <div data-ui="MR01" ref={setToolbar} className="reader-toolbar app-toolbar">
+            <button className="reader-action mobile-only" title="返回列表" aria-label="返回列表" onClick={() => setSelectedKey(null)}><ArrowLeft size={18} /></button>
+          <div data-ui="MR05" className="detail-subject app-toolbar-primary">{maskCodes(detail?.subject || selected.subject, detail?.codes ?? selected.codes, hideCodes)}</div>
+            <div className="reader-toolbar-actions app-toolbar-actions">
+              {detail && !isPendingArchive && <Correspondence key={selected.id} id={selected.id} target={extras}/>}
+              <MessageTools key={'source-'+selected.id} id={selected.id} syncing={sourceSyncing} target={extras}
+                compact={compact}>{actions}</MessageTools>
+            </div>
+          </div>
           <div className="detail-sender-line" style={{ fontSize: 12, marginBottom: 8, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
             <strong data-ui="MR06">{displayName(senderDisplay)}</strong>
             <span style={{ color: 'var(--muted)' }}> · {formatReaderDate(detail ? detail.date : selected.date)}</span>
@@ -277,21 +299,29 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
             {currentTranslation?.status === 'error' && (<div role="status" className="reader-translation-error">{currentTranslation.error}</div>)}
           </CollapseDisclosure>
           <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 4, overflowWrap: 'anywhere' }}>
-            {senderAddress ? <>发件人：<CopyAddress address={senderAddress}>{senderAddress}</CopyAddress><button className="sort-btn" onClick={() => {
+            {senderAddress ? <>发件人：<CopyAddress address={senderAddress}>{senderAddress}</CopyAddress>
+            <button className="sort-btn" ref={senderMenuAnchorRef} aria-label="发件人菜单" aria-expanded={senderMenuOpen} onClick={senderMenuToggle}><Ellipsis size={15}/></button>
+            <PopoverSurface controller={{ open: senderMenuOpen, popoverRef: senderMenuPopoverRef, placement: senderMenuPlacement, transformOrigin: senderMenuTransformOrigin, portalTarget: senderMenuPortalTarget }} className="remote-image-menu" role="menu">
+            <button role="menuitem" onClick={() => {
+              senderMenuHide(true)
               const state = useMailStore.getState()
               const scroll = document.querySelector('.message-list')?.scrollTop ?? 0
-              useMailStore.setState({ quickSender: state.quickSender ?? { query: state.search, scroll, filter: state.listFilter, newest: state.sortNewest },
+              useMailStore.setState({ codesOpen: false, quickSender: state.quickSender ?? { codesOpen: state.codesOpen, query: state.search, scroll, filter: state.listFilter, newest: state.sortNewest },
                 search: senderAddress, selectedIds: [], mobileView: 'list' })
-            }}>同发件人</button></> : ''}
+            }}>查看该地址的来信</button></PopoverSurface></> : ''}
           </div>
           {detail && (<div data-ui="MR07" style={{ color: 'var(--muted)', fontSize: 11, marginBottom: hasCc ? 4 : 16, overflowWrap: 'anywhere' }}>
               收件人：<RecipientList raw={detail.to} addresses={detail.toAddresses} />
             </div>)}
+          <details className="reader-account"><summary>账户信息</summary>
+            <div className="reader-location app-toolbar-primary"><CopyAddress address={selected.accountEmail}>{selected.accountEmail}</CopyAddress></div>
+          </details>
           {hasCc && detail && (
             <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 16, overflowWrap: 'anywhere' }}>抄送：<RecipientList raw={detail.cc} addresses={detail.ccAddresses} /></div>)}
-          <MessageTools key={"source-" + selected.id} id={selected.id} syncing={sourceSyncing} />
+          {showAlias && <div>收件别名：<CopyAddress address={alias}>{alias}</CopyAddress></div>}
+          <div ref={setExtras}/>
           <CodeButtons key={selected.id} codes={detail ? detail.codes : selected.codes} />
-          {detail && !isPendingArchive && <Correspondence id={selected.id} key={selected.id} />}
+
           {actionStatus && <div role="status" style={{ color: 'var(--red)', fontSize: 12, marginBottom: 8 }}>{actionStatus}</div>}
           {detailQuery.isLoading ? (<div style={{ color: 'var(--muted)' }}>正在加载正文…</div>) : detailQuery.error ? (<div role="alert" style={{ color: 'var(--red)' }}>邮件正文加载失败，请稍后重试。</div>) : (<>
               {detail?.parse_error && (<div

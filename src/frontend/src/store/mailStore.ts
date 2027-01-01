@@ -18,7 +18,13 @@ interface MailUiState {
   hideCodes: boolean
   linkedMail?: MailItem
   composeSeed?: Editor
-  composePanel?: 'edit' | 'box' | 'drafts' | 'mini' | null
+  composePanel?: 'edit' | 'mini' | null
+  codesOpen: boolean
+  openCodes: () => void
+  outboxOpen: boolean
+  outgoingId?: string
+  openOutbox: () => void
+  threadEnabled: boolean
   senderId?: string
   theme: 'dark' | 'light' | 'system'
   setTheme: (theme: 'dark' | 'light' | 'system') => void
@@ -47,7 +53,7 @@ interface MailUiState {
   openSmartView: (filter: 'all' | 'unread' | 'flagged') => void
   selectedKey: string | null
   setSelectedKey: (key: string | null) => void
-  quickSender?: { query: string; scroll: number; filter: MailUiState["listFilter"]; newest: boolean }
+  quickSender?: { codesOpen?: boolean; query: string; scroll: number; filter: MailUiState["listFilter"]; newest: boolean }
   search: string
   setSearch: (q: string) => void
   listFilter: 'all' | 'unread' | 'flagged'
@@ -77,6 +83,9 @@ interface MailUiState {
 // State every view switch must reset, shared by setView/openSmartView so the
 // two cannot drift: selection is dropped, the reader returns to the list, and the mobile drawer closes.
 const navigationReset = () => ({
+  outboxOpen: false,
+  codesOpen: false,
+  outgoingId: undefined,
   selectedKey: null,
   selectedIds: [] as string[],
   linkedMail: undefined,
@@ -119,7 +128,14 @@ export const useMailStore = create<MailUiState>()(
       openSmartView: (filter) => set({ ...navigationReset(), view: { type: 'allInbox' }, listFilter: filter }),
       selectedKey: null,
       hideCodes: true,
-      setSelectedKey: (key) => set({ selectedKey: key, linkedMail: undefined }),
+      threadEnabled: true,
+      outboxOpen: false,
+      codesOpen: false,
+      openCodes: () => set({ ...navigationReset(), view: { type: 'allInbox' }, codesOpen: true }),
+      openOutbox: () => set({ ...navigationReset(), outboxOpen: true }),
+      setSelectedKey: (key) => set(key === null
+        ? { selectedKey: null, linkedMail: undefined, mobileView: 'list' }
+        : { selectedKey: key, linkedMail: undefined }),
       search: '',
       setSearch: (q) => set({ search: q, quickSender: undefined, selectedIds: [] }),
       listFilter: 'all',

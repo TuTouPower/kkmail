@@ -180,6 +180,7 @@ beforeEach(() => {
   clearDiagnosticLogs()
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
     const u = String(url)
+    if (u.endsWith('?action=conversation')) return json([])
     if (u === '/api/auth/me') return json({ csrf_token: 'tok' })
     if (u === '/api/settings') return settingsResponder ? settingsResponder() : json({ settings: { translation_engine: translationEngine }, translation_api_key_configured: false })
     if (u.startsWith('/api/accounts')) return json({ accounts: [], total: 0, limit: 200, offset: 0, has_more: false })
@@ -667,7 +668,7 @@ describe('<MessageReader />', () => {
     await waitFor(() => expect(posts).toContainEqual({ url: '/api/mail/messages/m-1/read', body: { is_read: true } }))
   })
 
-  it('keeps flag actions on the selected message while expanding a related message', async () => {
+  it('default thread expansion preserves the current flag target and list order', async () => {
     const previous = globalThis.fetch
     vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
       url.includes('/original/m-1?action=conversation') ? json([
@@ -678,15 +679,14 @@ describe('<MessageReader />', () => {
     const rows = () => queryClient.getQueryData<MailItem[]>(key)!
     const order = rows().map(r => [r.accountId, r.id])
     const { container } = await render(<MessageReader />)
-    const button = (label: string) => [...container.querySelectorAll('button')].find(b => b.textContent === label)!
-    await waitFor(() => expect(button('查看会话')).toBeTruthy())
-    await click(button('查看会话'))
+    await waitFor(() => expect(container.querySelector('[aria-label="单封模式"]')?.getAttribute('aria-pressed')).toBe('true'))
     await waitFor(() => expect(container.textContent).toContain('previous'))
     await click(container.querySelector('[aria-label=邮件会话] summary'))
     await click(container.querySelector('[aria-label=标记邮件]'))
     await waitFor(() => expect(posts).toEqual([{ url: '/api/mail/messages/m-1/flag', body: { is_flagged: true } }]))
     await waitFor(() => expect(rows().filter(r => r.is_flagged).map(r => r.id)).toEqual(['m-1']))
-    await click(button('单封模式'))
+    await click(container.querySelector('[aria-label="单封模式"]'))
+    expect(container.querySelector('[aria-label="邮件会话"]')).toBeNull()
     expect(useMailStore.getState().selectedKey).toBe('m-1')
     expect(rows().map(r => [r.accountId, r.id])).toEqual(order)
   })
@@ -1658,4 +1658,19 @@ it('opens an authenticated deep link outside the initial page without changing t
   await waitFor(() => expect(container.querySelector('.email-body-text')?.textContent).toBe('offscreen message body'))
   expect(container.querySelector('.reader-location')?.textContent).toContain('other@example.org')
   expect(queryClient.getQueryData(queryKeys.inbox(ALL_ACCOUNTS))).toBe(inbox)
+})
+
+
+it.each(['confirmed@example.org','box@x.test', null])('shows only confirmed distinct delivery alias %s even when history fails', async alias => {
+  const original=globalThis.fetch
+  vi.stubGlobal('fetch',async (url:string,init:RequestInit)=>{
+    if(url.endsWith('?action=conversation')) return json({},503)
+    const response=await original(url,init)
+    return url==='/api/mail/messages/m-1'?json({...await response.json(),recipient_alias:alias}):response
+  })
+  useMailStore.setState({selectedKey:'m-1',threadEnabled:true})
+  const {container}=await render(<MessageReader/>)
+  await waitFor(()=>expect(container.textContent).toContain('会话读取失败'))
+  expect(container.textContent).toContain('plain body text')
+  expect(container.textContent?.includes('收件别名')).toBe(alias==='confirmed@example.org')
 })

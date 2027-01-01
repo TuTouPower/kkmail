@@ -1,3 +1,8 @@
+import { createPortal } from 'react-dom'
+import { Reply, Forward, MessagesSquare } from 'lucide-react'
+import { usePopover } from '../design-system/usePopover'
+import { PopoverSurface } from '../design-system/PopoverSurface'
+import { maskCodes } from '../lib/mask_codes'
 import type { schemas } from '../api/schemaTypes'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -11,20 +16,22 @@ type Action = 'reply' | 'all' | 'forward'
 type Original = Omit<schemas['OriginalDraft'], 'draft'> & { draft: Draft }
 type Entry = schemas['ConversationEntry']
 
-export default function Correspondence({ id }: { id: string }) {
-  const [thread, setThread] = useState(false)
+export default function Correspondence({ id, target }: { id: string; target?: HTMLElement | null }) {
+  const thread = useMailStore(s=>s.threadEnabled)
+  const hidden = useMailStore(s=>s.hideCodes)
+  const { open: menuOpen, anchorRef: menuAnchorRef, popoverRef: menuPopoverRef, placement: menuPlacement, transformOrigin: menuTransformOrigin, portalTarget: menuPortalTarget, toggle: menuToggle, hide: menuHide } = usePopover<HTMLButtonElement>({initialFocus:'first-menuitem'})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const path = '/api/outgoing/original/' + id + '?action='
   const messages = useQuery({
     queryKey: ['mail-core', 'conversation', id],
     queryFn: () => apiRequest<Entry[]>(path + 'conversation'),
-    enabled: thread, staleTime: 0,
+    enabled: thread, retry:false, staleTime: 0,
   })
   async function compose(action: Action) {
     if (busy) return
     const selected = useMailStore.getState().selectedKey
-    if (useMailStore.getState().composePanel) { setError('请先关闭当前写信或发件箱窗口'); return }
+    if (useMailStore.getState().composePanel) { setError('请先关闭当前写信窗口'); return }
     setError('')
     setBusy(true)
     try {
@@ -44,19 +51,28 @@ export default function Correspondence({ id }: { id: string }) {
     } catch (e) { setError(errorMessage(e, '读取原信失败')) }
     finally { setBusy(false) }
   }
-  return <div style={{ marginBlock: 8 }}>
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-      {([['reply', '回复'], ['all', '回复全部'], ['forward', '转发']] as const).map(([key, label]) =>
-        <button className="settings-button" key={key} disabled={busy} onClick={() => void compose(key)}>{label}</button>)}
-      <button className="settings-button" aria-pressed={thread} onClick={() => setThread(!thread)}>{thread ? '单封模式' : '查看会话'}</button>
-    </div>
+  const history = Array.isArray(messages.data) ? messages.data.filter(m => m.id !== id) : []
+  const content = <>
     {error && <p role="alert">{error}</p>}
-    {thread && <div aria-label="邮件会话" style={{ maxHeight: '35dvh', overflow: 'auto', overflowWrap: 'anywhere' }}>
-      {messages.isPending ? '读取会话中' : messages.isError ? '会话读取失败' :
-        messages.data.map(m => <details key={m.id} open={m.id === id}>
-          <summary>{m.sender} · {m.date && new Date(m.date).toLocaleString()} · {m.subject}</summary>
-          <div style={{ whiteSpace: 'pre-wrap' }}>{m.text || '正文尚未同步'}</div>
-        </details>)}
+    {thread && messages.isError && <p role="alert">会话读取失败</p>}
+    {thread && history.length > 0 && <div aria-label="邮件会话" style={{maxHeight:'35dvh',overflow:'auto',overflowWrap:'anywhere'}}>
+      {history.map(m => <details key={m.id}>
+        <summary>{m.sender} · {m.date && new Date(m.date).toLocaleString()} · {maskCodes(m.subject ?? '',m.codes,hidden)}</summary>
+        <div style={{whiteSpace:'pre-wrap'}}>{m.text || '正文尚未同步'}</div>
+      </details>)}
     </div>}
-  </div>
+  </>
+  const label = thread ? '单封模式' : '查看会话'
+  return <>
+    <button ref={menuAnchorRef} className="reader-action" aria-label="回复" title="回复" aria-haspopup="menu"
+      aria-expanded={menuOpen} disabled={busy} onClick={menuToggle}><Reply size={17}/></button>
+    <PopoverSurface controller={{ open: menuOpen, popoverRef: menuPopoverRef, placement: menuPlacement, transformOrigin: menuTransformOrigin, portalTarget: menuPortalTarget }} role="menu" className="remote-image-menu">
+      {([['reply','回复'],['all','回复全部']] as const).map(([action,name])=>
+        <button key={action} role="menuitem" onClick={()=>{ menuHide(true); void compose(action) }}>{name}</button>)}
+    </PopoverSurface>
+    <button className="reader-action" title="转发" aria-label="转发" disabled={busy} onClick={()=>void compose('forward')}><Forward size={17}/></button>
+    <button className="reader-action" title={label} aria-label={label} aria-pressed={thread}
+      onClick={()=>useMailStore.setState({threadEnabled:!thread})}><MessagesSquare size={17}/></button>
+    {target ? createPortal(content,target) : content}
+  </>
 }

@@ -1,0 +1,150 @@
+import { useEffect, useState, type Ref } from 'react'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowLeft, PanelLeft, RefreshCw } from 'lucide-react'
+import { apiRequest } from '../api/client'
+import { addresses, type Outgoing, type OutgoingCursor, type OutgoingDetail } from '../lib/composer'
+import { errorMessage } from '../lib/actions'
+import { useMailStore } from '../store/mailStore'
+import { useIsWide } from '../lib/viewport'
+import { ComposeButton } from './compose_button'
+
+const states = { draft: '待发送', waiting: '等待发送', sending: '发送中', accepted: '服务商已受理', partial: '部分拒收', rejected: '发送失败', unknown: '结果待核实，请检查已发送' }
+const base = '/api/outgoing'
+const outKey = ['outgoing']
+
+function Undo({ row, action }: { row: Outgoing; action: () => void }) {
+  const deadline = Date.parse(row.due_at ?? '')
+  const [expired, setExpired] = useState(() => !(deadline > Date.now()))
+  useEffect(() => {
+    const timer = window.setTimeout(() => setExpired(true), Math.max(0, deadline - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [deadline])
+  return expired ? <span>已结束撤销窗口</span> : <button onClick={() => {
+    if (Date.now() < deadline) action()
+    else setExpired(true)
+  }}>撤销发送</button>
+}
+
+function useOutbox() {
+  const result = useInfiniteQuery({
+    queryKey: outKey,
+    initialPageParam: null as OutgoingCursor,
+    queryFn: ({ pageParam, signal }) => {
+      const params = new URLSearchParams({ limit: '50', visible_only: 'true' })
+      if (pageParam) {
+        params.set('before_updated_at', pageParam.updated_at)
+        params.set('before_id', pageParam.id)
+      }
+      return apiRequest<Outgoing[]>(base + '?' + params, { signal })
+    },
+    getNextPageParam: page => page.length === 50 ? page[49] : undefined,
+    refetchInterval: 2500,
+  })
+  return { ...result, rows: result.data?.pages.flat() ?? [] }
+}
+
+function back() {
+  useMailStore.setState({ outgoingId: undefined, mobileView: 'list' })
+}
+
+export function OutboxList({ sidebarToggleRef }: {sidebarToggleRef?: Ref<HTMLButtonElement>}) {
+  const wide = useIsWide()
+  const id = useMailStore(s => s.outgoingId)
+  const { rows, isError, isPending, hasNextPage, isFetching, fetchNextPage, refetch } = useOutbox()
+  const store = useMailStore.getState()
+  return <section className="list-pane" aria-label="本地发件箱列表">
+    <div className="list-header"><div className="list-title-row">
+      <button className="list-primary-btn" aria-label="打开导航" ref={sidebarToggleRef}
+        onClick={wide ? store.toggleSidebar : store.toggleMobileSidebar}><PanelLeft size={16}/></button>
+      <strong>本地发件箱</strong>
+      <div className="list-primary-actions"><ComposeButton/>
+        <button className="list-primary-btn" aria-label="刷新本地发件箱" onClick={()=>void refetch()}><RefreshCw size={16}/></button>
+      </div>
+    </div></div>
+    <div className="message-list">
+      {isError ? <p role="alert">加载失败，请刷新</p> : !rows.length && (isPending ? '加载中' : '暂无邮件')}
+      {rows.map(row => <button key={row.id} className={'message-row apple-card' + (id === row.id ? ' selected' : '')}
+        style={{width:'100%', display:'block', textAlign:'left', overflowWrap:'anywhere'}}
+        onClick={()=>useMailStore.setState({outgoingId:row.id,mobileView:'detail'})}>
+        <strong>{row.subject || '无主题'}</strong><div>{row.sender} · {states[row.state]}</div>
+        <small>{new Date(row.updated_at).toLocaleString()}</small>
+      </button>)}
+      {hasNextPage && <button disabled={isFetching} onClick={()=>void fetchNextPage()}>加载更早邮件</button>}
+    </div>
+  </section>
+}
+
+export function OutboxReader() {
+  const id = useMailStore(s=>s.outgoingId)
+  const { rows, isSuccess, isFetching } = useOutbox()
+  const row = rows.find(r=>r.id===id)
+  useEffect(()=>{
+    if (id && !row && isSuccess && !isFetching && useMailStore.getState().outgoingId === id) back()
+  },[id,row,isSuccess,isFetching])
+  return <section className="reader-pane" aria-label="本地发件详情"><div className="reader-scroll">
+    {row ? <OutboxDetail key={row.id} row={row}/> : '未选择邮件'}
+  </div></section>
+}
+
+function OutboxDetail({ row }: {row: Outgoing}) {
+  const query = useQueryClient()
+  const [notice,setNotice] = useState('')
+  const [busy,setBusy] = useState(false)
+  const url = base + '/' + row.id
+  const detail = useQuery({
+    queryKey: ['outgoing-detail',row.id,row.revision,row.state],
+    queryFn: ({signal})=>apiRequest<OutgoingDetail>(url,{signal}),
+    enabled: !row.history,
+    retry:false,
+  })
+  const draft = detail.data?.draft
+  async function act(action: 'delete' | 'undo' | 'edit') {
+    if (busy || (action==='delete' && !window.confirm('删除这封待发送邮件？'))) return
+    setBusy(true)
+    setNotice('')
+    try {
+      if (action !== 'edit') {
+        await apiRequest(url + (action==='undo'?'/undo':'') + '?revision=' + row.revision,
+          {method:action==='undo'?'POST':'DELETE'})
+        await query.invalidateQueries({queryKey:outKey})
+        return
+      }
+      if (!draft || detail.data?.revision !== row.revision || detail.data.state !== row.state) throw new Error('请刷新后重试')
+      if (useMailStore.getState().composePanel) throw new Error('请先关闭当前写信窗口')
+      const copy = {...draft}
+      let revision = row.revision
+      if (row.state !== 'draft') {
+        if (row.state === 'partial') {
+          for (const key of ['to','cc','bcc'] as const) {
+            copy[key] = addresses(copy[key]).filter(a => row.refused.includes(a.match(/<([^<>]+)>/)?.[1] ?? a)).join(', ')
+          }
+        }
+        const saved = await apiRequest<Outgoing>(url + '?revision=' + revision,{method:'PUT',body:JSON.stringify(copy)})
+        revision = saved.revision
+        void query.invalidateQueries({queryKey:outKey})
+      }
+      const state = useMailStore.getState()
+      if (state.outgoingId === row.id && !state.composePanel) {
+        useMailStore.setState({composePanel:'edit',composeSeed:{id:row.id,revision,draft:copy}})
+      }
+    } catch (e) { setNotice(errorMessage(e)) }
+    finally { setBusy(false) }
+  }
+  return <article className="mail-paper-card" style={{overflowWrap:'anywhere'}}>
+    <button className="reader-action mobile-only" aria-label="返回列表" onClick={back}><ArrowLeft size={16}/></button>
+    <h2>{row.subject || '无主题'}</h2>
+    <p>{row.sender} · {states[row.state]} · {new Date(row.submitted_at ?? row.updated_at).toLocaleString()}</p>
+    {row.refused.length > 0 && <p>拒收：{row.refused.join(', ')}</p>}
+    {notice && <p role="alert">{notice}</p>}
+    {!row.history && <fieldset disabled={busy} style={{border:0,padding:0}}>
+      {row.state==='waiting' && <Undo key={row.revision} row={row} action={()=>void act('undo')}/>}
+      {['draft','partial','rejected'].includes(row.state) && <button disabled={!draft} onClick={()=>void act('edit')}>
+        {row.state==='partial'?'编辑拒收地址':'继续编辑'}</button>}
+      {row.state==='draft' && <button onClick={()=>void act('delete')}>删除</button>}
+      {detail.isError && <button onClick={()=>void detail.refetch()}>重新读取详情</button>}
+    </fieldset>}
+    {draft && <><p>收件人：{draft.to}</p>{draft.cc && <p>抄送：{draft.cc}</p>}{draft.bcc && <p>密送：{draft.bcc}</p>}
+      {draft.files.map(f=><div key={f.id}>{f.name}</div>)}
+      <div style={{whiteSpace:'pre-wrap'}}>{draft.text}</div></>}
+  </article>
+}

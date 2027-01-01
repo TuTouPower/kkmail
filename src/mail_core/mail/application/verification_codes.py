@@ -1,9 +1,10 @@
 """Read-only verification hints from the beginning of local messages."""
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update, tuple_, or_
+from mail_core.mail.application.queries import decode_cursor, encode_cursor
 
 from mail_core.mail.domain.html_text import html_to_text
 from mail_core.mail.domain.recipient_aliases import parse_address_list
@@ -82,24 +83,59 @@ def destination(recipients, primary, known):
     return matches.pop() if len(matches) == 1 else primary
 
 
-def recent(session):
-    now = datetime.now(timezone.utc)
-    inbox = select(MessageLocation.id).join(Folder, Folder.id == MessageLocation.folder_id).where(
+def confirmed_alias(session, account_id, recipients):
+    primary = session.scalar(select(Account.email).where(Account.id == account_id))
+    if not primary:
+        return None
+    known = set(session.scalars(select(AccountAlias.alias_email).where(
+        AccountAlias.account_id == account_id, AccountAlias.source.in_(["provider", "manual"])
+    )))
+    address = destination(recipients, primary, {a.lower() for a in known} | {primary.lower()})
+    return address if address.lower() != primary.lower() else None
+
+
+def _index_batch(session, batch):
+    pending = select(Message.id).where(Message.has_code.is_(None)).order_by(Message.id)
+    ids = list(session.scalars(pending.limit(batch).with_for_update(skip_locked=True)))
+    if ids:
+        hints = for_ids(session, ids)
+        for present in (True, False):
+            group = [uid for uid, hint in hints.items() if bool(hint.codes) == present]
+            if group:
+                session.execute(update(Message).where(Message.id.in_(group)).values(has_code=present))
+    return session.scalar(pending.limit(1)) is not None
+
+
+def code_page(session, limit, cursor, batch=200):
+    position = decode_cursor(cursor) if cursor else None
+    indexing = _index_batch(session, batch)
+    eligible = select(MessageLocation.id).join(Folder, Folder.id == MessageLocation.folder_id).where(
         MessageLocation.message_id == Message.id, Folder.account_id == Message.account_id,
-        Folder.role == 'inbox', active_folder_clause(),
+        Folder.role.in_(["inbox", "archive", "other", "junk"]), active_folder_clause(),
     ).exists()
     query = _sources().join(Account, Account.id == Message.account_id).add_columns(Account.id, Account.email).where(
-        Account.sync_enabled.is_(True), inbox, Message.sort_time.between(now - timedelta(days=1), now)
-    ).order_by(Message.sort_time.desc(), Message.id.desc())
+        Message.has_code.is_(True), Account.sync_enabled.is_(True), eligible
+    )
+    if position:
+        received, uid = position
+        if received is None:
+            query = query.where(Message.sort_time.is_(None), Message.id < uid)
+        else:
+            query = query.where(or_(Message.sort_time.is_(None),
+                                    tuple_(Message.sort_time, Message.id) < (received, uid)))
+    rows = session.execute(query.order_by(Message.sort_time.desc().nulls_last(), Message.id.desc()).limit(limit + 1)).all()
+    page = rows[:limit]
     aliases = {}
-    for aid, address in session.execute(select(AccountAlias.account_id, AccountAlias.alias_email).where(
-            AccountAlias.source.in_(["provider", "manual"]))):
-        aliases.setdefault(aid, set()).add(address.lower())
-    records = []
-    for row in session.execute(query.execution_options(yield_per=100)):
+    if page:
+        for aid, address in session.execute(select(AccountAlias.account_id, AccountAlias.alias_email).where(
+                AccountAlias.account_id.in_({row[-2] for row in page}),
+                AccountAlias.source.in_(["provider", "manual"]))):
+            aliases.setdefault(aid, set()).add(address.lower())
+    records = {}
+    for row in page:
         uid, result = _extract(row[:-2])
-        if result.codes:
-            primary = row[-1]
-            result.recipient = destination(row[3], primary, aliases.get(row[-2], set()) | {primary.lower()})
-            records.append((uid, result))
-    return records
+        primary = row[-1]
+        result.recipient = destination(row[3], primary, aliases.get(row[-2], set()) | {primary.lower()})
+        records[uid] = result
+    next_cursor = encode_cursor(page[-1][2], page[-1][0]) if len(rows) > limit else None
+    return records, next_cursor, indexing

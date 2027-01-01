@@ -7,7 +7,7 @@ from email.parser import BytesHeaderParser
 from mail_core.blobs.crypto import BlobCryptoError
 from uuid import uuid4
 
-from sqlalchemy import select, update
+from sqlalchemy import literal_column, select, update
 
 from mail_core.blobs.archive import blob_root, _html_to_text, parse_mime_content
 from mail_core.config import get_config
@@ -106,6 +106,47 @@ def indexed_members(rows, focus):
     return chain({uid: edge for uid, edge in links.items() if edge[0] not in uncertain}, focus)
 
 
+def _related_members(session, focus):
+    projection = select(
+        Message.id, Message.internet_message_id, MessageBody.reply_link, Message.raw_blob_id
+    ).where(Message.account_id == focus.account_id)
+    outer = projection.outerjoin(MessageBody, MessageBody.message_id == Message.id)
+    linked = projection.join(MessageBody, MessageBody.message_id == Message.id)
+    own = MessageBody.reply_link.op("->>")(literal_column("0"))
+    parent = MessageBody.reply_link.op("->>")(literal_column("1"))
+    first = session.execute(outer.where(Message.id == focus.id)).one()
+    key = (first.reply_link or relation(b"", first.internet_message_id))[0]
+    frontier = {key} if key else set()
+    visited = set()
+    rows = {}
+    while keys := frontier - visited:
+        visited.update(keys)
+        candidates = defaultdict(list)
+        for row in session.execute(linked.where(own.in_(keys))):
+            candidates[row.reply_link[0]].append(row)
+        # Pending raw headers also prevent treating an identifier as unique.
+        for row in session.execute(outer.where(
+            Message.internet_message_id.in_(keys), MessageBody.reply_link.is_(None)
+        )):
+            candidates[row.internet_message_id].append(row)
+        confirmed = set()
+        frontier = set()
+        for identifier, matches in candidates.items():
+            if len(matches) != 1:
+                continue
+            row = matches[0]
+            if not row.reply_link and row.raw_blob_id:
+                continue
+            rows[row.id] = row
+            confirmed.add(identifier)
+            if row.reply_link and row.reply_link[1]:
+                frontier.add(row.reply_link[1])
+        if confirmed:
+            children = linked.with_only_columns(own).where(parent.in_(confirmed))
+            frontier.update(child for child in session.scalars(children) if child)
+    return indexed_members(rows.values(), focus.id)
+
+
 def conversation(session, focus):
     pending = select(Message.id, Message.internet_message_id, MessageBlob.content_sha256).join(
         MessageBody, MessageBody.message_id == Message.id
@@ -118,11 +159,7 @@ def conversation(session, focus):
         session.execute(update(MessageBody).where(
             MessageBody.message_id == uid, MessageBody.reply_link.is_(None)
         ).values(reply_link=link))
-    rows = session.execute(select(
-        Message.id, Message.internet_message_id, MessageBody.reply_link, Message.raw_blob_id
-    ).outerjoin(MessageBody, MessageBody.message_id == Message.id)
-      .where(Message.account_id == focus.account_id))
-    members = indexed_members(rows, focus.id)
+    members = _related_members(session, focus)
     query = select(Message, MessageBody).outerjoin(
         MessageBody, MessageBody.message_id == Message.id
     ).where(Message.account_id == focus.account_id, Message.id.in_(members)).order_by(

@@ -1,0 +1,16 @@
+{
+  "tid": "t0274",
+  "attempt": 1,
+  "execution_id": "4ac209f948924bc8b368dc82089871ce",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0274_message_url_restore",
+  "base_sha": "563c314a9cbed28a05e98d8e8d51fc815d7f3e5d",
+  "spec_source_sha": "563c314a9cbed28a05e98d8e8d51fc815d7f3e5d",
+  "tests": "Vitest MessageReader MessageList message_tools verification_codes mailStore use_selection 共 142 通过。npm run lint、构建通过。单独扫描全栈脚本有两处既有未使用变量。",
+  "blackbox": "Chromium 定向 message_navigation.spec.ts 4 通过（含带 revision 发送请求监听校验），验证切信、搜索、勾选、菜单、键盘、验证码、跨账号恢复和删除竞态。真实 FastAPI + Worker + PostgreSQL + SPA 全栈 17 通过，复制链接后另一手机上下文登录、连续刷新两次、返回列表再刷新均正确。证据 .scratch/e2e_t0274/nav.log 和 .scratch/e2e_t0274/full.log。",
+  "review": "Round 2 代码与测试均 PASS，首轮测试问题已修复。",
+  "review_scope": "0b6caaf0ced37e59",
+  "follow_up_tasks": [],
+  "findings": []
+}

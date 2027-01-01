@@ -1216,8 +1216,22 @@ export interface components {
             /** Size */
             size: number | null;
         };
+        /** CodePageOut */
+        CodePageOut: {
+            /** Indexing */
+            indexing: boolean;
+            /** Items */
+            items: components["schemas"]["MessageOut"][];
+            /**
+             * Next Cursor
+             * @description Opaque keyset token; pass back as `cursor`.
+             */
+            next_cursor?: string | null;
+        };
         /** ConversationEntry */
         ConversationEntry: {
+            /** Codes */
+            codes?: string[];
             /** Date */
             date: string | null;
             /**
@@ -1501,6 +1515,8 @@ export interface components {
             is_read: boolean | null;
             /** Parse Error */
             parse_error: string | null;
+            /** Recipient Alias */
+            recipient_alias?: string | null;
             /**
              * Remote Images
              * @default []
@@ -3829,7 +3845,10 @@ export interface operations {
     };
     verification_codes_api_mail_verification_codes_get: {
         parameters: {
-            query?: never;
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3842,7 +3861,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MessageOut"][];
+                    "application/json": components["schemas"]["CodePageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3852,6 +3880,7 @@ export interface operations {
             query?: {
                 state?: ("draft" | "waiting" | "sending" | "accepted" | "partial" | "rejected" | "unknown") | null;
                 exclude_draft?: boolean;
+                visible_only?: boolean;
                 limit?: number;
                 before_updated_at?: string | null;
                 before_id?: string | null;

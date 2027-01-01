@@ -76,25 +76,6 @@ test('a delayed save never labels subsequent edits as saved', async () => {
   expect(topic.value).toBe('newer')
 })
 
-test('opening an accepted result always navigates to its sender without another submission', async () => {
-  const writes: string[] = []
-  vi.stubGlobal('fetch', async (url: string, opts: RequestInit) => {
-    if (opts.method && opts.method !== 'GET') writes.push(url)
-    return Response.json(url.startsWith('/api/outgoing') && !url.includes('/api/senders')
-      ? [{ id: 'first', sender_id: 'b', sender: senders[1].email, state: 'accepted', refused: [], updated_at: new Date().toISOString() }]
-      : senders)
-  })
-  useMailStore.setState({ composePanel: 'box' })
-  const { container } = await render(<Composer />)
-  for (let i = 0; i < 2; i++) {
-    act(() => useMailStore.setState({ composePanel: 'box', view: { type: 'account', accountId: 'a', email: senders[0].email } }))
-    await waitFor(() => expect(container.textContent).toContain('查看已发送'))
-    await click(container.querySelector('article button'))
-    expect(useMailStore.getState().view).toMatchObject({ type: 'favorite', category: 'sent', accountId: 'b' })
-  }
-  expect(writes).toEqual([])
-})
-
 test('failed upload retries only the selected file, reusing accepted files', async () => {
   const { container, button } = await open()
   const uploaded: string[][] = []
@@ -113,69 +94,13 @@ test('failed upload retries only the selected file, reusing accepted files', asy
   expect(uploaded).toEqual([['first.txt'], ['second.txt'], ['first.txt']])
 })
 
-test('expired recall not offered while waiting for outbox refresh', async () => {
-  vi.stubGlobal('fetch', async (url: string) => Response.json(url.startsWith('/api/outgoing') && !url.includes('/api/senders')
-    ? [{ id: 'id', state: 'waiting', subject: 'due', refused: [], due_at: new Date(0).toISOString() }] : senders))
-  useMailStore.setState({ composePanel: 'box' })
+test('a cold composer waits for the default sender even with a collapsed sidebar', async () => {
+  queryClient.removeQueries({ queryKey: ['senders'] })
+  let resolve!: (response: Response) => void
+  const pending = new Promise<Response>(done => { resolve = done })
+  vi.stubGlobal('fetch', () => pending)
+  useMailStore.setState({ composePanel: 'edit', view: { type: 'allInbox' }, sidebarCollapsed: true })
   const { container } = await render(<Composer />)
-  await waitFor(() => expect(container.textContent).toContain('已结束撤销窗口'))
-  expect(container.textContent).not.toContain('撤销发送')
-})
-
-test('outbox requests summary pages and keeps earlier rows across head refresh', async () => {
-  const outgoingUrls: string[] = []
-  let headVersion = 0
-  const stamp = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, 0) + seconds * 1000).toISOString()
-  const makeRow = (id: string, subject: string, seconds: number) => ({
-    id, sender_id: 'b', sender: senders[1].email, state: 'accepted', refused: [], updated_at: stamp(seconds), subject, revision: 2,
-  })
-  vi.stubGlobal('fetch', async (url: string) => {
-    if (url.startsWith('/api/senders')) return Response.json(senders)
-    outgoingUrls.push(url)
-    if (url.includes('before_updated_at')) return Response.json([makeRow('older', '旧记录', 1)])
-    headVersion += 1
-    if (headVersion > 1) return Response.json([makeRow('new', '新邮件', 100), ...Array.from({ length: 49 }, (_, i) => makeRow('p' + i, 's' + i, 99 - i))])
-    return Response.json(Array.from({ length: 50 }, (_, i) => makeRow('p' + i, 's' + i, 99 - i)))
-  })
-  useMailStore.setState({ composePanel: 'box' })
-  const { container } = await render(<Composer />)
-  await waitFor(() => expect(container.textContent).toContain('s0'))
-  expect(outgoingUrls[0]).toBe('/api/outgoing?limit=50&exclude_draft=true')
-  expect(container.textContent).not.toContain('旧记录')
-  await click([...container.querySelectorAll('button')].find(b => b.textContent === '加载更早邮件') ?? null)
-  await waitFor(() => expect(container.textContent).toContain('旧记录'))
-  expect(outgoingUrls[1]).toContain('before_updated_at=')
-  expect(outgoingUrls[1]).toContain('before_id=p49')
-  const { queryClient } = await import('../api/queries')
-  await act(async () => { await queryClient.refetchQueries({ queryKey: ['outgoing', 'box'] }) })
-  await waitFor(() => expect(container.textContent).toContain('新邮件'))
-  expect(container.textContent).toContain('s49')
-  expect(container.textContent).toContain('旧记录')
-})
-
-test('deleting a draft loaded from an older page does not bring it back', async () => {
-  const stamp = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, 0) + seconds * 1000).toISOString()
-  const makeRow = (id: string, subject: string, seconds: number) => ({
-    id, sender_id: 'b', sender: senders[1].email, state: 'draft', refused: [], updated_at: stamp(seconds), subject, revision: 2,
-  })
-  const deleted: string[] = []
-  const headRows = Array.from({ length: 100 }, (_, i) => makeRow('d' + i, '草稿' + i, 200 - i))
-  const oldRows = [makeRow('old', '旧草稿', 1)]
-  vi.stubGlobal('fetch', async (url: string, opts?: RequestInit) => {
-    if (url.startsWith('/api/auth/me')) return Response.json({ csrf_token: 'local' })
-    if (url.startsWith('/api/senders')) return Response.json(senders)
-    if (opts?.method === 'DELETE') { deleted.push(url); return Response.json(true) }
-    if (url.includes('before_updated_at')) return Response.json(oldRows)
-    return Response.json(headRows)
-  })
-  vi.stubGlobal('confirm', () => true)
-  useMailStore.setState({ composePanel: 'drafts' })
-  const { container } = await render(<Composer />)
-  await waitFor(() => expect(container.textContent).toContain('草稿0'))
-  await click([...container.querySelectorAll('button')].find(b => b.textContent === '加载更早邮件') ?? null)
-  await waitFor(() => expect(container.textContent).toContain('旧草稿'))
-  const oldArticle = [...container.querySelectorAll('article')].find(a => a.textContent?.includes('旧草稿'))!
-  await click([...oldArticle.querySelectorAll('button')].find(b => b.textContent === '删除草稿')!)
-  await waitFor(() => expect(deleted.length).toBe(1))
-  await waitFor(() => expect(container.textContent).not.toContain('旧草稿'))
+  await act(async () => { resolve(Response.json(senders)) })
+  await waitFor(() => expect(container.querySelector('[aria-label="发件账号"]')?.textContent).toContain('a@example.org'))
 })

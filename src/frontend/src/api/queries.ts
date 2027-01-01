@@ -30,6 +30,7 @@ export interface MailItem {
   locations?: Array<{ folder_id: string; role: string }>
 }
 export interface MailDetail {
+  recipientAlias?: string | null
   codes?: string[]
   id?: string
   subject?: string

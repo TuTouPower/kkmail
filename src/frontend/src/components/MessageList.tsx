@@ -1,10 +1,11 @@
+import { ComposeButton } from './compose_button'
 import { SwipeRow } from './swipe_row'
 import { maskCodes } from '../lib/mask_codes'
-import { CodeButtons, RecentCodes } from './verification_codes'
+import { CodeButtons } from './verification_codes'
 import { useSelection } from './use_selection'
 import { useMailListQueries } from './use_mail_list_queries'
 import { isSearchTrigger, useSearchInput } from './use_search_input'
-import { Highlight, SearchTools } from './search_tools'
+import { Highlight } from './search_tools'
 import { useLayoutEffect, memo, useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Search, RefreshCw, CheckCircle, SortAsc, Paperclip, X, Check, Flag, Mail, MailOpen, Trash2, ExternalLink, PanelLeft } from 'lucide-react'
@@ -259,6 +260,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   async function handleTrash(m: MailItem) {
     contextPopover.hide(true)
     if (!confirmAction(`将「${maskCodes(m.subject, m.codes, hideCodes)}」移到废纸篓？`)) return
+    const selection = useMailStore.getState().selectedKey
     try {
       const result = await postMailCoreMessageTrash(m.id)
       if (result.success === false) throw new Error('删除失败')
@@ -266,7 +268,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       if (useMailStore.getState().selectedKey === mailKey(m)) setSelectedKey(null)
       await Promise.all([invalidateMailListQueries(), invalidateMailStatsQueries()])
     } catch (err) {
-      setActionStatus('删除失败：' + errorMessage(err))
+      if (useMailStore.getState().selectedKey === selection) setActionStatus('删除失败：' + errorMessage(err))
     }
   }
   async function markAll() {
@@ -390,6 +392,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
             </div>
           </div>
           <div className="list-primary-actions">
+            <ComposeButton />
             <button data-ui="ML03" className={`list-primary-btn ${isSyncing ? 'loading' : ''}`} title="立即同步" aria-label="立即同步" disabled={isSyncing} onClick={syncCurrentScope} >
               <RefreshCw size={16} className={isSyncing ? 'spin' : ''} />
             </button>
@@ -426,13 +429,11 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
           )}
         </label>
         {quickSender && <button className="sort-btn" onClick={() => {
-          restoreScroll.current = quickSender.scroll
+          if (!quickSender.codesOpen) restoreScroll.current = quickSender.scroll
           setSearchInput(quickSender.query)
           setSearch(quickSender.query)
-          useMailStore.setState({ listFilter: quickSender.filter, sortNewest: quickSender.newest })
+          useMailStore.setState({ codesOpen: !!quickSender.codesOpen, listFilter: quickSender.filter, sortNewest: quickSender.newest })
         }}>返回之前的列表</button>}
-        <RecentCodes />
-        <SearchTools term={searching ? term : ''} />
         {selecting ? (
           <div style={{ height: 'auto', flexWrap: 'wrap' }} className="list-controls selection-bar" role="toolbar" aria-label="多选操作">
             <span className="selection-count ds-tabular-num">已选 <RollingNumber value={selectedIds.length} /> 封</span>
@@ -524,7 +525,6 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
                   e.preventDefault()
                   contextPopover.anchorRef.current = e.currentTarget
                   setContextMenu({ x: e.clientX, y: e.clientY, mail: m })
-                  setSelectedKey(mailKey(m))
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
