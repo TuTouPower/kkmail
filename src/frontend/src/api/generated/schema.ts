@@ -1527,6 +1527,16 @@ export interface components {
              * @default false
              */
             remote_images_allowed: boolean;
+            /**
+             * Remote Images Message Allowed
+             * @default false
+             */
+            remote_images_message_allowed: boolean;
+            /**
+             * Remote Images Sender Allowed
+             * @default false
+             */
+            remote_images_sender_allowed: boolean;
             /** Snippet */
             snippet: string | null;
             /** Subject */
@@ -3644,7 +3654,6 @@ export interface operations {
         parameters: {
             query: {
                 q: string;
-                exact_sender?: boolean;
                 account_id?: string | null;
                 group_id?: string | null;
                 folder_id?: string | null;

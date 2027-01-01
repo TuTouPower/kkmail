@@ -28,7 +28,6 @@ const UiReferenceOverlay = lazy(() => import('./components/UiReferenceOverlay'))
 
 function App() {
   const codesOpen = useMailStore(s => s.codesOpen)
-  const filteringCodes = useMailStore(s => s.quickSender?.codesOpen)
   const outboxOpen = useMailStore(s => s.outboxOpen)
   const composePanel = useMailStore(s => s.composePanel)
   const theme = useMailStore((s) => s.theme)
@@ -268,7 +267,7 @@ function App() {
           ) : (
             <>
               <ErrorBoundary inline fallbackTitle="邮件列表加载失败" resetKey={listResetKey}>
-                {(codesOpen || filteringCodes) && <CodeFolder active={codesOpen} sidebarToggleRef={sidebarToggleRef}/>}
+                {codesOpen && <CodeFolder active={codesOpen} sidebarToggleRef={sidebarToggleRef}/>}
                 {!codesOpen && (outboxOpen ? <OutboxList sidebarToggleRef={sidebarToggleRef} /> : <MessageList sidebarToggleRef={sidebarToggleRef} />)}
               </ErrorBoundary>
               {wide && (

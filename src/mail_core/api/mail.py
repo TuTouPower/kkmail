@@ -61,6 +61,7 @@ from mail_core.mail.application.remote_images import (
     allow_message_remote_images,
     allow_sender_remote_images,
     is_remote_images_allowed,
+    remote_image_authorization,
     list_allowed_senders,
     normalize_sender_email,
     remove_allowed_sender,
@@ -240,6 +241,8 @@ class MessageDetailOut(BaseModel):
     archive_state: str | None = None
     archive_has_error: bool = False
     remote_images_allowed: bool = False
+    remote_images_message_allowed: bool = False
+    remote_images_sender_allowed: bool = False
     can_allow_sender: bool = False
     remote_images: list[RemoteImageMappingOut] = []
     attachments: list[AttachmentOut]
@@ -395,6 +398,8 @@ def _detail_out(
     archive_state: str | None = None,
     archive_has_error: bool = False,
     remote_images_allowed: bool = False,
+    remote_images_message_allowed: bool = False,
+    remote_images_sender_allowed: bool = False,
     can_allow_sender: bool = False,
 ) -> MessageDetailOut:
     signed_count = 0
@@ -459,6 +464,8 @@ def _detail_out(
         archive_state=archive_state,
         archive_has_error=archive_has_error,
         remote_images_allowed=remote_images_allowed,
+        remote_images_message_allowed=remote_images_message_allowed,
+        remote_images_sender_allowed=remote_images_sender_allowed,
         can_allow_sender=can_allow_sender,
         remote_images=remote_image_mappings,
         attachments=att_outs,
@@ -619,15 +626,12 @@ def _search_account_ids(
 
 def _search_filter_kwargs(
     *,
-    exact_sender: bool,
     folder_role: str | None,
     is_read: bool | None,
     is_flagged: bool | None,
     cursor: str | None,
 ) -> dict[str, Any]:
     kwargs: dict[str, Any] = {}
-    if exact_sender:
-        kwargs["exact_sender"] = True
     if folder_role is not None:
         kwargs["folder_role"] = folder_role
     if is_read is not None:
@@ -657,7 +661,6 @@ def _search_page_out(session, page, q: str) -> SearchPageOut:
 @router.get("/search", response_model=SearchPageOut)
 def api_search(
     q: str = Query(..., min_length=1, max_length=256),
-    exact_sender: bool = False,
     account_id: UUID | None = None,
     group_id: UUID | None = None,
     folder_id: UUID | None = None,
@@ -676,7 +679,6 @@ def api_search(
         try:
             account_ids = _search_account_ids(session, group_id, account_id, folder_id)
             extra_kwargs = _search_filter_kwargs(
-                exact_sender=exact_sender,
                 folder_role=folder_role,
                 is_read=is_read,
                 is_flagged=is_flagged,
@@ -761,7 +763,9 @@ def api_get_message(message_id: UUID) -> MessageDetailOut:
         msg_row = session.get(Message, message_id)
         archive_state_value = msg_row.archive_state if msg_row is not None else None
         archive_error_value = msg_row.archive_error if msg_row is not None else None
-        allowed = is_remote_images_allowed(session, message_id, detail.from_address)
+        authorization = remote_image_authorization(
+            session, message_id, detail.from_address
+        )
         try:
             normalize_sender_email(detail.from_address)
             can_allow = True
@@ -772,7 +776,9 @@ def api_get_message(message_id: UUID) -> MessageDetailOut:
             is_archived,
             archive_state=archive_state_value,
             archive_has_error=bool(archive_error_value),
-            remote_images_allowed=allowed,
+            remote_images_allowed=authorization.allowed,
+            remote_images_message_allowed=authorization.message_allowed,
+            remote_images_sender_allowed=authorization.sender_allowed,
             can_allow_sender=can_allow,
         )
         response.recipient_alias = confirmed_alias(session, detail.account_id, detail.to_addresses)

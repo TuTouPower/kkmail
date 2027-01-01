@@ -50,6 +50,8 @@ export interface MailDetail {
   archive_state?: string | null
   archive_has_error?: boolean
   remote_images_allowed?: boolean
+  remote_images_message_allowed?: boolean
+  remote_images_sender_allowed?: boolean
   can_allow_sender?: boolean
   remote_images?: Array<{
     url: string

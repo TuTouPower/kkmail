@@ -27,7 +27,7 @@ kkmail 是基于 `mail-core` 的自托管多账号邮件客户端，采用前后
 3. **统一出站传输与协议适配层 (`src/mail_core/net/`, `src/mail_core/providers/`)**：
 
     - 所有 HTTP(S) 出站（OAuth 令牌、服务端翻译、Microsoft Graph、远程图片代理）与 IMAP/IDLE 连接统一经 `src/mail_core/net/`（`urlopen_outbound` / `dial_stream` / `DialedIMAP4_SSL`）建连：集中执行代理优先级解析、HTTP `CONNECT` 与 SOCKS5/SOCKS5h 隧道握手、直连 Pin-IP SSRF 防护、非规范数字 IPv4 拒绝、逐跳重定向重验与跨源 `Authorization` 剥离、建连/读写两段式超时（IPv4 优先且保留远端超时错误）及 `EndpointBulkhead` 端点负缓存熔断。
-    - 远程图片代理（`GET/HEAD /api/mail/messages/{id}/remote-images`）固定以 direct-only 模式运行，结合短期签名 Token、数据库双轨放行实时核验与真实位图文件头校验（PNG/JPEG/GIF/WebP，SVG 一律 415）；正文内联 `cid:` 附件通过短期 HMAC 签名路由 `/api/mail/attachments/{id}/preview` 流式回传，使全站与正文沙箱 CSP 恒定保持 `img-src 'self' data: cid:` 零浏览器外部出网。
+    - 远程图片代理（`GET/HEAD /api/mail/messages/{id}/remote-images`）固定以 direct-only 模式运行，结合短期签名 Token、数据库双轨放行实时核验与真实位图文件头校验（PNG/JPEG/GIF/WebP，SVG 一律 415）；邮件详情与代理共用同一授权判定，详情分别给出有效授权及单封/发件人授权依据供三态图标展示，代理每次请求按当前授权复核，撤销发件人授权后仅保留单封授权的邮件仍可加载、其余及旧链接重新拦截；正文内联 `cid:` 附件通过短期 HMAC 签名路由 `/api/mail/attachments/{id}/preview` 流式回传，使全站与正文沙箱 CSP 恒定保持 `img-src 'self' data: cid:` 零浏览器外部出网。
 
 4. **同步控制面、调度与写回引擎 (`src/mail_core/sync/`, `src/mail_core/worker/`)**：
 
@@ -50,7 +50,7 @@ kkmail 是基于 `mail-core` 的自托管多账号邮件客户端，采用前后
 
 ## 回复、转发和会话展示
 
-会话默认开启，原信渲染独立于历史请求。会话按账号从本地已存邮件和报头取证，以报头标识索引沿父子边查询，归档时保存回复关系，旧原文每次最多补齐 32 封。用明确的 Message-ID 与 In-Reply-To 或 References 末项形成连接，去重遍历防止循环。会话只改变阅读器，不接管搜索、分页或单封操作。引用使用本地文字并过滤实例专用图片链接。转发只复制普通附件到独立草稿，不共享可编辑的原信状态。
+会话默认开启，原信渲染独立于历史请求。会话按账号从本地已存邮件和报头取证，以报头标识索引沿父子边查询，归档时保存回复关系，旧原文每次最多补齐 32 封。用明确的 Message-ID 与 In-Reply-To 或 References 末项形成连接，去重遍历防止循环。前端切换按钮只依据会话查询确认当前邮件之外存在同账号关联邮件；空结果、仅当前邮件、同址独立通知或关系未确认时不显示，查询失败保留原信并反馈错误，快速切信按邮件标识隔离请求与显示状态。会话只改变阅读器，不接管搜索、分页或单封操作；模式偏好独立于关联判断，切换不重排列表、不改变选中邮件，回复、转发与标记仍作用于当前邮件。引用使用本地文字并过滤实例专用图片链接。转发只复制普通附件到独立草稿，不共享可编辑的原信状态。
 
 ## 验证码提示
 

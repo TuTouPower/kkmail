@@ -61,25 +61,49 @@ def test_allow_remote_images_endpoints(monkeypatch):
         session.add(msg)
         session.commit()
         msg_id = msg.id
+        msg2 = Message(
+            account_id=acc.id,
+            remote_id=f"r2-{uuid.uuid4().hex[:8]}",
+            subject="API Allow Test 2",
+            from_address="newsletter@verified-sender.org",
+            from_name="News Letter",
+            to_addresses=["me@example.com"],
+            cc_addresses=[],
+            sort_time=datetime.now(timezone.utc),
+            is_read=False,
+            is_flagged=False,
+            has_attachments=False,
+            snippet="",
+        )
+        session.add(msg2)
+        session.commit()
+        msg2_id = msg2.id
 
-    # 1. Message detail initially reports remote_images_allowed = False
+    # 1. Message detail initially reports no authorization basis
     res = client.get(f"/api/mail/messages/{msg_id}", headers=headers)
     assert res.status_code == 200
-    assert res.json()["remote_images_allowed"] is False
-    assert res.json()["can_allow_sender"] is True
+    body = res.json()
+    assert body["remote_images_allowed"] is False
+    assert body["remote_images_message_allowed"] is False
+    assert body["remote_images_sender_allowed"] is False
+    assert body["can_allow_sender"] is True
 
-    # 2. Allow single message
+    # 2. Allow single message -> message-only basis
     res = client.post(f"/api/mail/messages/{msg_id}/allow-remote-images", headers=headers)
     assert res.status_code == 200
     assert res.json()["success"] is True
     assert res.json()["remote_images_allowed"] is True
 
-    # Detail now reports remote_images_allowed = True
     res = client.get(f"/api/mail/messages/{msg_id}", headers=headers)
     assert res.status_code == 200
-    assert res.json()["remote_images_allowed"] is True
+    body = res.json()
+    assert body["remote_images_allowed"] is True
+    assert body["remote_images_message_allowed"] is True
+    assert body["remote_images_sender_allowed"] is False
+    res2 = client.get(f"/api/mail/messages/{msg2_id}", headers=headers)
+    assert res2.json()["remote_images_allowed"] is False
 
-    # 3. Allow sender via message UUID (server extracts structured from_address)
+    # 3. Allow sender via message UUID -> both bases on msg1, sender-only on msg2
     res = client.post(
         "/api/mail/senders/allow-remote-images",
         json={"message_id": str(msg_id)},
@@ -88,6 +112,15 @@ def test_allow_remote_images_endpoints(monkeypatch):
     assert res.status_code == 200
     assert res.json()["success"] is True
 
+    body = client.get(f"/api/mail/messages/{msg_id}", headers=headers).json()
+    assert body["remote_images_allowed"] is True
+    assert body["remote_images_message_allowed"] is True
+    assert body["remote_images_sender_allowed"] is True
+    body2 = client.get(f"/api/mail/messages/{msg2_id}", headers=headers).json()
+    assert body2["remote_images_allowed"] is True
+    assert body2["remote_images_message_allowed"] is False
+    assert body2["remote_images_sender_allowed"] is True
+
     # List allowed senders
     res = client.get("/api/mail/senders/allowed-remote-images", headers=headers)
     assert res.status_code == 200
@@ -95,12 +128,59 @@ def test_allow_remote_images_endpoints(monkeypatch):
     assert any(s["from_address"] == "newsletter@verified-sender.org" for s in senders)
     sender_entry = next(s for s in senders if s["from_address"] == "newsletter@verified-sender.org")
 
-    # 4. Remove allowed sender
+    # 4. Remove allowed sender -> msg1 keeps message-level, msg2 re-blocked
     res = client.delete(f"/api/mail/senders/allowed-remote-images/{sender_entry['id']}", headers=headers)
     assert res.status_code == 200
 
     res = client.get("/api/mail/senders/allowed-remote-images", headers=headers)
     assert not any(s["from_address"] == "newsletter@verified-sender.org" for s in res.json())
+    body = client.get(f"/api/mail/messages/{msg_id}", headers=headers).json()
+    assert body["remote_images_allowed"] is True
+    assert body["remote_images_message_allowed"] is True
+    assert body["remote_images_sender_allowed"] is False
+    body2 = client.get(f"/api/mail/messages/{msg2_id}", headers=headers).json()
+    assert body2["remote_images_allowed"] is False
+    assert body2["remote_images_message_allowed"] is False
+    assert body2["remote_images_sender_allowed"] is False
+
+
+@_db_required
+def test_remote_images_detail_invalid_sender_cannot_allow(monkeypatch):
+    monkeypatch.setenv("MAIL_CORE_SECRET_KEY", "test-secret-key-for-api-t0284-invalid")
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {TEST_API_KEY}"}
+    Session = get_session_factory()
+    with Session() as session:
+        acc = Account(
+            email=f"invalid-{uuid.uuid4().hex[:8]}@example.com",
+            provider="stub",
+            credential_ref="cred_ref",
+        )
+        session.add(acc)
+        session.flush()
+        msg = Message(
+            account_id=acc.id,
+            remote_id=f"r-invalid-{uuid.uuid4().hex[:8]}",
+            subject="Invalid sender",
+            from_address="invalid sender",
+            to_addresses=["me@example.com"],
+            cc_addresses=[],
+            sort_time=datetime.now(timezone.utc),
+            is_read=False,
+            is_flagged=False,
+            has_attachments=False,
+            snippet="",
+        )
+        session.add(msg)
+        session.commit()
+        msg_id = msg.id
+    body = client.get(f"/api/mail/messages/{msg_id}", headers=headers).json()
+    assert body["remote_images_allowed"] is False
+    assert body["remote_images_message_allowed"] is False
+    assert body["remote_images_sender_allowed"] is False
+    assert body["can_allow_sender"] is False
+    res = client.post("/api/mail/senders/allow-remote-images", json={"message_id": str(msg_id)}, headers=headers)
+    assert res.status_code == 422
 
 
 @_db_required

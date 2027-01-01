@@ -53,7 +53,6 @@ interface MailUiState {
   openSmartView: (filter: 'all' | 'unread' | 'flagged') => void
   selectedKey: string | null
   setSelectedKey: (key: string | null) => void
-  quickSender?: { codesOpen?: boolean; query: string; scroll: number; filter: MailUiState["listFilter"]; newest: boolean }
   search: string
   setSearch: (q: string) => void
   listFilter: 'all' | 'unread' | 'flagged'
@@ -93,7 +92,6 @@ const navigationReset = () => ({
   mobileSidebarOpen: false,
   settingsOpen: false,
   search: '',
-  quickSender: undefined,
   listFilter: 'all' as const,
 })
 
@@ -137,7 +135,7 @@ export const useMailStore = create<MailUiState>()(
         ? { selectedKey: null, linkedMail: undefined, mobileView: 'list' }
         : { selectedKey: key, linkedMail: undefined }),
       search: '',
-      setSearch: (q) => set({ search: q, quickSender: undefined, selectedIds: [] }),
+      setSearch: (q) => set({ search: q, selectedIds: [] }),
       listFilter: 'all',
       setListFilter: (f) => set({ listFilter: f, selectedIds: [] }),
       sortNewest: true,

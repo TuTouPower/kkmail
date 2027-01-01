@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { setupStubApi, FAKE_CSRF_TOKEN } from './stubApi'
+import { createMockMessages, setupStubApi, FAKE_CSRF_TOKEN } from './stubApi'
 
 test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
   test('未登录时阻断并成功完成密码登录流', async ({ page }) => {
@@ -52,12 +52,12 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
     if (await searchInput.isVisible()) {
       await searchInput.fill('安全')
       // 等待搜索防抖与结果响应
-      await expect(page.getByText('关于安全与加密凭据的重要说明')).toBeVisible({ timeout: 5000 })
-      await expect(page.getByText('季度运营汇总报告')).not.toBeVisible()
+      await expect(page.getByText('关于安全与加密凭据的重要说明', { exact: true })).toBeVisible({ timeout: 5000 })
+      await expect(page.getByText('季度运营汇总报告', { exact: true })).not.toBeVisible()
 
       // 清空搜索框
       await searchInput.fill('')
-      await expect(page.getByText('季度运营汇总报告')).toBeVisible({ timeout: 5000 })
+      await expect(page.getByText('季度运营汇总报告', { exact: true })).toBeVisible({ timeout: 5000 })
     }
   })
 
@@ -70,15 +70,15 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
     await expect(page.locator('.detail-subject')).toContainText('欢迎体验 kkmail 邮件内核')
 
     const reader = page.locator('.reader-pane')
-    await reader.getByText('账户信息',{exact:true}).click()
-    await reader.locator('.reader-location').getByRole('button', { name: '复制邮箱地址 user@example.com' }).click()
-    await expect(page.getByText('已复制地址')).toBeVisible()
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('user@example.com')
-    await reader.getByRole('button', { name: '复制邮箱地址 team@kkmail.local' }).click()
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('team@kkmail.local')
+    await expect(reader.getByText('账户信息', { exact: true })).toHaveCount(0)
+    // The owning account matches the recipient, so it is not duplicated and the
+    // existing recipient address keeps its copy action.
     const recipientCopy = reader.locator('[data-ui="MR07"]').getByRole('button', { name: '复制邮箱地址 user@example.com' })
     await recipientCopy.click()
+    await expect(page.getByText('已复制地址')).toBeVisible()
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('user@example.com')
+    await reader.locator('.reader-sender-address').getByRole('button', { name: '复制邮箱地址 team@kkmail.local' }).click()
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('team@kkmail.local')
     await expect(page.locator('.detail-subject')).toContainText('欢迎体验 kkmail 邮件内核')
 
     const account = page.locator('.tree-account-list .tree-account-block[data-account-id="acc-00000000-0000-0000-0000-000000000001"]')
@@ -87,6 +87,70 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
     await account.getByRole('button', { name: '复制邮箱地址 user@example.com' }).click()
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('user@example.com')
     await expect(accountSelect).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  test('t0284 AC-0007: 邮件头标明收件账号、保留别名复制且手机长地址完整换行', async ({ page }) => {
+    const message = createMockMessages()[0]
+    const longAddress = `very-long-recipient-${'x'.repeat(32)}@example.test`
+    const ccAddress = `cc-${longAddress}`
+    await setupStubApi(page, { authedInitially: true, messages: [message] })
+    await page.route('**/api/mail/messages/' + message.id, (route) => route.fulfill({
+      json: {
+        id: message.id,
+        account_id: message.accountId,
+        subject: message.subject,
+        from: `team <${message.from}>`,
+        from_address: message.from,
+        from_name: 'team',
+        to: `Long <${longAddress}>`,
+        to_addresses: [{ name: 'Long', address: longAddress, text: null }],
+        cc: `Copy <${ccAddress}>`,
+        cc_addresses: [{ name: 'Copy', address: ccAddress, text: null }],
+        date: message.date,
+        sort_time: message.date,
+        is_read: true,
+        is_flagged: false,
+        has_attachments: false,
+        body: message.body_html,
+        body_text: message.body_preview,
+        body_html: message.body_html,
+        body_type: 'html',
+        parse_error: null,
+        remote_images_allowed: false,
+        remote_images_message_allowed: false,
+        remote_images_sender_allowed: false,
+        can_allow_sender: true,
+        remote_images: [],
+        attachments: [],
+        recipient_alias: 'trusted-alias@example.test',
+      },
+    }))
+    await page.setViewportSize({ width: 360, height: 720 })
+    await page.goto('/')
+    await expect(page.getByText(message.subject)).toBeVisible({ timeout: 10000 })
+    await page.getByText(message.subject).click()
+    const reader = page.locator('.reader-pane')
+    await expect(reader.locator('[data-ui="MR07"]')).toContainText(longAddress)
+    await expect(reader.locator('.reader-recipient-account')).toContainText('收件账号：user@example.com')
+    await expect(reader.locator('.reader-alias-line')).toContainText('trusted-alias@example.test')
+    await expect(reader.getByText('账户信息', { exact: true })).toHaveCount(0)
+    await expect(reader.getByRole('button', { name: '发件人菜单' })).toHaveCount(0)
+    for (const address of ['user@example.com', message.from, longAddress, ccAddress, 'trusted-alias@example.test']) {
+      await expect(reader.getByRole('button', { name: '复制邮箱地址 ' + address })).toBeVisible()
+    }
+    const metrics = await reader.locator('.message-paper').evaluate((element) => ({
+      scrollWidth: element.scrollWidth,
+      clientWidth: element.clientWidth,
+      lines: [...element.querySelectorAll('.reader-address-line')].map((line) => ({
+        scrollWidth: line.scrollWidth,
+        clientWidth: line.clientWidth,
+        text: line.textContent ?? '',
+      })),
+    }))
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1)
+    expect(metrics.lines.every((line) => line.scrollWidth <= line.clientWidth + 1)).toBe(true)
+    expect(metrics.lines.some((line) => line.text.includes(longAddress))).toBe(true)
+    expect(metrics.lines.some((line) => line.text.includes(ccAddress))).toBe(true)
   })
 
   test('通过设置面板中的退出登录按钮完成登出链路', async ({ page }) => {
@@ -200,27 +264,42 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
     const initialSrcdoc = await iframe.getAttribute('srcdoc')
     expect(initialSrcdoc).toContain('/api/mail/attachments/att-inline-1/preview?token=stub-preview-token')
 
-    // 2. Remote tracking image is blocked: compact notice with split button and sender menu
-    await expect(page.getByText('远程图片已拦截', { exact: true })).toBeVisible()
-    const allowMessageBtn = page.getByRole('button', { name: '加载图片', exact: true })
-    await expect(allowMessageBtn).toBeVisible()
-    const moreBtn = page.getByRole('button', { name: '更多图片选项' })
-    await moreBtn.click()
-    await expect(page.getByRole('menuitem', { name: '始终加载此发件人的图片' })).toBeVisible()
-    await expect(moreBtn).toHaveAttribute('aria-expanded', 'true')
-    // t104: a second trigger click toggles the menu closed (no reopen flicker)
-    await moreBtn.click()
-    await expect(page.getByRole('menuitem', { name: '始终加载此发件人的图片' })).not.toBeVisible()
-    await expect(moreBtn).toHaveAttribute('aria-expanded', 'false')
-    await moreBtn.click()
-    await expect(page.getByRole('menuitem', { name: '始终加载此发件人的图片' })).toBeVisible()
+    // 2. Remote tracking image is blocked: one toolbar icon with a menu, no body banner
+    const imageButton = page.locator('[data-ui="MR16"]')
+    await expect(imageButton).toBeVisible()
+    await expect(imageButton).toHaveAttribute('data-image-state', 'blocked')
+    await expect(imageButton).toHaveAttribute('title', '远程图片已拦截')
+    await expect(imageButton).toHaveAttribute('aria-label', '远程图片已拦截')
+    await expect(page.locator('.remote-image-notice')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '加载图片', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '更多图片选项' })).toHaveCount(0)
+    const remoteRequests: string[] = []
+    const trackerRequests: string[] = []
+    page.on('request', (request) => {
+      if (request.url().includes('/remote-images')) remoteRequests.push(request.url())
+      if (request.url().includes('tracker.test')) trackerRequests.push(request.url())
+    })
+    await imageButton.click()
+    await expect(page.getByRole('menuitem', { name: '仅加载本封图片' })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: '始终允许此发件人' })).toBeVisible()
+    await expect(imageButton).toHaveAttribute('aria-expanded', 'true')
+    // Opening the menu keeps the blocked srcdoc unchanged and loads no remote image.
+    const menuSrcdoc = await iframe.getAttribute('srcdoc')
+    expect(menuSrcdoc).toBe(initialSrcdoc)
+    expect(menuSrcdoc).not.toContain('/remote-images?url=')
+    expect(remoteRequests).toEqual([])
+    expect(trackerRequests).toEqual([])
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('menuitem', { name: '始终加载此发件人的图片' })).not.toBeVisible()
-    await expect(moreBtn).toHaveAttribute('aria-expanded', 'false')
-
-    // 3. Click allow message -> notice disappears, external images rewritten to proxy endpoints, CSP locked to self
-    await allowMessageBtn.click()
-    await expect(page.getByText('远程图片已拦截', { exact: true })).not.toBeVisible()
+    await expect(imageButton).toHaveAttribute('aria-expanded', 'false')
+    await expect(imageButton).toBeFocused()
+    expect(remoteRequests).toEqual([])
+    expect(trackerRequests).toEqual([])
+    await imageButton.click()
+    await page.getByRole('menuitem', { name: '始终允许此发件人' }).click()
+    await expect.poll(() => remoteRequests.some((url) => url.includes('/remote-images?url='))).toBe(true)
+    await expect(imageButton).toHaveAttribute('data-image-state', 'sender')
+    await expect(imageButton).toHaveAttribute('title', '已允许此发件人的图片')
+    await expect(imageButton).toHaveAttribute('aria-label', '已允许此发件人的图片')
 
     const allowedSrcdoc = await iframe.getAttribute('srcdoc')
     // CSP permanently stays locked to self data cid with zero external network leakage
@@ -243,7 +322,10 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
     await expect(page.getByText('远程图片与内联图片测试邮件')).toBeVisible({ timeout: 10000 })
     await page.getByText('远程图片与内联图片测试邮件').click()
     await expect(page.locator('iframe.email-body-frame')).toBeVisible()
-    await expect(page.getByText('远程图片已拦截', { exact: true })).not.toBeVisible()
+    await expect(page.locator('[data-ui="MR16"]')).toHaveAttribute('data-image-state', 'sender')
+    await expect(page.locator('[data-ui="MR16"]')).toHaveAttribute('title', '已允许此发件人的图片')
+    await expect(page.locator('.remote-image-notice')).toHaveCount(0)
+    await expect(page.locator('iframe.email-body-frame')).toHaveAttribute('srcdoc', /remote-images\?url=/)
   })
 
   test('正文一键翻译：原位切换原文与译文 (t103 AC-004 ~ AC-008)', async ({ page }) => {
@@ -299,9 +381,10 @@ test.describe('kkmail 核心端到端冒烟测试链路 (E2E Smoke)', () => {
 
     await expect(page.getByText('无引号与实体远程图片邮件')).toBeVisible({ timeout: 10000 })
     await page.getByText('无引号与实体远程图片邮件').click()
-    await expect(page.getByText('远程图片已拦截', { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: '加载图片', exact: true }).click()
-    await expect(page.getByText('远程图片已拦截', { exact: true })).not.toBeVisible()
+    await expect(page.locator('[data-ui="MR16"]')).toHaveAttribute('data-image-state', 'blocked')
+    await page.locator('[data-ui="MR16"]').click()
+    await page.getByRole('menuitem', { name: '仅加载本封图片' }).click()
+    await expect(page.locator('[data-ui="MR16"]')).toHaveAttribute('data-image-state', 'message')
 
     const iframe = page.locator('iframe.email-body-frame')
     const proxied = iframe.contentFrame().locator('img[src*="/remote-images"]')

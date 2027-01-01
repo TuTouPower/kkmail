@@ -24,7 +24,6 @@ const LIST_LIMIT = 100
 export function useMailListQueries({
   searching,
   term,
-  quickSender,
   listScope,
   accountId,
   groupId,
@@ -37,7 +36,6 @@ export function useMailListQueries({
 }: {
   searching: boolean
   term: string
-  quickSender: boolean
   listScope: string
   accountId?: string
   groupId?: string
@@ -71,10 +69,9 @@ export function useMailListQueries({
     retry: false,
   })
   const searchInfiniteQuery = useInfiniteQuery<SearchPageData, Error, { pages: SearchPageData[]; pageParams: SearchPageCursor[] }, readonly unknown[], SearchPageCursor>({
-    queryKey: [...queryKeys.search(term, listScope, groupId, folderId, folderRole, effectiveFilter), ...(quickSender ? ['exact-sender'] : [])],
+    queryKey: queryKeys.search(term, listScope, groupId, folderId, folderRole, effectiveFilter),
     queryFn: async ({ pageParam, signal }) => {
       const page = await fetchMailCoreSearch(term, {
-        exactSender: quickSender,
         accountId,
         groupId,
         folderId,

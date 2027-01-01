@@ -39,7 +39,6 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const setSelectedKey = useMailStore((s) => s.setSelectedKey)
   const setMobileView = useMailStore((s) => s.setMobileView)
   const hideCodes = useMailStore(s => s.hideCodes)
-  const quickSender = useMailStore(s => s.quickSender)
   const search = useMailStore((s) => s.search)
   const setSearch = useMailStore((s) => s.setSearch)
   const listFilter = useMailStore((s) => s.listFilter)
@@ -74,7 +73,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const is_flagged = listFilter === 'flagged' ? true : undefined
   const sortOrder = sortNewest ? 'desc' : 'asc'
   const { inboxInfiniteQuery, searchInfiniteQuery, active, raw } = useMailListQueries({
-    searching, term, quickSender: !!quickSender, listScope, accountId, groupId, folderId, folderRole,
+    searching, term, listScope, accountId, groupId, folderId, folderRole,
     effectiveFilter, is_unread, is_flagged, sortOrder,
   })
   const folderStatsScope = groupId ? `group:${groupId}` : accountId ? `account:${accountId}` : 'all'
@@ -138,18 +137,15 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   const waitingForPage = active.isLoading
   const pendingScrollTopRef = useRef(0)
-  const restoreScroll = useRef<number | null>(null)
   const messageListRef = useRef<HTMLDivElement | null>(null)
   const [messageListScrollTop, setMessageListScrollTop] = useState(0)
   useLayoutEffect(() => {
-    if (restoreScroll.current !== null && waitingForPage) return
-    const top = restoreScroll.current ?? 0
-    restoreScroll.current = null
+    const top = 0
     if (messageListRef.current) messageListRef.current.scrollTop = top
     pendingScrollTopRef.current = top
     // oxlint-disable-next-line react/set-state-in-effect -- align the virtual window before paint
     setMessageListScrollTop(top)
-  }, [term, quickSender, waitingForPage])
+  }, [term, waitingForPage])
   const [messageListHeight, setMessageListHeight] = useState(FALLBACK_MESSAGE_LIST_HEIGHT)
   useEffect(() => {
     const element = messageListRef.current
@@ -357,7 +353,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
     }
   }
   const { updating, failures, applySelection, clearFailures, retryFailure } = useSelection(
-    visible, selectedIds, JSON.stringify([view, listFilter, term, !!quickSender]),
+    visible, selectedIds, JSON.stringify([view, listFilter, term]),
   )
   return (
     <section ref={listPaneRef} className="list-pane" aria-label="邮件列表">
@@ -428,12 +424,6 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
             </button>
           )}
         </label>
-        {quickSender && <button className="sort-btn" onClick={() => {
-          if (!quickSender.codesOpen) restoreScroll.current = quickSender.scroll
-          setSearchInput(quickSender.query)
-          setSearch(quickSender.query)
-          useMailStore.setState({ codesOpen: !!quickSender.codesOpen, listFilter: quickSender.filter, sortNewest: quickSender.newest })
-        }}>返回之前的列表</button>}
         {selecting ? (
           <div style={{ height: 'auto', flexWrap: 'wrap' }} className="list-controls selection-bar" role="toolbar" aria-label="多选操作">
             <span className="selection-count ds-tabular-num">已选 <RollingNumber value={selectedIds.length} /> 封</span>
@@ -462,7 +452,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
               </button>
             </div>
             <div className="list-control-group">
-              <button data-ui="ML07" className="mark-all-btn" onClick={markAll} disabled={!!quickSender || unreadCount === 0} title="将当前列表中的邮件全部标为已读" aria-label="全部标为已读">
+              <button data-ui="ML07" className="mark-all-btn" onClick={markAll} disabled={unreadCount === 0} title="将当前列表中的邮件全部标为已读" aria-label="全部标为已读">
                 <CheckCircle size={13} />
                 <span className="mark-label">全部已读</span>
               </button>

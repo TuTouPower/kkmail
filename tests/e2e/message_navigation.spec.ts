@@ -69,7 +69,7 @@ test('off-list direct link survives two reloads without mutations and rejects mi
   for (let i = 0; i < 2; i++) {
     await page.reload()
     await reading(c)
-    await expect(page.locator('.reader-location')).toContainText(c.accountEmail)
+    await expect(page.locator('.reader-recipient-account')).toContainText(c.accountEmail)
     await expect(page.locator('.message-row')).toHaveCount(0)
   }
   expect(writes).toEqual([])
@@ -138,31 +138,102 @@ test('junk verification mail opens without marking read or loading external imag
   await page.getByRole('button',{name:'验证码',exact:true}).click()
   await page.getByRole('button',{name:/打开原信/}).click()
   await expect(page).toHaveURL('/#message='+m.id)
-  await expect(page.getByText('远程图片已拦截',{exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'远程图片已拦截'})).toBeVisible()
   await expect(page.frameLocator('iframe.email-body-frame').locator('body')).toContainText('Untrusted content')
   expect((await blocked).failure()?.errorText).toBe('csp')
   expect(network).toEqual([])
 })
 
-test('sender filter returns to the scrolled second verification page', async ({ page }) => {
+test('normal search finds full sender address with match context and no sender menu entry', async ({ page }) => {
+  const { a, row, reading } = await inbox(page)
+  await row(a).click()
+  await reading(a)
+  await expect(page.getByRole('button', { name: '发件人菜单' })).toHaveCount(0)
+  await expect(page.getByText('查看该地址的来信')).toHaveCount(0)
+  await page.setViewportSize({ width: 360, height: 700 })
+  await row(a).click()
+  await reading(a)
+  await page.getByRole('button', { name: '更多操作' }).click()
+  await expect(page.getByText('查看该地址的来信')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 1280, height: 800 })
+
+  const search = page.locator('input[name=search]')
+  await search.fill(a.from)
+  await expect(row(a)).toBeVisible({ timeout: 5000 })
+  const preview = row(a).locator('.preview')
+  await expect(preview).toContainText(`发件人 · ${a.from}`)
+  await expect(preview.locator('mark')).toHaveText(a.from)
+  await expect(page.getByRole('button', { name: '返回之前的列表' })).toHaveCount(0)
+  await row(a).click()
+  await reading(a)
+})
+
+test('verification sender full-address search opens the original mail from each result', async ({ page }) => {
   const { b } = await inbox(page)
-  const record = { id:b.id, account_id:b.accountId, account_email:b.accountEmail, from_address:b.from,
-    subject:b.subject, sort_time:b.date, verification:{codes:['001234']} }
-  const first = Array.from({length:24},(_,i)=>({...record,id:'other-'+i,from_address:'first@example.org'}))
-  await page.route('**/verification-codes**', route => route.fulfill({json:
-    route.request().url().includes('cursor=next') ? {items:[record],indexing:false} :
-      {items:first,next_cursor:'next',indexing:false}}))
-  await page.getByRole('button',{name:'验证码',exact:true}).click()
-  await page.getByRole('button',{name:'加载更早验证码'}).click()
-  const target = page.getByRole('button',{name:'打开原信 '+b.from})
-  await target.click()
+  const record = {
+    id: b.id,
+    account_id: b.accountId,
+    account_email: b.accountEmail,
+    from_address: b.from,
+    subject: b.subject,
+    sort_time: b.date,
+    verification: { codes: ['001234'] },
+  }
+  await page.route('**/verification-codes**', (route) => route.fulfill({ json: { items: [record], indexing: false } }))
+  await page.goto('/')
+  await page.getByRole('button', { name: '验证码', exact: true }).click()
+  await page.getByRole('button', { name: /打开原信/ }).click()
+  await expect(page).toHaveURL('/#message=' + b.id)
+  await page.getByRole('button', { name: '所有收件箱', exact: true }).click()
+  await page.locator('input[name=search]').fill(b.from)
+  const result = page.locator('.message-row').filter({ hasText: b.subject }).first()
+  await expect(result).toBeVisible({ timeout: 5000 })
+  await expect(result.locator('.preview')).toContainText(`发件人 · ${b.from}`)
+  await result.click()
+  await expect(page).toHaveURL('/#message=' + b.id)
+  await expect(page.locator('.detail-subject')).toHaveText(b.subject)
+})
+
+test('full sender address search keeps match context, paginates and opens the original mail', async ({ page }) => {
+  const base = createMockMessages()[0]
+  const sender = 'paging@example.test'
+  const messages = Array.from({ length: 105 }, (_, index) => {
+    const n = String(index + 1).padStart(3, '0')
+    return {
+      ...base,
+      id: `paging-${n}`,
+      subject: `Paging mail ${n}`,
+      from: sender,
+      body_preview: `Paging body ${n}`,
+      body_html: `<p>Paging body ${n}</p>`,
+      date: new Date(Date.UTC(2026, 9, 20, 0, index)).toISOString(),
+    }
+  })
+  await setupStubApi(page, { authedInitially: true, messages })
+  const searchRequests: string[] = []
+  page.on('request', (request) => {
+    if (request.url().includes('/api/mail/search')) searchRequests.push(request.url())
+  })
+  await page.goto('/')
+  const search = page.getByLabel('搜索邮件', { exact: true })
+  await search.fill(sender)
+  const firstRow = page.locator('.message-row').filter({ hasText: 'Paging mail 001' }).first()
+  await expect(firstRow).toBeVisible({ timeout: 10000 })
+  await expect(page.locator('.message-row .preview').first()).toContainText(`发件人 · ${sender}`)
+  await expect(page.locator('.message-row .preview mark').first()).toHaveText(sender)
+  await expect
+    .poll(() => searchRequests.some((url) => new URL(url).searchParams.get('offset') === '0'))
+    .toBe(true)
   const list = page.locator('.list-pane .message-list')
-  const top = await list.evaluate(el=>el.scrollTop)
-  expect(top).toBeGreaterThan(0)
-  await page.getByRole('button',{name:'发件人菜单'}).click()
-  await page.getByRole('menuitem',{name:'查看该地址的来信'}).click()
-  await expect(page.getByLabel('搜索邮件',{exact:true})).toHaveValue(b.from)
-  await page.getByRole('button',{name:'返回之前的列表'}).click()
-  await expect(target).toBeInViewport()
-  expect(await list.evaluate(el=>el.scrollTop)).toBe(top)
+  await list.evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await expect
+    .poll(() => searchRequests.some((url) => new URL(url).searchParams.get('offset') === '100'), { timeout: 10000 })
+    .toBe(true)
+  await expect(page.getByText('已加载全部邮件')).toBeVisible({ timeout: 10000 })
+  await list.evaluate((element) => { element.scrollTop = 0 })
+  await expect(firstRow).toBeVisible()
+  await firstRow.click()
+  await expect(page).toHaveURL(/#message=paging-001$/)
+  await expect(page.locator('.reader-pane .detail-subject')).toHaveText('Paging mail 001')
 })

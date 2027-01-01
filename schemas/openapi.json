@@ -1553,6 +1553,16 @@
             "title": "Remote Images Allowed",
             "type": "boolean"
           },
+          "remote_images_message_allowed": {
+            "default": false,
+            "title": "Remote Images Message Allowed",
+            "type": "boolean"
+          },
+          "remote_images_sender_allowed": {
+            "default": false,
+            "title": "Remote Images Sender Allowed",
+            "type": "boolean"
+          },
           "snippet": {
             "anyOf": [
               {
@@ -6088,16 +6098,6 @@
               "minLength": 1,
               "title": "Q",
               "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "exact_sender",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Exact Sender",
-              "type": "boolean"
             }
           },
           {

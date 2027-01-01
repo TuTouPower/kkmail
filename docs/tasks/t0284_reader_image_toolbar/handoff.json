@@ -1,0 +1,16 @@
+{
+  "tid": "t0284",
+  "attempt": 1,
+  "execution_id": "4a03e749357840749ea121f88cedd208",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0284_reader_image_toolbar",
+  "base_sha": "fa6c71c09a968135aa8e9c4c6ba329d1c918e903",
+  "spec_source_sha": "8dddfcf819c9700e9b3307533d58aec16b935420",
+  "tests": "前端全量 vitest 78 文件 / 780 项通过；后端靶向 PG 套件 67 项通过（`remote_image/message_detail/search_recipients/full_sender_address_search/search_pagination/api_search_validation/search_docstring`，含搜索精确 `total == 1` 与结果列表断言；单独复验 1 项通过）；OpenAPI 契约与导出测试 7 项通过；`tsc -b`、`npm run openapi:check`、CSS token 与布局契约检查通过。证据 `.scratch/e2e_t0284/frontend_vitest.log`、`.scratch/e2e_t0284/backend_targeted.log`、`.scratch/e2e_t0284/backend_round2_search.log`、`.scratch/e2e_t0284/checks.log`。",
+  "blackbox": "真实 FastAPI + Worker + PostgreSQL + Dovecot IMAP 全栈 Playwright 17 项通过（认证/CSRF、真实 IMAP 同步、真实回复链与同址独立通知、默认会话与单封切换、完整发件地址搜索上下文与原信打开、验证码/附件/存储/批量等）；真实 Vite 构建 stub Playwright 全量 39 项及 `message_navigation/reader_toolbar/smoke` 24 项通过（360/1440 深浅主题三态图片图标尺寸非空灰色线条、菜单键盘与焦点、无正文横幅、菜单打开期间 srcdoc 不变且无 `/remote-images`/外部请求、未放行零远程请求、代理图片真实解码、无发件人菜单、手机长地址换行与账号标注、完整发件地址搜索命中上下文/翻页/打开原信）。证据 `.scratch/e2e_t0284/stub_e2e.log`、`.scratch/e2e_t0284/message_navigation_reader_smoke.log`、`.scratch/e2e_t0284/full_stack.log`、`.scratch/e2e_t0284/api.log`、`.scratch/e2e_t0284/worker.log`、`.scratch/e2e_t0284/summary.md`。",
+  "review": "full 级独立代码与测试 review 共 3 轮；Round 3 两份报告均 `verdict: PASS`，8 条 AC 均 `TICK-VALID/re_verified`，前轮 2 条 important 与 1 条 minor 已修复并复核，无未解决 finding。",
+  "review_scope": "a09fd748a5e7772e",
+  "follow_up_tasks": [],
+  "findings": []
+}

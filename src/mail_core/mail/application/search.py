@@ -107,7 +107,6 @@ def search_messages_page(
     is_read: bool | None = None,
     is_flagged: bool | None = None,
     cursor: str | None = None,
-    exact_sender: bool = False,
     limit: int = 50,
     offset: int = 0,
 ) -> SearchPage:
@@ -118,8 +117,6 @@ def search_messages_page(
     extra_kwargs: dict = {}
     if hasattr(session, "execute"):
         extra_kwargs["return_extended"] = True
-    if exact_sender:
-        extra_kwargs["exact_sender"] = True
     if resolved_folder_ids is not None:
         extra_kwargs["folder_ids"] = resolved_folder_ids
     if is_read is not None:

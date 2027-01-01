@@ -244,7 +244,6 @@ def search_messages_with_total(
     is_flagged: bool | None = None,
     cursor: str | None = None,
     return_extended: bool = False,
-    exact_sender: bool = False,
 ) -> (
     tuple[list[uuid.UUID], int]
     | tuple[list[uuid.UUID], int, int, dict[uuid.UUID, float]]
@@ -259,7 +258,6 @@ def search_messages_with_total(
     safe_offset = max(0, offset)
     if (
         not return_extended
-        and not exact_sender
         and folder_ids is None
         and (is_read is None)
         and (is_flagged is None)
@@ -296,9 +294,6 @@ def search_messages_with_total(
         joined_messages=True,
     )
     match_ms = _MATCH_TEMPLATE.format(alias="ms.")
-    if exact_sender:
-        match_ms = "lower(m.from_address) = lower(:sender)"
-        base_params["sender"] = query.strip()
     base_params.update(
         limit=clamped_limit,
         offset=0 if cursor else safe_offset,
