@@ -1246,15 +1246,6 @@ export interface components {
             /** Text */
             text: string | null;
         };
-        /** DiskUsage */
-        DiskUsage: {
-            /** Free */
-            free: number;
-            /** Total */
-            total: number;
-            /** Used */
-            used: number;
-        };
         /** Draft */
         Draft: {
             /**
@@ -2162,7 +2153,6 @@ export interface components {
         StorageOverview: {
             /** Accounts */
             accounts: components["schemas"]["AccountUsage"][];
-            disk: components["schemas"]["DiskUsage"] | null;
             /** Drafts */
             drafts: number;
             /** Logical */

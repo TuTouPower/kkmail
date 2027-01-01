@@ -731,29 +731,6 @@
         "title": "ConversationEntry",
         "type": "object"
       },
-      "DiskUsage": {
-        "properties": {
-          "free": {
-            "title": "Free",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          },
-          "used": {
-            "title": "Used",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "total",
-          "used",
-          "free"
-        ],
-        "title": "DiskUsage",
-        "type": "object"
-      },
       "Draft": {
         "properties": {
           "bcc": {
@@ -3349,16 +3326,6 @@
             "title": "Accounts",
             "type": "array"
           },
-          "disk": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DiskUsage"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "drafts": {
             "title": "Drafts",
             "type": "integer"
@@ -3381,7 +3348,6 @@
           }
         },
         "required": [
-          "disk",
           "logical",
           "unique",
           "saved",
