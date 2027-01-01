@@ -4,9 +4,9 @@ slug: "reader_thread_toggle_visibility"
 title: "没有关联邮件时仍显示单封模式和查看会话按钮"
 kind: "bug"
 created_at: "2027-01-01T18:52:40+08:00"
-status: "draft"
+status: "dropped"
 delivery_mode: ""
-resolution: ""
+resolution: "combined"
 branch: ""
 worktree: ""
 review_level: ""
@@ -17,7 +17,7 @@ spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
 spec: ""
-note: ""
+note: "dropped(combined): 合并入 t0284：阅读器操作行仅在确认有其他关联邮件时显示会话切换按钮。"
 ---
 
 # Task 进展
@@ -30,7 +30,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2027-01-01T19:04:23+08:00 | dropped (combined): 合并入 t0284：阅读器操作行仅在确认有其他关联邮件时显示会话切换按钮。
 
 ## Review 处置
 

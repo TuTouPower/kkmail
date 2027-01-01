@@ -4,19 +4,19 @@ slug: "storage_app_usage_only"
 title: "存储页只统计 kkmail 文件用量，移除整盘容量与使用情况"
 kind: "entry"
 created_at: "2027-01-01T18:52:54+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "full"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-spec: ""
+spec: "mail_sync_and_storage"
 note: ""
 ---
 
@@ -30,7 +30,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2027-01-01T19:04:17+08:00 | promoted: draft -> todo (review_level=full)
 
 ## Review 处置
 

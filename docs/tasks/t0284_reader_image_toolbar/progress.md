@@ -1,22 +1,22 @@
 ---
 tid: "t0284"
 slug: "reader_image_toolbar"
-title: "远程图片拦截状态与加载操作移入阅读器右上角工具栏"
+title: "精简阅读器邮件头，按授权状态显示图片图标，按关联邮件显示会话切换"
 kind: "entry"
 created_at: "2027-01-01T18:49:58+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "full"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
-conflicts_with: ""
-spec: ""
+conflicts_with: "t0282,t0287"
+spec: "inbox_ui_and_search,mail_account_navigation_and_read_state"
 note: ""
 ---
 
@@ -30,7 +30,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2027-01-01T19:04:17+08:00 | promoted: draft -> todo (review_level=full)
 
 ## Review 处置
 

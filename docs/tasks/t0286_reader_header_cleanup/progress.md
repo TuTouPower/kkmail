@@ -4,9 +4,9 @@ slug: "reader_header_cleanup"
 title: "精简邮件头，移除账户信息折叠区和发件人单项菜单"
 kind: "entry"
 created_at: "2027-01-01T18:52:48+08:00"
-status: "draft"
+status: "dropped"
 delivery_mode: ""
-resolution: ""
+resolution: "combined"
 branch: ""
 worktree: ""
 review_level: ""
@@ -17,7 +17,7 @@ spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
 spec: ""
-note: ""
+note: "dropped(combined): 合并入 t0284：精简账户信息及发件人操作，删除查看该地址来信入口，保留普通搜索。"
 ---
 
 # Task 进展
@@ -30,7 +30,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2027-01-01T19:04:24+08:00 | dropped (combined): 合并入 t0284：精简账户信息及发件人操作，删除查看该地址来信入口，保留普通搜索。
 
 ## Review 处置
 

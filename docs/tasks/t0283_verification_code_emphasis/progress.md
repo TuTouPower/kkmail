@@ -4,9 +4,9 @@ slug: "verification_code_emphasis"
 title: "验证码目录突出数字和复制操作，弱化来源与时间"
 kind: "entry"
 created_at: "2027-01-01T18:49:52+08:00"
-status: "draft"
+status: "dropped"
 delivery_mode: ""
-resolution: ""
+resolution: "combined"
 branch: ""
 worktree: ""
 review_level: ""
@@ -17,7 +17,7 @@ spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
 spec: ""
-note: ""
+note: "dropped(combined): 合并入 t0282：验证码展示、遮码和复制与后台整理、重进加载一并验收。"
 ---
 
 # Task 进展
@@ -30,7 +30,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2027-01-01T19:04:24+08:00 | dropped (combined): 合并入 t0282：验证码展示、遮码和复制与后台整理、重进加载一并验收。
 
 ## Review 处置
 
