@@ -1216,6 +1216,18 @@ export interface components {
             /** Size */
             size: number | null;
         };
+        /** CodePageOut */
+        CodePageOut: {
+            /** Indexing */
+            indexing: boolean;
+            /** Items */
+            items: components["schemas"]["MessageOut"][];
+            /**
+             * Next Cursor
+             * @description Opaque keyset token; pass back as `cursor`.
+             */
+            next_cursor?: string | null;
+        };
         /** ConversationEntry */
         ConversationEntry: {
             /** Codes */
@@ -3833,7 +3845,10 @@ export interface operations {
     };
     verification_codes_api_mail_verification_codes_get: {
         parameters: {
-            query?: never;
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3846,7 +3861,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MessageOut"][];
+                    "application/json": components["schemas"]["CodePageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

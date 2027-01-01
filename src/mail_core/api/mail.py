@@ -41,7 +41,7 @@ from mail_core.mail.application.mutations import (
     set_message_read,
     trash_message,
 )
-from mail_core.mail.application.verification_codes import Verification, confirmed_alias, for_ids, recent
+from mail_core.mail.application.verification_codes import Verification, confirmed_alias, for_ids, code_page
 from mail_core.mail.application.queries import (
     messages_by_ids,
     AccountInboxStatsOut,
@@ -729,13 +729,21 @@ def api_original_source(message_id: UUID, response: Response):
         return source.decode("latin-1")
 
 
-@router.get("/verification-codes", response_model=list[MessageOut])
-def verification_codes(response: Response):
+class CodePageOut(PageOut):
+    indexing: bool
+
+
+@router.get("/verification-codes", response_model=CodePageOut)
+def verification_codes(response: Response, cursor: str | None = None, limit: int = Query(50, ge=1, le=100)):
     response.headers["Cache-Control"] = "no-store"
-    with get_session_factory()() as session:
-        hints = dict(recent(session))
+    with get_session_factory().begin() as session:
+        try:
+            hints, next_cursor, indexing = code_page(session, limit, cursor)
+        except InvalidCursor as exc:
+            raise HTTPException(400, str(exc)) from exc
         items = messages_by_ids(session, list(hints))
-        return _rows(items, account_emails_by_id(session, [i.account_id for i in items]), hints)
+        emails = account_emails_by_id(session, [i.account_id for i in items])
+        return CodePageOut(items=_rows(items, emails, hints), next_cursor=next_cursor, indexing=indexing)
 
 
 @router.get(

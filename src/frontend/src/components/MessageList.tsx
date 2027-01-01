@@ -1,11 +1,11 @@
 import { ComposeButton } from './compose_button'
 import { SwipeRow } from './swipe_row'
 import { maskCodes } from '../lib/mask_codes'
-import { CodeButtons, RecentCodes } from './verification_codes'
+import { CodeButtons } from './verification_codes'
 import { useSelection } from './use_selection'
 import { useMailListQueries } from './use_mail_list_queries'
 import { isSearchTrigger, useSearchInput } from './use_search_input'
-import { Highlight, SearchTools } from './search_tools'
+import { Highlight } from './search_tools'
 import { useLayoutEffect, memo, useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Search, RefreshCw, CheckCircle, SortAsc, Paperclip, X, Check, Flag, Mail, MailOpen, Trash2, ExternalLink, PanelLeft } from 'lucide-react'
@@ -429,13 +429,11 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
           )}
         </label>
         {quickSender && <button className="sort-btn" onClick={() => {
-          restoreScroll.current = quickSender.scroll
+          if (!quickSender.codesOpen) restoreScroll.current = quickSender.scroll
           setSearchInput(quickSender.query)
           setSearch(quickSender.query)
-          useMailStore.setState({ listFilter: quickSender.filter, sortNewest: quickSender.newest })
+          useMailStore.setState({ codesOpen: !!quickSender.codesOpen, listFilter: quickSender.filter, sortNewest: quickSender.newest })
         }}>返回之前的列表</button>}
-        <RecentCodes />
-        <SearchTools term={searching ? term : ''} />
         {selecting ? (
           <div style={{ height: 'auto', flexWrap: 'wrap' }} className="list-controls selection-bar" role="toolbar" aria-label="多选操作">
             <span className="selection-count ds-tabular-num">已选 <RollingNumber value={selectedIds.length} /> 封</span>

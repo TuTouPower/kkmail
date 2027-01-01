@@ -1952,3 +1952,21 @@
   align-items: center;
 }
 .reader-overflow button::after { content: attr(aria-label); }
+
+.code-record {
+  padding: 10px;
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+.code-record.selected { box-shadow: inset 0 0 0 1px var(--text); }
+.code-origin {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.code-origin small { color: var(--muted); }

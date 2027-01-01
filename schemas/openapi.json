@@ -642,6 +642,39 @@
         "title": "AttachmentOut",
         "type": "object"
       },
+      "CodePageOut": {
+        "properties": {
+          "indexing": {
+            "title": "Indexing",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MessageOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opaque keyset token; pass back as `cursor`.",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "indexing"
+        ],
+        "title": "CodePageOut",
+        "type": "object"
+      },
       "ConversationEntry": {
         "properties": {
           "codes": {
@@ -6471,20 +6504,56 @@
     "/api/mail/verification-codes": {
       "get": {
         "operationId": "verification_codes_api_mail_verification_codes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/MessageOut"
-                  },
-                  "title": "Response Verification Codes Api Mail Verification Codes Get",
-                  "type": "array"
+                  "$ref": "#/components/schemas/CodePageOut"
                 }
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [

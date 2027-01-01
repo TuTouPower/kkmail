@@ -1,5 +1,9 @@
-import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import type { schemas } from '../api/schemaTypes'
+import { PanelLeft, RefreshCw } from 'lucide-react'
+import { useIsWide } from '../lib/viewport'
+import { ComposeButton } from './compose_button'
+import { useEffect, useRef, useState, type Ref } from 'react'
+import { useInfiniteQuery } from '@tanstack/react-query'
 import { apiRequest } from '../api/client'
 import { mailCoreToMailItem, type MailCoreMessage } from '../api/mailCore'
 import { copyTextToClipboard } from '../lib/clipboard'
@@ -22,29 +26,79 @@ export function CodeButtons({ codes }: { codes?: string[] }) {
   </span>
 }
 
-export function RecentCodes() {
-  const [open, setOpen] = useState(false)
+export function CodeFolder({ active = true, sidebarToggleRef }: { active?: boolean; sidebarToggleRef?: Ref<HTMLButtonElement> }) {
   const hidden = useMailStore(s => s.hideCodes)
-  const records = useQuery({
-    queryKey: ['mail-core', 'recent-codes'],
-    queryFn: ({ signal }) => apiRequest<MailCoreMessage[]>('/api/mail/verification-codes', { signal }),
-    enabled: open, gcTime: 0, staleTime: 0, retry: false,
+  const selected = useMailStore(s => s.selectedKey)
+  const wide = useIsWide()
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(interval)
+  }, [])
+  const [error, setError] = useState('')
+  const pending = useRef<AbortController | null>(null)
+  useEffect(() => () => pending.current?.abort(), [active])
+  const records = useInfiniteQuery({
+    queryKey: ['mail-core', 'verification-codes'],
+    enabled: active,
+    initialPageParam: '',
+    queryFn: ({ pageParam, signal }) => apiRequest<schemas['CodePageOut']>(
+      '/api/mail/verification-codes' + (pageParam ? '?cursor=' + encodeURIComponent(pageParam) : ''), { signal }),
+    getNextPageParam: page => page.next_cursor ?? undefined,
+    refetchInterval: query => !query.state.error && query.state.data?.pages[0]?.indexing ? 500 : false,
+    gcTime: 0, retry: false,
   })
-  return <details open={open} onToggle={e => setOpen(e.currentTarget.open)} style={{ fontSize: 12, maxHeight: '40dvh', overflowY: 'auto' }}>
-    <summary style={{ cursor: 'pointer' }}>近期验证码</summary>
-    <label><input type="checkbox" checked={hidden} onChange={() => useMailStore.setState({ hideCodes: !hidden })} />隐藏验证码和摘要中的数字（原文除外）</label>
-    <button className="sort-btn" disabled={records.isFetching} onClick={() => void records.refetch()}>刷新验证码</button>
-    {open && (records.isFetching ? <p>正在读取…</p> : records.isError ? <p role="alert">验证码读取失败</p> :
-      !records.data?.length ? <p>最近 24 小时收件箱暂无验证码</p> : records.data.map(m => (
-        <div key={m.id} style={{ borderTop: '1px solid var(--line)', paddingBlock: 6, overflowWrap: 'anywhere' }}>
-          <button className="sort-btn" onClick={() => {
-            useMailStore.setState({ linkedMail: mailCoreToMailItem(m), selectedKey: m.id, mobileView: 'detail' })
-            setOpen(false)
-          }}>打开原信</button> {m.from_address} → {m.verification?.recipient || m.account_email}
-          <div>{m.sort_time && new Date(m.sort_time).toLocaleString()}
-            {m.verification?.expires_at && ' · 预计过期 ' + new Date(m.verification.expires_at).toLocaleString()}</div>
-          <CodeButtons codes={m.verification?.codes} />
+  const rows = records.data?.pages.flatMap(page => page.items) ?? []
+  const indexing = records.data?.pages[0]?.indexing
+  async function open(id: string) {
+    pending.current?.abort()
+    const request = new AbortController()
+    pending.current = request
+    setError('')
+    try {
+      const m = await apiRequest<MailCoreMessage>('/api/mail/messages/' + encodeURIComponent(id) + '/locate', { signal: request.signal })
+      if (request.signal.aborted) return
+      if (m.id !== id) throw new Error()
+      useMailStore.setState({ linkedMail: mailCoreToMailItem(m), selectedKey: id, mobileView: 'detail' })
+    } catch {
+      if (!request.signal.aborted) setError('原信不可用，请刷新验证码列表')
+    }
+  }
+  const store = useMailStore.getState()
+  return <section className="list-pane" style={active ? undefined : {display: 'none'}} aria-label="验证码列表">
+    <div className="list-header">
+      <div className="list-title-row">
+        <button ref={active ? sidebarToggleRef : undefined} className="list-primary-btn" aria-label="打开导航"
+          onClick={wide ? store.toggleSidebar : store.toggleMobileSidebar}><PanelLeft size={16}/></button>
+        <strong>验证码</strong>
+        <div className="list-primary-actions">
+          <ComposeButton/>
+          <button className="list-primary-btn" aria-label="刷新验证码" disabled={records.isFetching}
+            onClick={() => { setError(''); void records.refetch() }}><RefreshCw size={16}/></button>
         </div>
-      )))}
-  </details>
+      </div>
+      <label><input type="checkbox" checked={hidden} onChange={() => useMailStore.setState({ hideCodes: !hidden })}/>隐藏验证码</label>
+    </div>
+    <div className="message-list">
+      {error && <p role="alert">{error}</p>}
+      {records.isError ? <p role="alert">验证码读取失败 <button onClick={() => void (records.isFetchNextPageError
+        ? records.fetchNextPage() : records.refetch())}>重试</button></p> :
+        records.isPending ? <p role="status">正在读取验证码…</p> :
+        indexing ? <p role="status">正在整理历史邮件…</p> : !rows.length && <p>暂无验证码</p>}
+      {rows.map(m => {
+        const expires = m.verification?.expires_at
+        return <article key={m.id} className={'code-record apple-card' + (selected === m.id ? ' selected' : '')}>
+          <button className="code-origin" aria-label={'打开原信 ' + m.from_address} onClick={() => void open(m.id)}>
+            <strong>{m.from_address}</strong>
+            <span>{m.verification?.recipient || m.account_email}</span>
+            <small>{m.sort_time && new Date(m.sort_time).toLocaleString()}
+              {expires && (Date.parse(expires) <= now ? ' · 已过期' : ' · 预计过期 ' + new Date(expires).toLocaleString())}</small>
+          </button>
+          <CodeButtons codes={m.verification?.codes}/>
+        </article>
+      })}
+      {records.hasNextPage && !indexing && <button disabled={records.isFetching}
+        onClick={() => void records.fetchNextPage()}>加载更早验证码</button>}
+    </div>
+  </section>
 }

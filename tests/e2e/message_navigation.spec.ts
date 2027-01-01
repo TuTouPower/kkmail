@@ -16,7 +16,7 @@ async function inbox(page: Page) {
     const hit = messages.find(m => route.request().url().includes(m.id))
     return route.fulfill(hit ? { json: summary(hit) } : { status: 404, json: {} })
   })
-  await page.route('**/verification-codes', route => route.fulfill({ json: [summary(b)] }))
+  await page.route('**/verification-codes**', route => route.fulfill({ json: {items:[{...summary(b),verification:{codes:['001234']}}], indexing:false} }))
   const writes = trackMailWrites(page)
   await page.goto('/')
   const row = (m: typeof a) => page.locator('.message-row').filter({ hasText: m.subject })
@@ -57,8 +57,8 @@ test('menu, checkbox, keyboard, search, codes and reload track the reader', asyn
   await reading(b)
   await page.locator('input[name=search]').fill('')
   await row(a).click()
-  await page.getByText('近期验证码',{exact:true}).click()
-  await page.getByText('打开原信',{exact:true}).click()
+  await page.getByRole('button',{name:'验证码',exact:true}).click()
+  await page.getByRole('button',{name:/打开原信/}).click()
   await reading(b)
 })
 
@@ -113,4 +113,56 @@ test('write observer detects a send request with revision', async ({ page }) => 
   await page.route('**/test-draft/send?revision=7', route => route.fulfill({ json: {} }))
   await page.evaluate(() => fetch('/test-draft/send?revision=7', { method: 'POST' }).then(r => r.json()))
   expect(writes).toEqual(['/test-draft/send'])
+})
+
+test('junk verification mail opens without marking read or loading external images',async({page})=>{
+  const m={...createMockMessages()[0],id:'17263510-8509-4301-902f-30011b03bdaa',
+    body_html:'<p>Untrusted content</p><img src="https://images.invalid/pixel">'}
+  await setupStubApi(page,{authedInitially:true,messages:[m]})
+  const record={id:m.id,account_id:m.accountId,account_email:m.accountEmail,from_address:m.from,
+    subject:m.subject,sort_time:m.date,verification:{codes:['001234']},locations:[{role:'junk',folder_id:'spam'}]}
+  await page.route('**/verification-codes**',r=>r.fulfill({json:{items:[record],indexing:false}}))
+  await page.route('**/messages/*/locate',r=>r.fulfill({json:record}))
+  const network: string[] = []
+  const blocked = page.waitForEvent('requestfailed', req => req.url() === 'https://images.invalid/pixel')
+  page.on('request', req => {
+    if (req.url().includes('/remote-images') || (req.method() !== 'GET' && req.url().includes('/api/mail/'))) {
+      network.push(req.url())
+    }
+  })
+  await page.route('https://images.invalid/**', route => {
+    network.push(route.request().url())
+    return route.abort()
+  })
+  await page.goto('/')
+  await page.getByRole('button',{name:'验证码',exact:true}).click()
+  await page.getByRole('button',{name:/打开原信/}).click()
+  await expect(page).toHaveURL('/#message='+m.id)
+  await expect(page.getByText('远程图片已拦截',{exact:true})).toBeVisible()
+  await expect(page.frameLocator('iframe.email-body-frame').locator('body')).toContainText('Untrusted content')
+  expect((await blocked).failure()?.errorText).toBe('csp')
+  expect(network).toEqual([])
+})
+
+test('sender filter returns to the scrolled second verification page', async ({ page }) => {
+  const { b } = await inbox(page)
+  const record = { id:b.id, account_id:b.accountId, account_email:b.accountEmail, from_address:b.from,
+    subject:b.subject, sort_time:b.date, verification:{codes:['001234']} }
+  const first = Array.from({length:24},(_,i)=>({...record,id:'other-'+i,from_address:'first@example.org'}))
+  await page.route('**/verification-codes**', route => route.fulfill({json:
+    route.request().url().includes('cursor=next') ? {items:[record],indexing:false} :
+      {items:first,next_cursor:'next',indexing:false}}))
+  await page.getByRole('button',{name:'验证码',exact:true}).click()
+  await page.getByRole('button',{name:'加载更早验证码'}).click()
+  const target = page.getByRole('button',{name:'打开原信 '+b.from})
+  await target.click()
+  const list = page.locator('.list-pane .message-list')
+  const top = await list.evaluate(el=>el.scrollTop)
+  expect(top).toBeGreaterThan(0)
+  await page.getByRole('button',{name:'发件人菜单'}).click()
+  await page.getByRole('menuitem',{name:'查看该地址的来信'}).click()
+  await expect(page.getByLabel('搜索邮件',{exact:true})).toHaveValue(b.from)
+  await page.getByRole('button',{name:'返回之前的列表'}).click()
+  await expect(target).toBeInViewport()
+  expect(await list.evaluate(el=>el.scrollTop)).toBe(top)
 })

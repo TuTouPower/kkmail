@@ -110,13 +110,15 @@ def test_partial_missing_and_corrupt_files(monkeypatch):
     assert len(files) == 100 and 'broken' in missing and '100' in missing and len(missing) >= 3
 
 
-def test_reply_lookup_indexes_follow_reply_column_and_preserve_schema():
+def test_index_migrations_preserve_mail_schema_and_reply_dependencies():
     from mail_core.db import baseline
     from alembic.script import ScriptDirectory
     scripts = ScriptDirectory.from_config(baseline.alembic_config())
     assert scripts.get_heads() == [baseline.CURRENT_HEAD_REVISION]
     revisions = [r.revision for r in scripts.walk_revisions()]
-    assert revisions[:3] == ["20270101_0005", "20261230_0004", "20261230_0003"]
+    assert scripts.get_revision("20270101_0005").down_revision == "20261230_0004"
+    assert scripts.get_revision("20261230_0004").down_revision == "20261230_0003"
+    assert scripts.get_revision("20270101_0006").down_revision == "20270101_0005"
     assert revisions[-1] == baseline.UNIFIED_BASELINE_REVISION
     tables = baseline._baseline_metadata().tables
     assert set(tables) == baseline.REQUIRED_TABLES

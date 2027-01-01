@@ -18,7 +18,7 @@ export function MailTarget() {
     let pending: AbortController | undefined
     let resetting = false
     const unsubscribe = useMailStore.subscribe((state, previous) => {
-      if (resetting || (state.selectedKey === previous.selectedKey && state.view === previous.view && state.outboxOpen === previous.outboxOpen)) return
+      if (resetting || (state.selectedKey === previous.selectedKey && state.view === previous.view && state.outboxOpen === previous.outboxOpen && state.codesOpen === previous.codesOpen)) return
       pending?.abort()
       setError('')
       if (state.selectedKey || location.hash.startsWith('#message=')) {

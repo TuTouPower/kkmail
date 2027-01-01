@@ -291,6 +291,9 @@ class Message(Base):
     __tablename__ = "messages"
     __table_args__ = (
         UniqueConstraint("account_id", "remote_id", name="uq_messages_account_remote"),
+        Index("ix_messages_codes_pending", "id", postgresql_where=text("has_code IS NULL")),
+        Index("ix_messages_codes_time", text("sort_time DESC NULLS LAST"), text("id DESC"),
+              postgresql_where=text("has_code IS TRUE")),
         Index("ix_messages_account_sort", "account_id", "sort_time"),
         Index("ix_messages_sort_id", "sort_time", "id"),
         Index("ix_messages_account_internet_id", "account_id", "internet_message_id"),
@@ -311,6 +314,7 @@ class Message(Base):
         nullable=False,
     )
     remote_id: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    has_code: Mapped[Optional[bool]] = mapped_column(Boolean)
     internet_message_id: Mapped[Optional[str]] = mapped_column(String(998))
     subject: Mapped[str] = mapped_column(
         Text, nullable=False, default="", server_default=text("''")

@@ -54,6 +54,7 @@ function renderDisclosureIcon(expanded: boolean) {
 }
 
 function Sidebar() {
+  const codesOpen = useMailStore(s => s.codesOpen)
   const outboxOpen = useMailStore(s => s.outboxOpen)
   const view = useMailStore((state) => state.view)
   const setView = useMailStore((state) => state.setView)
@@ -632,7 +633,7 @@ function Sidebar() {
   ) {
     const key = scope.type === 'all' ? `all:${category}` : `group:${scope.id}:${category}`
     const expanded = expandedCategories.includes(key)
-    const active = !outboxOpen && (
+    const active = !codesOpen && !outboxOpen && (
       scope.type === 'all'
         ? (category === 'inbox' && view.type === 'allInbox' && listFilter === 'all') ||
           (view.type === 'favorite' && !view.accountId && view.category === category)
@@ -649,7 +650,7 @@ function Sidebar() {
 
     const accountRows = categoryAccounts.map((account) => {
       const unread = accountUnread(account.id)
-      const activeAccount = !outboxOpen && view.type === 'favorite' && view.category === category && view.accountId === account.id
+      const activeAccount = !codesOpen && !outboxOpen && view.type === 'favorite' && view.category === category && view.accountId === account.id
       return (
         <div key={account.id} className="tree-category-account-row">
           <button
@@ -742,7 +743,7 @@ function Sidebar() {
   ) {
     const expanded = expandedAccounts.includes(account.id)
     const unread = accountUnread(account.id)
-    const selected = !outboxOpen && view.type === 'account' && view.accountId === account.id
+    const selected = !codesOpen && !outboxOpen && view.type === 'account' && view.accountId === account.id
     const targetContext = sourceList === 'master' ? 'master' : `group:${ownerGroupId}`
     return (
       <div
@@ -973,6 +974,10 @@ function Sidebar() {
               <span className="tree-label">所有账号</span>
             </button>
           </div>
+          {sidebarSections.allAccounts && <div className={'tree-category-heading' + (codesOpen ? ' active' : '')} style={{ paddingLeft:24 }}>
+            <button className="tree-nav-row tree-category-row" aria-pressed={codesOpen}
+              onClick={useMailStore.getState().openCodes}><MailOpen size={16}/><span className="tree-label">验证码</span></button>
+          </div>}
           {sidebarSections.allAccounts &&
             (IS_TEST_ENV ? (
               <div>{CATEGORY_ITEMS.map(({ category, label, icon: Icon }) => renderCategory(category, label, Icon, { type: 'all' }))}</div>

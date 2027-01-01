@@ -1,0 +1,16 @@
+{
+  "tid": "t0276",
+  "attempt": 1,
+  "execution_id": "6ba7e2cab9154336bb992b5bcb228ffb",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0276_local_verification_folder",
+  "base_sha": "2b8e5f356cb5632464cfafbd7ee1d061dbba874d",
+  "spec_source_sha": "563c314a9cbed28a05e98d8e8d51fc815d7f3e5d",
+  "tests": "二轮目录组件 2 通过，类型检查与变更文件 lint 通过。隔离 PG 验证码与迁移 26 通过，触发器调整后专项 2 通过。Vitest 定向 6 通过，过期状态调整后 code_folder 2 通过。变更文件 lint、类型、OpenAPI 校验和构建通过。",
+  "blackbox": "二轮定向 Chromium 复验第二页快筛返回滚动位置一致，真实全栈 3 例通过，见 .scratch/e2e_t0276/return.log 和 .scratch/e2e_t0276/return_stack.log。真实 FastAPI、PG、Worker、Chromium 定向验证搜索清理、桌面和手机验证码复制与原信恢复，3 通过，过期显示修复后 2 通过。Chromium 垃圾邮件图片阻断与目录导航 2 通过。证据 .scratch/e2e_t0276/stack_final.log，.scratch/e2e_t0276/expiry.log，.scratch/e2e_t0276/navigation.log，.scratch/e2e_t0276/code_pg_final.log。",
+  "review": "PASS，Round 3 两轴均通过，首轮快筛返回问题已修复。",
+  "review_scope": "350fa729612d1719",
+  "follow_up_tasks": [],
+  "findings": []
+}

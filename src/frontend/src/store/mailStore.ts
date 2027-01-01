@@ -19,6 +19,8 @@ interface MailUiState {
   linkedMail?: MailItem
   composeSeed?: Editor
   composePanel?: 'edit' | 'mini' | null
+  codesOpen: boolean
+  openCodes: () => void
   outboxOpen: boolean
   outgoingId?: string
   openOutbox: () => void
@@ -51,7 +53,7 @@ interface MailUiState {
   openSmartView: (filter: 'all' | 'unread' | 'flagged') => void
   selectedKey: string | null
   setSelectedKey: (key: string | null) => void
-  quickSender?: { query: string; scroll: number; filter: MailUiState["listFilter"]; newest: boolean }
+  quickSender?: { codesOpen?: boolean; query: string; scroll: number; filter: MailUiState["listFilter"]; newest: boolean }
   search: string
   setSearch: (q: string) => void
   listFilter: 'all' | 'unread' | 'flagged'
@@ -82,6 +84,7 @@ interface MailUiState {
 // two cannot drift: selection is dropped, the reader returns to the list, and the mobile drawer closes.
 const navigationReset = () => ({
   outboxOpen: false,
+  codesOpen: false,
   outgoingId: undefined,
   selectedKey: null,
   selectedIds: [] as string[],
@@ -127,6 +130,8 @@ export const useMailStore = create<MailUiState>()(
       hideCodes: true,
       threadEnabled: true,
       outboxOpen: false,
+      codesOpen: false,
+      openCodes: () => set({ ...navigationReset(), view: { type: 'allInbox' }, codesOpen: true }),
       openOutbox: () => set({ ...navigationReset(), outboxOpen: true }),
       setSelectedKey: (key) => set(key === null
         ? { selectedKey: null, linkedMail: undefined, mobileView: 'list' }

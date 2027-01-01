@@ -306,7 +306,7 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
               senderMenuHide(true)
               const state = useMailStore.getState()
               const scroll = document.querySelector('.message-list')?.scrollTop ?? 0
-              useMailStore.setState({ quickSender: state.quickSender ?? { query: state.search, scroll, filter: state.listFilter, newest: state.sortNewest },
+              useMailStore.setState({ codesOpen: false, quickSender: state.quickSender ?? { codesOpen: state.codesOpen, query: state.search, scroll, filter: state.listFilter, newest: state.sortNewest },
                 search: senderAddress, selectedIds: [], mobileView: 'list' })
             }}>查看该地址的来信</button></PopoverSurface></> : ''}
           </div>
