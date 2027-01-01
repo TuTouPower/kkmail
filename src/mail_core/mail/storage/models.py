@@ -630,6 +630,10 @@ class SenderRemoteImageAllow(Base):
 class OutgoingMessage(Base):
     """Local-only draft. Recipient lists never become account aliases."""
     __tablename__ = "outgoing_messages"
+    __table_args__ = (
+        Index("ix_outgoing_visible_page", "updated_at", "id",
+              postgresql_where=text("state <> 'accepted'")),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     revision: Mapped[int] = mapped_column(Integer, nullable=False)

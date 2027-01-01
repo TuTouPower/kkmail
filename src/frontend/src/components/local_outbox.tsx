@@ -1,8 +1,8 @@
-import { useEffect, useState, type Ref } from 'react'
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState, type Ref } from 'react'
+import { type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, PanelLeft, RefreshCw } from 'lucide-react'
 import { apiRequest } from '../api/client'
-import { addresses, type Outgoing, type OutgoingCursor, type OutgoingDetail } from '../lib/composer'
+import { addresses, type Outgoing, type OutgoingDetail } from '../lib/composer'
 import { errorMessage } from '../lib/actions'
 import { useMailStore } from '../store/mailStore'
 import { useIsWide } from '../lib/viewport'
@@ -25,22 +25,100 @@ function Undo({ row, action }: { row: Outgoing; action: () => void }) {
   }}>撤销发送</button>
 }
 
-function useOutbox() {
+class RangeChanged extends Error {}
+
+type Page = { rows: Outgoing[]; next?: Outgoing }
+type Cursor = { after: Outgoing; expected: Outgoing; index: number; selected?: string } | null
+const size = 50
+
+// Compare instants to microsecond precision. Send the original timestamp back unchanged.
+function orderKey(row: Outgoing) {
+  const fraction = row.updated_at.match(/\.(\d+)/)?.[1] ?? ''
+  return new Date(row.updated_at).toISOString().slice(0, 19) + fraction.padEnd(6, '0') + row.id
+}
+
+// A non-boundary row may move to a page already read. Never commit a
+// multi-request refresh that loses a selection still visible on the server.
+async function verifySelection(cursor: Cursor, rows: Outgoing[], signal: AbortSignal) {
+  const id = useMailStore.getState().outgoingId
+  if (!id || cursor?.selected === id || rows.some(row => row.id === id)) return
+  try {
+    const current = await apiRequest<Outgoing>(base + '/' + id, { signal })
+    if (current.state !== 'accepted') throw new RangeChanged()
+  } catch (e) {
+    if ((e as {status?:number}).status !== 404) throw e
+  }
+}
+
+async function readPage(cursor: Cursor, signal: AbortSignal, previous?: InfiniteData<Page>): Promise<Page> {
+  const end = previous?.pages.at(-1)
+  const boundary = end?.rows.at(-1)
+  const refreshingTail = previous && (cursor?.index ?? 0) === previous.pages.length - 1
+  const rows: Outgoing[] = []
+  let after = cursor?.after
+  let expected = cursor?.expected
+  for (;;) {
+    const params = new URLSearchParams({ limit: String(size + 1), visible_only: 'true' })
+    if (after) {
+      params.set('before_updated_at', after.updated_at)
+      params.set('before_id', after.id)
+    }
+    const batch = await apiRequest<Outgoing[]>(base + '?' + params, { signal })
+    signal.throwIfAborted()
+    // Discard a torn refresh before it can close a visible selection.
+    if (expected && (!batch[0] || orderKey(batch[0]) !== orderKey(expected) ||
+      batch[0].revision !== expected.revision)) throw new RangeChanged()
+    rows.push(...batch.slice(0, size))
+    if (batch.length <= size) {
+      if (cursor || after) await verifySelection(cursor, rows, signal)
+      return { rows }
+    }
+    const last = batch[size - 1]
+    if (!refreshingTail || !boundary || (end?.next && orderKey(last) <= orderKey(boundary))) {
+      if (refreshingTail && (cursor || after)) await verifySelection(cursor, rows, signal)
+      return { rows, next: batch[size] }
+    }
+    // New arrivals can push an already loaded item past the last page.
+    if (after && orderKey(last) >= orderKey(after)) throw new Error('分页游标未前进')
+    expected = batch[size]
+    after = last
+  }
+}
+
+function useOutbox(poll = false) {
+  const client = useQueryClient()
   const result = useInfiniteQuery({
     queryKey: outKey,
-    initialPageParam: null as OutgoingCursor,
-    queryFn: ({ pageParam, signal }) => {
-      const params = new URLSearchParams({ limit: '50', visible_only: 'true' })
-      if (pageParam) {
-        params.set('before_updated_at', pageParam.updated_at)
-        params.set('before_id', pageParam.id)
+    initialPageParam: null as Cursor,
+    queryFn: ({ pageParam, signal }) => readPage(pageParam, signal, client.getQueryData<InfiniteData<Page>>(outKey)),
+    getNextPageParam: (page, pages) => {
+      if (!page.next) return undefined
+      const id = useMailStore.getState().outgoingId
+      return {
+        expected: page.next, after: page.rows[page.rows.length - 1], index: pages.length,
+        selected: id && pages.some(p => p.rows.some(row => row.id === id)) ? id : undefined,
       }
-      return apiRequest<Outgoing[]>(base + '?' + params, { signal })
     },
-    getNextPageParam: page => page.length === 50 ? page[49] : undefined,
-    refetchInterval: 2500,
+    refetchInterval: poll ? 2500 : false,
+    retry: false,
   })
-  return { ...result, rows: result.data?.pages.flat() ?? [] }
+  const retrying = useRef(false)
+  const { error, refetch, isSuccess } = result
+  useEffect(() => {
+    if (isSuccess) retrying.current = false
+    if (poll && error instanceof RangeChanged && !retrying.current) {
+      retrying.current = true
+      void refetch()
+    }
+  }, [poll, error, isSuccess, refetch])
+  const unique = new Map<string, Outgoing>()
+  for (const page of result.data?.pages ?? []) {
+    for (const row of page.rows) {
+      const prior = unique.get(row.id)
+      if (!prior || prior.revision < row.revision) unique.set(row.id, row)
+    }
+  }
+  return { ...result, rows: [...unique.values()] }
 }
 
 function back() {
@@ -50,7 +128,7 @@ function back() {
 export function OutboxList({ sidebarToggleRef }: {sidebarToggleRef?: Ref<HTMLButtonElement>}) {
   const wide = useIsWide()
   const id = useMailStore(s => s.outgoingId)
-  const { rows, isError, isPending, hasNextPage, isFetching, fetchNextPage, refetch } = useOutbox()
+  const { rows, isError, isPending, hasNextPage, isFetching, fetchNextPage, refetch } = useOutbox(true)
   const store = useMailStore.getState()
   return <section className="list-pane" aria-label="本地发件箱列表">
     <div className="list-header"><div className="list-title-row">
@@ -97,21 +175,35 @@ function OutboxDetail({ row }: {row: Outgoing}) {
     enabled: !row.history,
     retry:false,
   })
-  const draft = detail.data?.draft
+  const history = row.history || detail.data?.history
+  const draft = detail.data && !detail.data.history ? detail.data.draft : undefined
   async function act(action: 'delete' | 'undo' | 'edit') {
-    if (busy || (action==='delete' && !window.confirm('删除这封待发送邮件？'))) return
+    if (history || busy || (action==='delete' && !window.confirm('删除这封待发送邮件？'))) return
     setBusy(true)
     setNotice('')
     try {
       if (action !== 'edit') {
-        await apiRequest(url + (action==='undo'?'/undo':'') + '?revision=' + row.revision,
+        const updated = await apiRequest<Outgoing | true>(url + (action==='undo'?'/undo':'') + '?revision=' + row.revision,
           {method:action==='undo'?'POST':'DELETE'})
+        if (action === 'delete' && useMailStore.getState().outgoingId === row.id) back()
+        await query.cancelQueries({queryKey:outKey})
+        query.setQueryData<InfiniteData<Page>>(outKey, old => old && ({
+          ...old,
+          pages: old.pages.map(page => ({
+            ...page,
+            rows: page.rows.flatMap(item => {
+              if (item.id !== row.id) return [item]
+              if (updated === true) return []
+              return [item.revision > updated.revision ? item : updated]
+            }),
+          })),
+        }))
         await query.invalidateQueries({queryKey:outKey})
         return
       }
       if (!draft || detail.data?.revision !== row.revision || detail.data.state !== row.state) throw new Error('请刷新后重试')
       if (useMailStore.getState().composePanel) throw new Error('请先关闭当前写信窗口')
-      const copy = {...draft}
+      const copy = {...draft, files: draft.files ?? []}
       let revision = row.revision
       if (row.state !== 'draft') {
         if (row.state === 'partial') {
@@ -136,15 +228,25 @@ function OutboxDetail({ row }: {row: Outgoing}) {
     <p>{row.sender} · {states[row.state]} · {new Date(row.submitted_at ?? row.updated_at).toLocaleString()}</p>
     {row.refused.length > 0 && <p>拒收：{row.refused.join(', ')}</p>}
     {notice && <p role="alert">{notice}</p>}
-    {!row.history && <fieldset disabled={busy} style={{border:0,padding:0}}>
+    {history && <p>历史回执</p>}
+    {!history && <fieldset disabled={busy} style={{border:0,padding:0}}>
       {row.state==='waiting' && <Undo key={row.revision} row={row} action={()=>void act('undo')}/>}
       {['draft','partial','rejected'].includes(row.state) && <button disabled={!draft} onClick={()=>void act('edit')}>
         {row.state==='partial'?'编辑拒收地址':'继续编辑'}</button>}
       {row.state==='draft' && <button onClick={()=>void act('delete')}>删除</button>}
-      {detail.isError && <button onClick={()=>void detail.refetch()}>重新读取详情</button>}
+      {detail.isError && <><p role="alert">{errorMessage(detail.error, '读取详情失败')}</p>
+        <button onClick={()=>void detail.refetch()}>重新读取详情</button></>}
     </fieldset>}
-    {draft && <><p>收件人：{draft.to}</p>{draft.cc && <p>抄送：{draft.cc}</p>}{draft.bcc && <p>密送：{draft.bcc}</p>}
-      {draft.files.map(f=><div key={f.id}>{f.name}</div>)}
-      <div style={{whiteSpace:'pre-wrap'}}>{draft.text}</div></>}
+    {!history && draft && <DraftContent draft={draft}/>}
   </article>
+}
+
+function DraftContent({ draft }: { draft: Extract<OutgoingDetail, { history: false }>['draft'] }) {
+  return <>
+    <p>收件人：{draft.to}</p>
+    {draft.cc && <p>抄送：{draft.cc}</p>}
+    {draft.bcc && <p>密送：{draft.bcc}</p>}
+    {draft.files?.map(file => <div key={file.id}>{file.name}</div>)}
+    <div style={{ whiteSpace: 'pre-wrap' }}>{draft.text}</div>
+  </>
 }

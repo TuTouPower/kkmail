@@ -1,0 +1,16 @@
+{
+  "tid": "t0280",
+  "attempt": 1,
+  "execution_id": "1e70f1059f8a4a91b4760620d73422db",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0280_outgoing_history_detail_model",
+  "base_sha": "ee93284569fcbedc0fc7c97e10fe98898242d25b",
+  "spec_source_sha": "541c0e3f09a275c0f1f4c02744810c0a89b6cccf",
+  "tests": "隔离 PG 出站与分页定向 9 通过，Vitest local_outbox 与 composer 17 通过，OpenAPI 导出校验与生成类型校验、变更文件 oxlint、tsc、Vite 构建和 git diff --check 通过。",
+  "blackbox": "Uvicorn + 隔离 PostgreSQL + Chromium 登录后打开历史回执、比对详情与摘要、校验错误页大小提示、续写普通草稿并重读。历史无写入或编辑入口，续写只执行一次 PUT，无发送。证据 .scratch/e2e_t0280/browser2.log，.scratch/e2e_t0280/pg2.log。",
+  "review": "Round 2 代码与测试均 PASS，首轮两项均修复。",
+  "review_scope": "b4635c63bd1ef47c",
+  "follow_up_tasks": [],
+  "findings": []
+}

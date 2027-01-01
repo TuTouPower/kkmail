@@ -1,0 +1,16 @@
+{
+  "tid": "t0277",
+  "attempt": 1,
+  "execution_id": "028c3b48b5424876b208d7374ab615ba",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0277_outbox_pagination_index",
+  "base_sha": "541c0e3f09a275c0f1f4c02744810c0a89b6cccf",
+  "spec_source_sha": "541c0e3f09a275c0f1f4c02744810c0a89b6cccf",
+  "tests": "隔离 PG 定向分页、可见性和结构漂移 4 项通过，分页与大字段成本文件 2 项通过（含重复的分页用例）。OpenAPI 校验与 git diff --check 通过。",
+  "blackbox": "独立 Uvicorn + PostgreSQL，HTTP 登录并取 12 页共 600 项与全排序一致，第 13 页为空。隔离库 pg_dump 后跨库恢复，升级、回退、再升级后 7 种状态、修订号、附件和 Blob 引用逐字段一致，未启动投递。证据 .scratch/e2e_t0277/http.log，.scratch/e2e_t0277/restore.log，.scratch/e2e_t0277/compare.log，.scratch/e2e_t0277/toast.log，.scratch/e2e_t0277/cost.log，.scratch/e2e_t0277/pg.log。",
+  "review": "PASS，Round 1 零 finding",
+  "review_scope": "bd8363d089df8ff0",
+  "follow_up_tasks": [],
+  "findings": []
+}

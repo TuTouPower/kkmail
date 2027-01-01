@@ -289,3 +289,98 @@ def test_local_edits_and_receipt_do_not_mutate_provider_folders(setup_sender):
         session.add(OutgoingMessage(id=uuid.uuid4(), revision=1, state="accepted",
                                     content={"sender_id": str(aid)}, updated_at=datetime.now(timezone.utc)))
     assert_remote_unchanged()
+
+
+@pytest.mark.parametrize("outcome", ["partial", "rejected"])
+def test_receipt_detail_survives_retry_deletion_and_rejects_writes(setup_sender, monkeypatch, outcome):
+    client, body = setup_sender
+    uid = uuid.uuid4()
+    original = f"/api/outgoing/{uid}"
+    monkeypatch.setattr("mail_core.api.outgoing._wait_and_send", lambda *args: None)
+    body["cc"] = "other@example.org"
+    assert client.put(original + "?revision=0", json=body).is_success
+    assert client.post(original + "/send?revision=1").is_success
+    with patch("mail_core.mail.application.outgoing.submit_for_account",
+               return_value=SubmissionResult(outcome, (body["cc"],))) as submit:
+        deliver(uid, 2)
+        before = client.get(original).json()
+        assert before["state"] == outcome
+        assert before["history"] is False
+        assert before["draft"]["text"] == body["text"]
+        assert before["draft"]["to"] == body["to"]
+        assert client.put(original + "?revision=3", json=body).is_success
+        receipt = next(row for row in client.get("/api/outgoing").json() if row["history"])
+        url = "/api/outgoing/" + receipt["id"]
+        assert receipt["id"] != str(uid)
+        assert client.delete(original + "?revision=4").is_success
+        assert TestClient(app).get(url).status_code == 401
+        result = client.get(url)
+        assert result.status_code == 200
+        assert result.json() == receipt
+        assert "draft" not in receipt
+        for field in ("sender_id", "sender", "subject", "state", "submitted_at", "updated_at", "refused"):
+            assert receipt[field] == before[field]
+        for method, suffix in [("PUT", ""), ("DELETE", ""), ("POST", "/send"), ("POST", "/undo")]:
+            response = client.request(method, url + suffix, params={"revision": receipt["revision"]},
+                                      json=body if method == "PUT" else None)
+            assert response.status_code == 409
+        assert client.get(url).json() == receipt
+        assert submit.call_count == 1
+
+
+def test_outgoing_validation_contract_and_redaction(setup_sender):
+    client, _ = setup_sender
+    uid = str(uuid.uuid4())
+    secret = "sensitive-invalid-value"
+    for method, suffix, expected in [
+        ("GET", "?state=" + secret, "筛选"), ("GET", "?visible_only=" + secret, "筛选"),
+        ("GET", "?exclude_draft=" + secret, "筛选"), ("GET", "?limit=0", "分页大小"),
+        ("GET", "?before_id=" + secret, "游标"), ("GET", "?before_updated_at=" + secret, "游标"),
+        ("GET", "?before_id=" + uid, "成对"), ("GET", "?before_updated_at=2026-01-01T00:00:00Z", "成对"),
+        ("GET", "/" + secret, "标识"), ("GET", "/original/" + uid + "?action=" + secret, "操作"),
+        ("POST", "/" + uid + "/undo?revision=-1", "修订号"),
+        ("DELETE", "/" + uid + "?revision=" + secret, "修订号"),
+        ("POST", "/" + uid + "/send", "修订号"),
+        ("PUT", "/" + uid + "?revision=0", "附件"),
+    ]:
+        response = client.request(method, "/api/outgoing" + suffix,
+                                  json={"text": secret, "files": [{"data": secret}]} if method == "PUT" else None)
+        assert response.status_code == 422
+        assert list(response.json()) == ["detail"]
+        assert isinstance(response.json()["detail"], str)
+        assert expected in response.json()["detail"]
+        assert secret not in response.text
+    other = client.get("/api/mail/messages/not-a-uuid")
+    assert other.status_code == 422 and isinstance(other.json()["detail"], list)
+    paths = app.openapi()["paths"]
+    for path, operations in paths.items():
+        if path.startswith("/api/outgoing"):
+            for operation in operations.values():
+                schema = operation["responses"]["422"]["content"]["application/json"]["schema"]
+                assert schema["$ref"] == "#/components/schemas/OutgoingValidationError"
+    detail = paths["/api/outgoing/{uid}"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+    schemas = app.openapi()["components"]["schemas"]
+    branches = [schemas[ref["$ref"].rsplit("/", 1)[-1]] for ref in detail["anyOf"]]
+    assert len(branches) == 2
+    for branch in branches:
+        assert "history" in branch["required"]
+        flag = branch["properties"]["history"]
+        assert flag["type"] == "boolean"
+        assert flag["const"] is ("draft" not in branch["properties"])
+        if not flag["const"]:
+            assert "draft" in branch["required"]
+
+
+def test_outgoing_cursor_requires_zoned_date_time_and_preserves_offset(setup_sender):
+    client, body = setup_sender
+    uid = uuid.uuid4()
+    assert client.put(f"/api/outgoing/{uid}?revision=0", json=body).is_success
+    with get_session_factory().begin() as db:
+        db.get(OutgoingMessage, uid).updated_at = datetime(2026, 1, 1, microsecond=1, tzinfo=timezone.utc)
+    for raw in ["1700000000", "1700000000.01", "2026-01-01", "2026-01-01T00:00:00", "2026-01-01 08:00:00+08:00"]:
+        response = client.get("/api/outgoing", params={"before_id": str(uid), "before_updated_at": raw})
+        assert response.status_code == 422
+        assert "游标" in response.json()["detail"] and raw not in response.text
+    for raw in ["2026-01-01T00:00:00.000002Z", "2026-01-01T08:00:00.000002+08:00"]:
+        response = client.get("/api/outgoing", params={"before_id": str(uid), "before_updated_at": raw})
+        assert [item["id"] for item in response.json()] == [str(uid)]

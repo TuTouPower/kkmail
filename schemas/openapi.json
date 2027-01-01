@@ -2404,7 +2404,7 @@
         "title": "OriginalDraft",
         "type": "object"
       },
-      "OutgoingDetail": {
+      "OutgoingDraftDetail": {
         "properties": {
           "draft": {
             "$ref": "#/components/schemas/Draft"
@@ -2422,7 +2422,7 @@
             "title": "Due At"
           },
           "history": {
-            "default": false,
+            "const": false,
             "title": "History",
             "type": "boolean"
           },
@@ -2501,11 +2501,113 @@
         "required": [
           "id",
           "state",
+          "history",
           "revision",
           "updated_at",
           "draft"
         ],
-        "title": "OutgoingDetail",
+        "title": "OutgoingDraftDetail",
+        "type": "object"
+      },
+      "OutgoingReceipt": {
+        "properties": {
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "history": {
+            "const": true,
+            "title": "History",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "refused": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Refused",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "sender": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender"
+          },
+          "sender_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Id"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "history",
+          "revision",
+          "updated_at"
+        ],
+        "title": "OutgoingReceipt",
         "type": "object"
       },
       "OutgoingSummary": {
@@ -2606,6 +2708,19 @@
           "updated_at"
         ],
         "title": "OutgoingSummary",
+        "type": "object"
+      },
+      "OutgoingValidationError": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "OutgoingValidationError",
         "type": "object"
       },
       "PageOut": {
@@ -6685,11 +6800,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/OutgoingValidationError"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -6759,11 +6874,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/OutgoingValidationError"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -6796,6 +6911,7 @@
             "name": "revision",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Revision",
               "type": "integer"
             }
@@ -6817,11 +6933,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/OutgoingValidationError"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -6853,7 +6969,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OutgoingDetail"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OutgoingDraftDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/OutgoingReceipt"
+                    }
+                  ],
+                  "title": "Response Detail Api Outgoing  Uid  Get"
                 }
               }
             },
@@ -6863,11 +6987,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/OutgoingValidationError"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -6898,6 +7022,7 @@
             "name": "revision",
             "required": true,
             "schema": {
+              "minimum": 0,
               "title": "Revision",
               "type": "integer"
             }
@@ -6928,11 +7053,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/OutgoingValidationError"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -6965,6 +7090,7 @@
             "name": "revision",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Revision",
               "type": "integer"
             }
@@ -6985,11 +7111,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/OutgoingValidationError"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
@@ -7022,6 +7148,7 @@
             "name": "revision",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Revision",
               "type": "integer"
             }
@@ -7042,11 +7169,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/OutgoingValidationError"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Unprocessable Content"
           }
         },
         "security": [
