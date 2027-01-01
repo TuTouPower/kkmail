@@ -9,7 +9,7 @@ import LoginPage from './components/LoginPage'
 import ColumnResize from './components/ColumnResize'
 import ErrorBoundary from './components/ErrorBoundary'
 import { UNAUTHORIZED_EVENT, api } from './api/client'
-import { queryClient } from './api/queries'
+import { queryClient, queryKeys } from './api/queries'
 import './design-system/tokens.css'
 import './design-system/base.css'
 import './design-system/components.css'
@@ -138,6 +138,7 @@ function App() {
     const onUnauthorized = () => {
       setSessionCheckFailed(false)
       setAuthed(false)
+      queryClient.removeQueries({ queryKey: queryKeys.verificationCodes })
     }
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
     return () => {
@@ -184,6 +185,7 @@ function App() {
             if (consumeOAuthReturnIfPresent()) {
               setOAuthReturnPending(true)
             }
+            queryClient.removeQueries({ queryKey: queryKeys.verificationCodes })
             void queryClient.invalidateQueries()
           }}
         />

@@ -279,12 +279,14 @@ def test_disabled_accounts_are_excluded_from_aggregate_scopes_but_remain_directl
         _all_events = [item for _seq, item in (get_dispatcher().fetch_since(after_seq=0, limit=10000) or [])]
         account_updates = [e for e in _all_events if e.account_id == str(disabled_id) and e.event_type == "account.updated"]
         enabled_account_updates = [e for e in _all_events if e.account_id == str(enabled_id) and e.event_type == "account.updated"]
-        assert [event.payload for event in account_updates] == [{"sync_enabled": True}]
+        assert [event.payload for event in account_updates] == [
+            {"account_id": str(disabled_id), "sync_enabled": True}
+        ]
         assert [event.payload for event in enabled_account_updates] == [
-            {"sync_enabled": False},
-            {"sync_enabled": True},
-            {"sync_enabled": False},
-            {"sync_enabled": True},
+            {"account_id": str(enabled_id), "sync_enabled": False},
+            {"account_id": str(enabled_id), "sync_enabled": True},
+            {"account_id": str(enabled_id), "sync_enabled": False},
+            {"account_id": str(enabled_id), "sync_enabled": True},
         ]
 
 

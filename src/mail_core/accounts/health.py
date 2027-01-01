@@ -48,6 +48,17 @@ def _config(acc: Account) -> dict[str, Any]:
     return dict(acc.config or {})
 
 
+def _publish_sync_enabled_change(
+    session: Session, account_id: uuid.UUID, *, enabled: bool
+) -> None:
+    emit_event(
+        session,
+        event_type=OutboxEventType.ACCOUNT_UPDATED.value,
+        account_id=account_id,
+        payload={"account_id": str(account_id), "sync_enabled": enabled},
+    )
+
+
 def _publish_connectivity_change(session: Session, acc: Account, previous: str) -> None:
     if previous != acc.connectivity_state:
         emit_event(
@@ -104,10 +115,14 @@ def mark_credential_invalid(session: Session, account_id: uuid.UUID) -> Account 
                 .returning(Account)
                 .execution_options(populate_existing=True)
             )
-            return session.scalar(stmt)
+            account = session.scalar(stmt)
+            if account is not None:
+                _publish_sync_enabled_change(session, account_id, enabled=False)
+            return account
     acc = session.get(Account, account_id)
     if acc is None:
         return None
+    was_enabled = acc.sync_enabled is not False
     acc.credential_state = CredentialState.INVALID.value
     acc.sync_enabled = False
     acc.sync_activity = SyncActivity.IDLE.value
@@ -115,6 +130,8 @@ def mark_credential_invalid(session: Session, account_id: uuid.UUID) -> Account 
     cfg[CFG_LAST_SYNCED_AT] = now_iso
     acc.config = cfg
     session.flush()
+    if was_enabled:
+        _publish_sync_enabled_change(session, account_id, enabled=False)
     return acc
 
 
@@ -122,12 +139,15 @@ def reset_credential(session: Session, account_id: uuid.UUID) -> Account | None:
     acc = session.get(Account, account_id)
     if acc is None:
         return None
+    was_disabled = not acc.sync_enabled
     acc.credential_state = CredentialState.VALID.value
     acc.sync_enabled = True
     cfg = _config(acc)
     _clear_unreachable_probe_state(cfg)
     acc.config = cfg
     session.flush()
+    if was_disabled:
+        _publish_sync_enabled_change(session, account_id, enabled=True)
     return acc
 
 

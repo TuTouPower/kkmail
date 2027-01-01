@@ -8,7 +8,7 @@ export const UI_ELEMENT_REGISTRY: Record<string, UiElementMeta> = { LG01: { id: 
   SB15: { id: 'SB15', region: '侧栏', description: '分组邮件分类项' }, SB16: { id: 'SB16', region: '侧栏', description: '账号列表标题' }, SB17: { id: 'SB17', region: '侧栏', description: '账号列表搜索按钮' },
   SB18: { id: 'SB18', region: '侧栏', description: '账号列表新建分组按钮' }, SB19: { id: 'SB19', region: '侧栏', description: '账号列表全部展开/折叠目录树按钮' }, SB20: { id: 'SB20', region: '侧栏', description: '账号列表恢复默认排序按钮' },
   SB21: { id: 'SB21', region: '侧栏', description: '分组搜索账号按钮' }, SB22: { id: 'SB22', region: '侧栏', description: '分组更多操作菜单按钮' }, SB23: { id: 'SB23', region: '侧栏', description: '分组全部展开/折叠目录树按钮' },
-  SB24: { id: 'SB24', region: '侧栏', description: '恢复分组默认排序按钮' }, ML01: { id: 'ML01', region: '邮件列表', description: '侧栏展开按钮' }, ML02: { id: 'ML02', region: '邮件列表', description: '列表视图标题' },
+  SB24: { id: 'SB24', region: '侧栏', description: '恢复分组默认排序按钮' }, SB25: { id: 'SB25', region: '侧栏', description: '所有账号本地发件箱入口' }, SB26: { id: 'SB26', region: '侧栏', description: '所有账号验证码入口' }, ML01: { id: 'ML01', region: '邮件列表', description: '侧栏展开按钮' }, ML02: { id: 'ML02', region: '邮件列表', description: '列表视图标题' },
   ML03: { id: 'ML03', region: '邮件列表', description: '刷新并同步按钮' }, ML04: { id: 'ML04', region: '邮件列表', description: '搜索输入框' }, ML05: { id: 'ML05', region: '邮件列表', description: '清除搜索按钮' },
   ML06: { id: 'ML06', region: '邮件列表', description: '邮件排序切换按钮' }, ML07: { id: 'ML07', region: '邮件列表', description: '标记全部已读按钮' }, ML08: { id: 'ML08', region: '邮件列表', description: '邮件列表行模板' },
   ML09: { id: 'ML09', region: '邮件列表', description: '邮件发件人' }, ML10: { id: 'ML10', region: '邮件列表', description: '邮件主题' }, ML11: { id: 'ML11', region: '邮件列表', description: '邮件接收日期' },

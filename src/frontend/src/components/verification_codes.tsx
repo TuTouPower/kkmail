@@ -1,13 +1,16 @@
 import type { schemas } from '../api/schemaTypes'
-import { PanelLeft, RefreshCw } from 'lucide-react'
+import { Copy, PanelLeft, RefreshCw } from 'lucide-react'
 import { useIsWide } from '../lib/viewport'
 import { ComposeButton } from './compose_button'
 import { useEffect, useRef, useState, type Ref } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { apiRequest } from '../api/client'
+import { queryKeys } from '../api/queries'
 import { mailCoreToMailItem, type MailCoreMessage } from '../api/mailCore'
 import { copyTextToClipboard } from '../lib/clipboard'
 import { useMailStore } from '../store/mailStore'
+
+export const VERIFICATION_CODES_QUERY_KEY = queryKeys.verificationCodes
 
 export function CodeButtons({ codes }: { codes?: string[] }) {
   const hidden = useMailStore(s => s.hideCodes)
@@ -26,6 +29,36 @@ export function CodeButtons({ codes }: { codes?: string[] }) {
   </span>
 }
 
+function CodeCandidate({ code, index, total, hidden }: { code: string; index: number; total: number; hidden: boolean }) {
+  const [feedback, setFeedback] = useState('')
+  const timer = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (timer.current !== null) window.clearTimeout(timer.current)
+  }, [])
+  async function copy() {
+    let message = '已复制'
+    try { await copyTextToClipboard(code) } catch { message = '复制失败' }
+    setFeedback(message)
+    if (timer.current !== null) window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setFeedback(''), 2000)
+  }
+  const label = '复制验证码 ' + (index + 1)
+  return <span className="code-candidate">
+    <button type="button" className={hidden ? 'code-copy-btn' : 'code-value-btn'} aria-label={label}
+      onKeyDown={e => e.stopPropagation()}
+      onClick={e => { e.stopPropagation(); void copy() }}>
+      {hidden ? <>
+        <Copy size={14} aria-hidden="true" />
+        <span>复制码{total > 1 ? index + 1 : ''}</span>
+      </> : <>
+        <span className="code-digits">{code}</span>
+        <Copy size={16} aria-hidden="true" />
+      </>}
+    </button>
+    {feedback && <span className="code-feedback" role="status">{feedback}</span>}
+  </span>
+}
+
 export function CodeFolder({ active = true, sidebarToggleRef }: { active?: boolean; sidebarToggleRef?: Ref<HTMLButtonElement> }) {
   const hidden = useMailStore(s => s.hideCodes)
   const selected = useMailStore(s => s.selectedKey)
@@ -39,14 +72,18 @@ export function CodeFolder({ active = true, sidebarToggleRef }: { active?: boole
   const pending = useRef<AbortController | null>(null)
   useEffect(() => () => pending.current?.abort(), [active])
   const records = useInfiniteQuery({
-    queryKey: ['mail-core', 'verification-codes'],
+    queryKey: VERIFICATION_CODES_QUERY_KEY,
     enabled: active,
     initialPageParam: '',
-    queryFn: ({ pageParam, signal }) => apiRequest<schemas['CodePageOut']>(
-      '/api/mail/verification-codes' + (pageParam ? '?cursor=' + encodeURIComponent(pageParam) : ''), { signal }),
+    queryFn: async ({ pageParam, signal }) => {
+      const page = await apiRequest<schemas['CodePageOut']>(
+        '/api/mail/verification-codes' + (pageParam ? '?cursor=' + encodeURIComponent(pageParam) : ''), { signal })
+      signal.throwIfAborted()
+      return page
+    },
     getNextPageParam: page => page.next_cursor ?? undefined,
     refetchInterval: query => !query.state.error && query.state.data?.pages[0]?.indexing ? 500 : false,
-    gcTime: 0, retry: false,
+    gcTime: Infinity, staleTime: 0, retry: false,
   })
   const rows = records.data?.pages.flatMap(page => page.items) ?? []
   const indexing = records.data?.pages[0]?.indexing
@@ -87,14 +124,17 @@ export function CodeFolder({ active = true, sidebarToggleRef }: { active?: boole
         indexing ? <p role="status">正在整理历史邮件…</p> : !rows.length && <p>暂无验证码</p>}
       {rows.map(m => {
         const expires = m.verification?.expires_at
+        const codes = m.verification?.codes ?? []
         return <article key={m.id} className={'code-record apple-card' + (selected === m.id ? ' selected' : '')}>
+          {codes.length > 0 && <div className="code-candidates">
+            {codes.map((code, index) => <CodeCandidate key={index} code={code} index={index} total={codes.length} hidden={hidden} />)}
+          </div>}
           <button className="code-origin" aria-label={'打开原信 ' + m.from_address} onClick={() => void open(m.id)}>
             <strong>{m.from_address}</strong>
             <span>{m.verification?.recipient || m.account_email}</span>
             <small>{m.sort_time && new Date(m.sort_time).toLocaleString()}
               {expires && (Date.parse(expires) <= now ? ' · 已过期' : ' · 预计过期 ' + new Date(expires).toLocaleString())}</small>
           </button>
-          <CodeButtons codes={m.verification?.codes}/>
         </article>
       })}
       {records.hasNextPage && !indexing && <button disabled={records.isFetching}

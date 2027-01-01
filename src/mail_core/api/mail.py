@@ -736,7 +736,7 @@ class CodePageOut(PageOut):
 @router.get("/verification-codes", response_model=CodePageOut)
 def verification_codes(response: Response, cursor: str | None = None, limit: int = Query(50, ge=1, le=100)):
     response.headers["Cache-Control"] = "no-store"
-    with get_session_factory().begin() as session:
+    with get_session_factory()() as session:
         try:
             hints, next_cursor, indexing = code_page(session, limit, cursor)
         except InvalidCursor as exc:

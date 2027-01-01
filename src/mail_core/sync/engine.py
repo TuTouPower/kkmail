@@ -355,7 +355,7 @@ def sync_account_folders(
                         session,
                         event_type=OutboxEventType.FOLDER_STATS_UPDATED.value,
                         account_id=account_id,
-                        payload={"folder_id": str(existing.id)},
+                        payload={"folder_id": str(existing.id), "folder_removed": True},
                     )
             emit_event(
                 session,

@@ -330,6 +330,12 @@ def update_account_app(
 def delete_account_app(account_id: UUID) -> None:
     with _run_in_session() as session:
         delete_account(session, account_id)
+        emit_event(
+            session,
+            event_type=OutboxEventType.ACCOUNT_UPDATED.value,
+            account_id=account_id,
+            payload={"account_id": str(account_id), "deleted": True},
+        )
 
 
 def _lock_prior_sync_enabled(
@@ -360,7 +366,7 @@ def _apply_update_side_effects(
             session,
             event_type=OutboxEventType.ACCOUNT_UPDATED.value,
             account_id=acc.id,
-            payload={"sync_enabled": acc.sync_enabled},
+            payload={"account_id": str(acc.id), "sync_enabled": acc.sync_enabled},
         )
     if oauth_flow_id and acc.sync_enabled:
         _enqueue_initial_sync(session, acc.id)
