@@ -109,3 +109,31 @@ def test_outbox_only_fetches_large_content_for_page_rows():
     large = messages(visible_only=True, limit=50, before_updated_at=head[-1].updated_at, before_id=head[-1].id)
     assert [r.subject for r in large] == [str(i) for i in range(250, 200, -1)]
     assert toast_accesses() > before
+
+
+def test_outbox_cursor_keeps_microseconds_and_id_ties():
+    engine = get_engine()
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""
+            INSERT INTO outgoing_messages(id, revision, state, content, refused, updated_at)
+            SELECT md5(i::text)::uuid, i,
+                   CASE WHEN i>101 THEN 'accepted' ELSE
+                       (ARRAY['draft','partial','rejected','unknown'])[1+mod(i,4)] END,
+                   jsonb_build_object('subject', i::text), '[]',
+                   '2026-01-01'::timestamptz + (i/2)*interval '1 microsecond'
+            FROM generate_series(1,501) i
+        """)
+        expected = conn.exec_driver_sql("""
+            SELECT id,updated_at FROM outgoing_messages WHERE state <> 'accepted'
+            ORDER BY updated_at DESC,id DESC
+        """).all()
+    assert len(expected) == 101
+    cursor = {}
+    seen = []
+    for count in (50, 50, 1):
+        page = messages(visible_only=True, limit=50, **cursor)
+        assert len(page) == count
+        seen.extend((row.id, row.updated_at) for row in page)
+        cursor = dict(before_updated_at=page[-1].updated_at, before_id=page[-1].id)
+    assert seen == expected
+    assert seen[-1][1].microsecond == 0

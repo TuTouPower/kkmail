@@ -15,16 +15,6 @@ export type OutgoingDetail = Omit<schemas['OutgoingDetail'], 'state' | 'refused'
   draft: Draft
 }
 export type Editor = { id: string; revision: number; draft: Draft; state?: OutgoingState; refused?: string[] }
-export type OutgoingCursor = { updated_at: string; id: string } | null
-export function mergeOutgoingRows(previous: Outgoing[], incoming: Outgoing[]): Outgoing[] {
-  const byId = new Map(previous.map(row => [row.id, row]))
-  for (const row of incoming) byId.set(row.id, row)
-  return [...byId.values()].sort((a, b) => {
-    if (a.updated_at !== b.updated_at) return a.updated_at < b.updated_at ? 1 : -1
-    if (a.id === b.id) return 0
-    return a.id < b.id ? 1 : -1
-  })
-}
 export function newEditor(sender_id?: string): Editor {
   return { id: newUuid(), revision: 0, draft: { sender_id, to: '', cc: '', bcc: '', subject: '', text: '', files: [] } }
 }

@@ -41,26 +41,37 @@ test('local outbox reads without editing, closes a hidden item and never sends',
   expect(calls.every(url=>!url.includes('/send'))).toBe(true)
 })
 
-test('older page can be deleted without reappearing, expired waiting has no undo', async () => {
-  const head = Array.from({length:50},(_,i)=>item('subject'+i))
-  let deleted = false
+test('delete an older draft, ignoring a delayed refresh and preserving an expired waiting item',async()=>{
+  const rows=sortedRows(52)
+  const late={...rows[51],state:'waiting',due_at:new Date(0).toISOString()}
+  let deleted=false
+  let stall=false
+  let release!: (response:Response)=>void
   vi.stubGlobal('confirm',()=>true)
   vi.stubGlobal('fetch',async (url:string,init?:RequestInit)=>{
     if(url.includes('/auth/me')) return Response.json({csrf_token:'local'})
     if(init?.method==='DELETE'){deleted=true;return Response.json(true)}
-    if(url.includes('before_id=subject49')) return Response.json([...(deleted?[]:[item('old')]),{...item('late'), state:'waiting',due_at:new Date(0).toISOString()}])
-    if(url.endsWith('/old')) return Response.json({...item('old'),draft:{files:[]}})
-    return Response.json(head)
+    if(url.includes('before_id=')){
+      if(stall && !deleted) return new Promise<Response>(done=>{release=done})
+      return Response.json(deleted?[late]:[rows[50],late])
+    }
+    if(url.includes('visible_only')) return Response.json(deleted?[...rows.slice(0,50),late]:rows.slice(0,51))
+    return Response.json({...rows[50],draft:{files:[]}})
   })
   const {button,container}=await open()
   await waitFor(()=>expect(button('加载更早邮件')).toBeTruthy())
   await click(button('加载更早邮件'))
-  await waitFor(()=>expect(button('old')).toBeTruthy())
-  await click(button('old'))
+  await waitFor(()=>expect(button('row-002')).toBeTruthy())
+  await click(button('row-002'))
+  stall=true
+  await click(container.querySelector('[aria-label="刷新本地发件箱"]'))
+  await waitFor(()=>expect(release).toBeTruthy())
   await click(button('删除'))
-  await waitFor(()=>expect(button('old')).toBeFalsy())
+  await waitFor(()=>expect(button('row-002')).toBeFalsy())
   expect(deleted).toBe(true)
-  await click(button('late'))
+  await act(async()=>release(Response.json([rows[50],late])))
+  expect(button('row-002')).toBeFalsy()
+  await click(button('row-001'))
   await waitFor(()=>expect(container.textContent).toContain('已结束撤销窗口'))
   expect(button('撤销发送')).toBeFalsy()
 })
@@ -104,4 +115,130 @@ test('history and unknown results cannot be edited or automatically retried',asy
   await waitFor(()=>expect(calls).toContain('/api/outgoing/uncertain'))
   expect(button('继续编辑')).toBeFalsy()
   expect(calls.some(url=>url.includes('/receipt')||url.includes('/send'))).toBe(false)
+})
+
+function sortedRows(count: number) {
+  return Array.from({length: count}, (_, index) => ({
+    ...item('row-' + String(count-index).padStart(3, '0')),
+    updated_at: '2026-01-01T00:00:00' + (index === count-1 ? '' : '.' + String(count-index-1).padStart(6,'0')) + 'Z',
+  }))
+}
+
+test.each([50,51,100])('an exhausted %i row range stays complete after new arrivals',async count=>{
+  let rows=sortedRows(count)
+  const calls: URLSearchParams[]=[]
+  vi.stubGlobal('fetch',async (url:string)=>{
+    const p=new URL(url,'http://localhost').searchParams
+    calls.push(p)
+    const start=rows.findIndex(r=>r.id===p.get('before_id'))+1
+    return Response.json(rows.slice(start,start+Number(p.get('limit'))))
+  })
+  const {button,container}=await open()
+  await waitFor(()=>expect(button('row-')).toBeTruthy())
+  if(count>50){
+    await click(button('加载更早邮件'))
+    await waitFor(()=>expect(button('row-001')).toBeTruthy())
+    expect(calls[1].get('before_updated_at')).toBe(rows[49].updated_at)
+  }
+  expect(button('加载更早邮件')).toBeFalsy()
+  rows=[{...item('new')},...rows]
+  await act(async()=>{await queryClient.invalidateQueries({queryKey:['outgoing']})})
+  await waitFor(()=>expect(button("new")).toBeTruthy())
+  expect(button('加载更早邮件')).toBeFalsy()
+  expect([...container.querySelectorAll('.message-row strong')].map(n=>n.textContent)).toEqual(rows.map(r=>r.id))
+})
+
+test('an undo followed by a failed detail read retries only the read', async () => {
+  let undone=false
+  let reads=0
+  const writes:string[]=[]
+  const row=()=>({...item('retry'),revision:undone?2:1,state:undone?'draft':'waiting',due_at:new Date(Date.now()+30000).toISOString()})
+  vi.stubGlobal('fetch',async(url:string,init:RequestInit)=>{
+    if(url.includes('/auth/me')) return Response.json({csrf_token:'local'})
+    if(init.method==='POST'){
+      writes.push(url)
+      undone=true
+      return Response.json(row())
+    }
+    if(url.includes('visible_only')) return Response.json([row()])
+    if(undone && !reads++) return Response.json({},{status:503})
+    return Response.json({...row(),draft:{files:[],text:'draft body'}})
+  })
+  const {button,container}=await open()
+  await waitFor(()=>expect(button('retry')).toBeTruthy())
+  await click(button('retry'))
+  await click(button('撤销发送'))
+  await waitFor(()=>expect(button('重新读取详情')).toBeTruthy())
+  expect(button('撤销发送')).toBeFalsy()
+  await click(button('重新读取详情'))
+  await waitFor(()=>expect(button('继续编辑')?.disabled).toBe(false))
+  expect(container.querySelectorAll('.message-row')).toHaveLength(1)
+  expect(writes).toEqual(['/api/outgoing/retry/undo?revision=1'])
+})
+
+test('a selected tail moving to the head between refresh requests stays open',async()=>{
+  const rows=sortedRows(51)
+  let move=false
+  vi.stubGlobal('fetch',async(url:string)=>{
+    if(!url.includes('visible_only')) return Response.json({...rows.find(r=>url.endsWith(r.id)),draft:{files:[]}})
+    const id=new URL(url,'http://localhost').searchParams.get('before_id')
+    if(id && move){
+      move=false
+      rows.unshift({...rows.pop()!,revision:2,updated_at:'2026-01-02T00:00:00Z'})
+    }
+    const offset=rows.findIndex(r=>r.id===id)+1
+    return Response.json(rows.slice(offset,offset+51))
+  })
+  const {button,container}=await open()
+  await waitFor(()=>expect(button('加载更早邮件')).toBeTruthy())
+  await click(button('加载更早邮件'))
+  await waitFor(()=>expect(button('row-001')).toBeTruthy())
+  await click(button('row-001'))
+  move=true
+  await click(container.querySelector('[aria-label="刷新本地发件箱"]'))
+  await waitFor(()=>expect(container.querySelector('.message-row strong')?.textContent).toBe('row-001'))
+  expect(useMailStore.getState().outgoingId).toBe('row-001')
+  expect(container.querySelectorAll('.message-row')).toHaveLength(51)
+})
+
+test('a non-boundary selected tail moving to the head between refresh requests stays open',async()=>{
+  const rows=sortedRows(52)
+  let move=false
+  vi.stubGlobal('fetch',async(url:string)=>{
+    if(!url.includes('visible_only')) return Response.json({...rows.find(r=>url.endsWith(r.id)),draft:{files:[]}})
+    const id=new URL(url,'http://localhost').searchParams.get('before_id')
+    if(id && move){
+      move=false
+      rows.unshift({...rows.pop()!,state:'partial',revision:2,updated_at:'2026-01-02T00:00:00Z'})
+    }
+    const offset=rows.findIndex(r=>r.id===id)+1
+    return Response.json(rows.slice(offset,offset+51))
+  })
+  const {button,container}=await open()
+  await waitFor(()=>expect(button('加载更早邮件')).toBeTruthy())
+  await click(button('加载更早邮件'))
+  await waitFor(()=>expect(button('row-001')).toBeTruthy())
+  await click(button('row-001'))
+  move=true
+  await click(container.querySelector('[aria-label="刷新本地发件箱"]'))
+  await waitFor(()=>expect(container.querySelector('.message-row strong')?.textContent).toBe('row-001'))
+  expect(useMailStore.getState().outgoingId).toBe('row-001')
+  expect(container.querySelectorAll('.message-row')).toHaveLength(52)
+})
+
+test('deleting the selected draft exits mobile detail even if the next list read fails',async()=>{
+  let deleted=false
+  vi.stubGlobal('confirm',()=>true)
+  vi.stubGlobal('fetch',async(url:string,init:RequestInit)=>{
+    if(url.includes('/auth/me')) return Response.json({csrf_token:'local'})
+    if(init.method==='DELETE'){deleted=true;return Response.json(true)}
+    if(deleted) return Response.json({},{status:503})
+    return Response.json(url.includes('visible_only')?[item('draft')]:{...item('draft'),draft:{files:[]}})
+  })
+  const {button}=await open()
+  await waitFor(()=>expect(button('draft')).toBeTruthy())
+  await click(button('draft'))
+  await click(button('删除'))
+  await waitFor(()=>expect(useMailStore.getState().mobileView).toBe('list'))
+  expect(useMailStore.getState().outgoingId).toBeUndefined()
 })

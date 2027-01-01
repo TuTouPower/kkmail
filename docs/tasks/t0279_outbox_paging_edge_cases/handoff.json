@@ -1,0 +1,16 @@
+{
+  "tid": "t0279",
+  "attempt": 1,
+  "execution_id": "b776f02401784e2d8244e73d18d88844",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0279_outbox_paging_edge_cases",
+  "base_sha": "b98c4b04c378ba2eab63cf8a77709f3fe93c08dc",
+  "spec_source_sha": "541c0e3f09a275c0f1f4c02744810c0a89b6cccf",
+  "tests": "隔离 PG 分页及计划 3 通过，Vitest local_outbox 11 通过，oxlint、tsc、Vite 构建、diff 检查通过。",
+  "blackbox": "真实 Chromium + Uvicorn + PG，400 受理项隐藏，101 项按 50、50、1 拼接匹配完整排序，游标保留微秒。Chromium 受控刷新、失效、迟到、撤销及删除 4 通过。证据 .scratch/e2e_t0279/real3.log，.scratch/e2e_t0279/preview.log，.scratch/e2e_t0279/pg.log。",
+  "review": "PASS，Round 3 代码与测试均通过，首轮两项问题已消除。",
+  "review_scope": "47740f2541e974b6",
+  "follow_up_tasks": [],
+  "findings": []
+}
