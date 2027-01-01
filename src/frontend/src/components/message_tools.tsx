@@ -4,39 +4,53 @@ import { mailCoreToMailItem, postMailCoreSyncMessageBody, type MailCoreMessage }
 import { copyTextToClipboard } from '../lib/clipboard'
 import { useMailStore } from '../store/mailStore'
 
+function messagePath(id: string) {
+  return '/#message=' + id
+}
+
 export function MailTarget() {
   const [error, setError] = useState('')
   useEffect(() => {
     let pending: AbortController | undefined
+    let resetting = false
+    const unsubscribe = useMailStore.subscribe((state, previous) => {
+      if (resetting || (state.selectedKey === previous.selectedKey && state.view === previous.view)) return
+      pending?.abort()
+      setError('')
+      if (state.selectedKey || location.hash.startsWith('#message=')) {
+        history.replaceState(history.state, '', state.selectedKey ? messagePath(state.selectedKey) : '/')
+      }
+    })
+
     async function locate() {
       pending?.abort()
-      const hash = window.location.hash
+      setError('')
+      const hash = location.hash
+      // Clear the old reader without removing the incoming fragment.
+      resetting = true
+      useMailStore.getState().setSelectedKey(null)
+      resetting = false
       if (!hash.startsWith('#message=')) return
-      const id = hash.slice(9)
-      if (!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id)) {
+      const id = hash.slice(9).toLowerCase()
+      if (!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/.test(id)) {
         setError('邮件链接无效')
         return
       }
       const controller = new AbortController()
       pending = controller
-      const initial = useMailStore.getState()
-      setError('')
       try {
         const row = await apiRequest<MailCoreMessage>('/api/mail/messages/' + id + '/locate', { signal: controller.signal })
-        if (controller.signal.aborted || window.location.hash !== hash) return
-        const current = useMailStore.getState()
-        if (current.selectedKey !== initial.selectedKey || current.view !== initial.view) return
-        if (row.id !== id.toLowerCase()) throw new Error()
+        if (controller.signal.aborted || location.hash !== hash) return
+        if (row.id !== id) throw new Error()
         useMailStore.setState({ selectedKey: row.id, linkedMail: mailCoreToMailItem(row), mobileView: 'detail',
           settingsOpen: false, selectedIds: [], mobileSidebarOpen: false })
-        window.history.replaceState(null, '', location.pathname + location.search)
       } catch {
-        if (!controller.signal.aborted) setError('邮件不存在或无法访问')
+        if (!controller.signal.aborted && location.hash === hash) setError('邮件不存在或无法访问')
       }
     }
     void locate()
     window.addEventListener('hashchange', locate)
-    return () => { pending?.abort(); window.removeEventListener('hashchange', locate) }
+    return () => { unsubscribe(); pending?.abort(); window.removeEventListener('hashchange', locate) }
   }, [])
   return error ? <div role="alert" style={{ position: 'fixed', top: 8, left: 12, padding: 12, background: 'var(--surface)', zIndex: 2000 }}>
     {error} <button className="sort-btn" onClick={() => {
@@ -71,7 +85,7 @@ export function MessageTools({ id, syncing = false }: { id: string; syncing?: bo
   useEffect(() => () => request.current?.abort(), [])
   async function copy() {
     try {
-      await copyTextToClipboard(location.origin + '/#message=' + id)
+      await copyTextToClipboard(location.origin + messagePath(id))
       setFeedback('链接已复制')
     } catch { setFeedback('复制失败，请重试') }
   }

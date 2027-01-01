@@ -93,3 +93,21 @@ describe('useSelection bulk actions', () => {
     expect(findCachedMail('m55')).toBeDefined()
   })
 })
+
+it.each(['m0', 'm1'])('batch delete closes only a successfully removed reader (%s)', async id => {
+  const { useMailStore } = await import('../store/mailStore')
+  const items = rows(2)
+  seed(items)
+  __resetCsrfForTests()
+  vi.stubGlobal('confirm', () => true)
+  stubFetch(new Set(['m1']), [])
+  useMailStore.getState().setSelectedKey(id)
+  try {
+    const { container } = await render(<Harness items={items} ids={['m0','m1']} />)
+    await click(container.querySelectorAll('button')[1])
+    await waitFor(() => expect(container.querySelector('span')?.textContent).toBe('m1'))
+    expect(useMailStore.getState().selectedKey).toBe(id === 'm0' ? null : id)
+  } finally {
+    useMailStore.getState().setSelectedKey(null)
+  }
+})

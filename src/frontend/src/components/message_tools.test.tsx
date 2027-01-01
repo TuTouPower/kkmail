@@ -72,3 +72,34 @@ test('closing restores the reader scroll and switching cannot reveal an old requ
   expect(container.textContent).not.toContain('previous secret')
   expect(container.textContent).toContain('body b')
 })
+
+test.each([200, 404])('late locate %i cannot replace a later selection or raise an alert', async status => {
+  const a = '17263510-8509-4301-902f-30011b03bdaa'
+  const b = '17263510-8509-4301-902f-30011b03bdab'
+  let release!: (r: Response) => void
+  const delayed = new Promise<Response>(resolve => { release = resolve })
+  vi.stubGlobal('fetch', () => delayed)
+  window.history.replaceState(null, '', '/#message=' + a)
+  const { container } = await render(<MailTarget />)
+  await act(async () => {
+    useMailStore.getState().setSelectedKey(b)
+    release(Response.json({ id: a }, { status }))
+  })
+  expect(location.hash).toBe('#message=' + b)
+  expect(useMailStore.getState().selectedKey).toBe(b)
+  expect(container.querySelector('[role=alert]')).toBeNull()
+  await act(async () => useMailStore.getState().setSelectedKey(null))
+  expect(location.hash).toBe('')
+})
+
+test('invalid links clear the previous reader and recover on selection', async () => {
+  const id = '17263510-8509-4301-902f-30011b03bdaa'
+  useMailStore.getState().setSelectedKey(id)
+  window.history.replaceState(null, '', '/#message=https://example.org')
+  const { container } = await render(<MailTarget />)
+  await waitFor(() => expect(container.querySelector('[role=alert]')).toBeTruthy())
+  expect(useMailStore.getState().selectedKey).toBeNull()
+  await act(async () => useMailStore.getState().setSelectedKey(id))
+  expect(container.querySelector('[role=alert]')).toBeNull()
+  expect(location.hash).toBe('#message=' + id)
+})

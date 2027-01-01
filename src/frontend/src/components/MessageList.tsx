@@ -259,6 +259,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
   async function handleTrash(m: MailItem) {
     contextPopover.hide(true)
     if (!confirmAction(`将「${maskCodes(m.subject, m.codes, hideCodes)}」移到废纸篓？`)) return
+    const selection = useMailStore.getState().selectedKey
     try {
       const result = await postMailCoreMessageTrash(m.id)
       if (result.success === false) throw new Error('删除失败')
@@ -266,7 +267,7 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
       if (useMailStore.getState().selectedKey === mailKey(m)) setSelectedKey(null)
       await Promise.all([invalidateMailListQueries(), invalidateMailStatsQueries()])
     } catch (err) {
-      setActionStatus('删除失败：' + errorMessage(err))
+      if (useMailStore.getState().selectedKey === selection) setActionStatus('删除失败：' + errorMessage(err))
     }
   }
   async function markAll() {
@@ -524,7 +525,6 @@ const MessageList = memo(function MessageList({ sidebarToggleRef }: { sidebarTog
                   e.preventDefault()
                   contextPopover.anchorRef.current = e.currentTarget
                   setContextMenu({ x: e.clientX, y: e.clientY, mail: m })
-                  setSelectedKey(mailKey(m))
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {

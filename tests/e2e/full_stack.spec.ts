@@ -1,3 +1,4 @@
+import { trackMailWrites } from './mail_writes'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -835,6 +836,7 @@ test('复制邮件链接、隔离原文、浏览器预览及另一设备登录�
   await expect(reader.getByText('链接已复制')).toBeVisible()
   const url = await page.evaluate(() => navigator.clipboard.readText())
   expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#message=[\da-f-]{36}$/)
+  await expect(page).toHaveURL(url)
   await reader.getByText('查看原始邮件').click()
   await expect(reader.locator('pre')).toContainText('multipart/mixed', {timeout:15000})
   await reader.getByText('关闭原文').click()
@@ -855,11 +857,21 @@ test('复制邮件链接、隔离原文、浏览器预览及另一设备登录�
     const sourcePath = new URL('/api/mail/messages/' + url.split('=')[1] + '/source', url)
     expect((await other.request.get(sourcePath.href)).status()).toBe(401)
     expect((await other.request.get(new URL((await open.getAttribute('href'))!,url).href)).status()).toBe(401)
+    const writes = trackMailWrites(mobile)
     await mobile.goto(url)
     await mobile.locator('#login-password').fill(E2E_PASSWORD)
     await mobile.locator('button[type="submit"]').click()
     await expect(mobile.locator('.reader-pane .detail-subject')).toHaveText(subject,{timeout:15000})
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(mobile).toHaveURL(url)
+      await mobile.reload()
+      await expect(mobile.locator('.reader-pane .detail-subject')).toHaveText(subject)
+    }
+    expect(writes).toEqual([])
     await mobile.getByRole('button',{name:'返回列表'}).click()
+    await expect(mobile).toHaveURL(new URL('/', url).href)
+    await mobile.reload()
+    await expect(mobile.locator('.reader-pane .detail-subject')).toHaveCount(0)
     const first = mobile.locator('.message-row').first()
     await expect(first).toBeVisible()
     const box = (await first.boundingBox())!

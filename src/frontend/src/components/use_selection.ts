@@ -16,6 +16,8 @@ async function applyAction(items: MailItem[], action: Action): Promise<MailItem[
     })))
     const succeeded = items.filter((_, index) => results[index].status === 'fulfilled').map((m) => m.id)
     removeCachedMailByIds(succeeded)
+    const { selectedKey, setSelectedKey } = useMailStore.getState()
+    if (selectedKey && succeeded.includes(selectedKey)) setSelectedKey(null)
     return items.filter((_, index) => results[index].status === 'rejected')
   }
   if (action === '标星' || action === '取消标星') {

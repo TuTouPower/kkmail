@@ -67,12 +67,12 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
   const mailBodyDarkModePref = useMailStore((s) => s.mailBodyDarkMode ?? 'smart')
   const selectedKey = useMailStore((s) => s.selectedKey)
   const setSelectedKey = useMailStore((s) => s.setSelectedKey)
-  const setMobileView = useMailStore((s) => s.setMobileView)
   const [actionStatus, setActionStatus] = useState('')
   const [allowingImages, setAllowingImages] = useState(false)
   const [allowImagesError, setAllowImagesError] = useState('')
   const [prevSelectedKey, setPrevSelectedKey] = useState(selectedKey)
   if (selectedKey !== prevSelectedKey) { setPrevSelectedKey(selectedKey)
+    setActionStatus('')
     setAllowingImages(false)
     setAllowImagesError('') }
   const allowImagesAbortRef = useRef<AbortController | null>(null)
@@ -202,18 +202,24 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
       setActionStatus('') } catch (err) { setActionStatus(errorMessage(err, '标记失败')) } }
   async function trashCurrent() { if (!selected) return
     if (!confirmAction(`将「${maskCodes(selected.subject, detail?.codes ?? selected.codes, hideCodes)}」移到废纸篓？`)) return
-    try { await postMailCoreMessageTrash(selected.id)
-      setActionStatus('')
+    const current = () => useMailStore.getState().selectedKey === selected.id
+    try {
+      const result = await postMailCoreMessageTrash(selected.id)
+      if (result.success === false) throw new Error('删除失败')
       removeCachedMail([mailKey(selected)])
-      setSelectedKey(null)
-      await Promise.all([invalidateMailListQueries(), invalidateMailStatsQueries()]) } catch (err) { setActionStatus(errorMessage(err, '删除失败')) } }
+      if (current()) setSelectedKey(null)
+      await Promise.all([invalidateMailListQueries(), invalidateMailStatsQueries()])
+    } catch (err) {
+      if (current()) setActionStatus(errorMessage(err, '删除失败'))
+    }
+  }
   async function toggleFlagged() { if (!selected) return
     try { await flagOptimistic(selected, !selected.is_flagged)
       updateLinked(selected.id, { is_flagged: !selected.is_flagged })
       setActionStatus('') } catch (err) { setActionStatus(errorMessage(err, '标记失败')) } }
   return (<section className="reader-pane" aria-label="邮件正文">
       <div data-ui="MR01" className="reader-toolbar app-toolbar">
-        <button className="reader-action mobile-only" title="返回列表" aria-label="返回列表" onClick={() => setMobileView('list')}><ArrowLeft size={18} /></button>
+        <button className="reader-action mobile-only" title="返回列表" aria-label="返回列表" onClick={() => setSelectedKey(null)}><ArrowLeft size={18} /></button>
         <div className="reader-location app-toolbar-primary"><CopyAddress address={selected.accountEmail}>{selected.accountEmail}</CopyAddress></div>
         <div className="reader-toolbar-actions app-toolbar-actions">
           {detail && body && (<button

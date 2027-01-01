@@ -119,7 +119,9 @@ export const useMailStore = create<MailUiState>()(
       openSmartView: (filter) => set({ ...navigationReset(), view: { type: 'allInbox' }, listFilter: filter }),
       selectedKey: null,
       hideCodes: true,
-      setSelectedKey: (key) => set({ selectedKey: key, linkedMail: undefined }),
+      setSelectedKey: (key) => set(key === null
+        ? { selectedKey: null, linkedMail: undefined, mobileView: 'list' }
+        : { selectedKey: key, linkedMail: undefined }),
       search: '',
       setSearch: (q) => set({ search: q, quickSender: undefined, selectedIds: [] }),
       listFilter: 'all',
