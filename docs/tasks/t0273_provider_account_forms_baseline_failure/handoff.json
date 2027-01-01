@@ -1,0 +1,16 @@
+{
+  "tid": "t0273",
+  "attempt": 1,
+  "execution_id": "153f78b979cc42d7bcb757ae4fdcfc55",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0273_provider_account_forms_baseline_failure",
+  "base_sha": "563c314a9cbed28a05e98d8e8d51fc815d7f3e5d",
+  "spec_source_sha": "563c314a9cbed28a05e98d8e8d51fc815d7f3e5d",
+  "tests": "Chromium provider_account_forms.spec.ts 6/6，默认快速 E2E 33/33，oxlint --deny-warnings 检查两个变更文件通过。",
+  "blackbox": "Vite preview + Chromium，模拟 Web API，切换 Google IMAP 与 Microsoft、展开高级选项、默认及自定义应用交换、取消、设备码重新授权与剪贴板成败，320px 下无横向溢出，创建和更新请求各一次。证据 .scratch/e2e_t0273/forms.log 和 .scratch/e2e_t0273/quick.log。",
+  "review": "PASS，Round 1 零 finding",
+  "review_scope": "bd46434a15f3f107",
+  "follow_up_tasks": [],
+  "findings": []
+}
