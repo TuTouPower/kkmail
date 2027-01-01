@@ -338,3 +338,9 @@ python3 scripts/run_full_stack_e2e.py
 后端：`scripts/run-mail-core-tests.sh run -k "provider_account or accounts_api or oauth_transport or account_credentials" --no-cov`，覆盖真实加密凭据更新、回滚、Microsoft IMAP 拒绝、跨会话/重放/并发回调拦截及多客户端令牌轮换。前端：`npm --prefix src/frontend test`；浏览器：`npm --prefix src/frontend run test:e2e -- provider_account_forms.spec.ts settings_workspace.spec.ts`，覆盖账户表单、帮助弹窗焦点与窄屏输入。
 
 Microsoft 回归：`scripts/run-mail-core-tests.sh run -k "microsoft_oauth" --no-cov`。覆盖 Graph 身份/邮箱/许可、已有账户重新授权、租户与应用不匹配、设备码 interval/slow_down/429、取消/epoch/迟到成功、并发单次轮询、官方地址白名单及日志错误脱敏；Web 运行时三模式（公共客户端粘贴重定向 URL、设备码、`MAIL_CORE_PUBLIC_ORIGIN` 标准 Web PKCE 回调）均经真实 API/隔离 PG 验证，桌面动态端口模式已于 t0242 移除。真实 Entra 注册/2FA/管理员同意不作为模拟通过，需另记真实账号冒烟结果。
+
+## 本地发件箱分页成本
+
+在隔离 PostgreSQL 运行 `scripts/run-mail-core-tests.sh run -k test_outbox_pagination_pg`。固定 600 条可见记录和 50 条页大小，加入 20,000 条更新时间更晚的已受理记录。用独立完整排序结果核对逐页标识和摘要，采集实际查询的 EXPLAIN ANALYZE、缓冲区、过滤行数、循环次数和排序输入。大字段用例先只扩大页外正文与附件，再翻到包含大字段的页面，比较 TOAST 块访问增量，后者作为正对照。
+
+变更索引时，分别比较无索引、全量排序索引和可见项部分索引。回退演练先在独立测试库恢复升级前快照，再依次升级、回退本次索引和重新升级，逐字段比对出站记录、附件引用及 Blob 元数据。演练不启动投递进程。

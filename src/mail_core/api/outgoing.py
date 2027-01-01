@@ -7,7 +7,7 @@ from mail_core.mail.application.correspondence import conversation, derive
 
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from sqlalchemy import select, tuple_
+from sqlalchemy import literal_column, select, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from mail_core.api.senders import _session_only
@@ -66,31 +66,26 @@ def messages(
 ):
     if (before_updated_at is None) != (before_id is None):
         raise HTTPException(422, "分页游标参数需成对提供")
-    content = OutgoingMessage.content
     ordering = (OutgoingMessage.updated_at.desc(), OutgoingMessage.id.desc())
-    page = select(OutgoingMessage.id).order_by(*ordering).limit(limit)
+    page = select(OutgoingMessage).order_by(*ordering).limit(limit)
     if state:
         page = page.where(OutgoingMessage.state == state)
     if visible_only:
-        page = page.where(OutgoingMessage.state != "accepted")
+        page = page.where(OutgoingMessage.state != literal_column("'accepted'"))
     if exclude_draft:
         page = page.where(OutgoingMessage.state != "draft")
     if before_updated_at is not None and before_id is not None:
         page = page.where(tuple_(OutgoingMessage.updated_at, OutgoingMessage.id) < (before_updated_at, before_id))
-    page_rows = page.subquery("page")
-    stmt = (
-        select(
-            OutgoingMessage.id, OutgoingMessage.state, OutgoingMessage.revision,
-            OutgoingMessage.updated_at, OutgoingMessage.due_at,
-            OutgoingMessage.submitted_at, OutgoingMessage.refused,
-            content["sender_id"].astext.label("sender_id"),
-            content["sender"].astext.label("sender"),
-            content["subject"].astext.label("subject"),
-            (content["history"].astext == "true").label("history"),
-        )
-        .join(page_rows, OutgoingMessage.id == page_rows.c.id)
-        .order_by(*ordering)
-    )
+    # Keep JSON extraction above LIMIT, including for generic prepared plans.
+    row = page.subquery("page").c
+    stmt = select(
+        row.id, row.state, row.revision, row.updated_at, row.due_at,
+        row.submitted_at, row.refused,
+        row.content["sender_id"].astext.label("sender_id"),
+        row.content["sender"].astext.label("sender"),
+        row.content["subject"].astext.label("subject"),
+        (row.content["history"].astext == "true").label("history"),
+    ).order_by(row.updated_at.desc(), row.id.desc())
     with get_session_factory()() as session:
         rows = session.execute(stmt).all()
     return [
