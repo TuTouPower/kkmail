@@ -4,19 +4,19 @@ slug: "sidebar_local_folders_disclosure_and_code_icon"
 title: "本地发件箱与验证码支持侧栏折叠并更换验证码图标"
 kind: "entry"
 created_at: "2027-01-02T13:19:36+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "single"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
-depends_on: ""
+depends_on: "t0294"
 conflicts_with: ""
-spec: ""
+spec: "inbox_ui_and_search"
 note: "来源：用户反馈，侧栏本地条目缺少折叠按钮与验证码图标不合适"
 ---
 
@@ -30,7 +30,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2027-01-02T13:36:55+08:00 | promoted: draft -> todo (review_level=single)
 
 ## Review 处置
 

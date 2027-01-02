@@ -4,19 +4,19 @@ slug: "persist_verification_hide_preference"
 title: "将验证码隐藏偏好保存到后端并跨刷新保持"
 kind: "entry"
 created_at: "2027-01-02T13:19:35+08:00"
-status: "draft"
+status: "todo"
 delivery_mode: ""
 resolution: ""
 branch: ""
 worktree: ""
-review_level: ""
+review_level: "full"
 review_limit: "5"
 verify_limit: "5"
 diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-spec: ""
+spec: "inbox_ui_and_search"
 note: "来源：用户反馈，隐藏验证码刷新后丢失"
 ---
 
@@ -30,7 +30,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2027-01-02T13:36:55+08:00 | promoted: draft -> todo (review_level=full)
 
 ## Review 处置
 

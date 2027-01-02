@@ -4,9 +4,9 @@ slug: "verification_ui_test_followups"
 title: "补强验证码界面测试：发件箱等待条件与全栈刷新遮码断言"
 kind: "entry"
 created_at: "2027-01-02T12:10:06+08:00"
-status: "draft"
+status: "dropped"
 delivery_mode: ""
-resolution: ""
+resolution: "combined"
 branch: ""
 worktree: ""
 review_level: ""
@@ -17,7 +17,7 @@ spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
 spec: ""
-note: "来源：t0291 review minor follow-up"
+note: "来源：t0291 review minor follow-up; dropped(combined): 合并入 t0294：刷新恢复遮码的旧断言因偏好后端持久化语义取代，本地发件箱测试等待修正并入 t0294 测试范围"
 ---
 
 # Task 进展
@@ -30,7 +30,7 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2027-01-02T13:35:57+08:00 | dropped (combined): 合并入 t0294：刷新恢复遮码的旧断言因偏好后端持久化语义取代，本地发件箱测试等待修正并入 t0294 测试范围
 
 ## Review 处置
 
