@@ -121,6 +121,13 @@ describe('<MessageList />', () => {
     expect(calls.some((u) => u.startsWith('/api/mail/inbox?limit=100'))).toBe(true)
   })
 
+  it('does not show the verification-code hide toggle in an ordinary message list', async () => {
+    const { container } = await render(<MessageList />)
+    await waitFor(() => expect(subjects(container)).toHaveLength(2))
+    expect(container.textContent).not.toContain('隐藏验证码')
+    expect(container.querySelector('.code-hidden-toggle')).toBeNull()
+  })
+
   it('windows long message lists and follows scroll position', async () => {
     const originalFetch = vi.mocked(fetch)
     const items = Array.from({ length: 2000 }, (_, index) => row(`many-${index}`))
