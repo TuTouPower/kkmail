@@ -898,6 +898,16 @@
   flex: 0 0 auto;
 }
 
+.code-hidden-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
 .list-primary-btn,
 .list-more-btn {
   height: 29px;

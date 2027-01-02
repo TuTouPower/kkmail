@@ -1,6 +1,5 @@
 import { AttachmentLinks, MessageTools } from './message_tools'
 import { maskCodes } from '../lib/mask_codes'
-import { CodeButtons } from './verification_codes'
 import Correspondence from './correspondence'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -401,7 +400,6 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
             <span className="reader-address-item">收件别名：<CopyAddress address={alias}>{alias}</CopyAddress></span>
           </div>}
           <div ref={setExtras}/>
-          <CodeButtons key={selected.id} codes={detail ? detail.codes : selected.codes} />
 
           {actionStatus && <div role="status" style={{ color: 'var(--red)', fontSize: 12, marginBottom: 8 }}>{actionStatus}</div>}
           {detailQuery.isLoading ? (<div style={{ color: 'var(--muted)' }}>正在加载正文…</div>) : detailQuery.error ? (<div role="alert" style={{ color: 'var(--red)' }}>邮件正文加载失败，请稍后重试。</div>) : (<>

@@ -533,6 +533,23 @@ describe('<MessageReader />', () => {
     expect(link.querySelector('small')?.textContent).toBe('10 B')
   })
 
+  it('does not duplicate verification code controls above the email body', async () => {
+    const originalFetch = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const response = await originalFetch(url, init)
+      if (String(url) !== '/api/mail/messages/m-1') return response
+      return json({
+        ...await response.json(),
+        body: 'Your verification code is 123456.',
+        body_type: 'text',
+        verification: { codes: ['123456'] },
+      })
+    }))
+    const { container } = await render(<MessageReader />)
+    await waitFor(() => expect(container.querySelector('.email-body-text')?.textContent).toBe('Your verification code is 123456.'))
+    expect(container.querySelector('[aria-label^="复制验证码"]')).toBeNull()
+  })
+
   it('does not run DOMPurify sanitization or classification for a plain-text body (A255)', async () => {
     const sanitize = vi.spyOn(DOMPurify, 'sanitize')
     try {

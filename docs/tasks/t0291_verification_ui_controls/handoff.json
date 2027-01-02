@@ -1,0 +1,18 @@
+{
+  "tid": "t0291",
+  "attempt": 1,
+  "execution_id": "6447c5e7e8964ce6b79e8a16c9579c05",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0291_verification_ui_controls",
+  "base_sha": "fd7bc3c70b19c8413b806bd01b0276e10fb361a6",
+  "spec_source_sha": "fd7bc3c70b19c8413b806bd01b0276e10fb361a6",
+  "tests": "`cd src/frontend && npx vitest run src/components/code_folder.test.tsx src/components/MessageReader.test.tsx src/components/MessageList.test.tsx src/components/local_outbox.test.tsx src/components/verification_codes.test.tsx` 全部通过（151 项）；`npm run lint` 通过；`npx tsc -b` 通过；`npm run build` 通过；`npm run css:check` 通过；`npm run openapi:check` 通过；`BASE_URL=http://127.0.0.1:4173 node scripts/run_e2e.mjs sidebar_tree.spec.ts` 15 项通过（含新增 t0291 浏览器几何与详情断言）。完整 `npm test` 的既有 `usePopover` 顶部 Escape 用例在主仓与 worktree 同样失败，单独运行通过，非本 task 改动。",
+  "blackbox": "运行 `python3 scripts/run_full_stack_e2e.py`（真实 FastAPI + Worker + PostgreSQL + SPA，隔离测试库），17 项全通过，含「验证码目录入口与原信详情：隐藏开关在写信左侧，正文上方不重复验证码条」；验证桌面/手机验证码目录开关顺序与无重叠、显隐/复制、原信正文展示且详情无重复验证码按钮。证据：`.scratch/e2e_t0291/full_stack.log`。",
+  "review": "PASS（`review_general.md`，Round 1：2 条非阻断 minor 均遗留至 t0293）",
+  "review_scope": "18a4d729407654dd",
+  "follow_up_tasks": [
+    "t0293"
+  ],
+  "findings": []
+}

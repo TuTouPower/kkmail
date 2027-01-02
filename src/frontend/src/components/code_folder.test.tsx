@@ -161,6 +161,28 @@ test('archive completion invalidates an open directory and newly indexed codes a
   throttler.cancel()
 })
 
+test('hidden verification toggle sits in the header actions immediately left of compose', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ items: [], indexing: false })))
+  const { container } = await render(<CodeFolder />)
+  await waitFor(() => expect(container.textContent).toContain('暂无验证码'))
+  const titleRow = container.querySelector('.list-title-row')!
+  const actions = titleRow.querySelector('.list-primary-actions')!
+  const label = [...actions.querySelectorAll('label')].find(node => node.textContent?.includes('隐藏验证码'))
+  const checkbox = label?.querySelector('input[type="checkbox"]') as HTMLInputElement | null
+  const compose = actions.querySelector('button[aria-label="写信"]')
+  expect(label).toBeTruthy()
+  expect(checkbox).not.toBeNull()
+  expect(compose).not.toBeNull()
+  expect(label?.nextElementSibling).toBe(compose)
+  expect(checkbox!.compareDocumentPosition(compose!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(1)
+  expect(useMailStore.getState().hideCodes).toBe(true)
+  await click(checkbox!)
+  expect(useMailStore.getState().hideCodes).toBe(false)
+  await click(checkbox!)
+  expect(useMailStore.getState().hideCodes).toBe(true)
+})
+
 test('shows partial results while indexing, then allows paging and distinguishes an empty refresh',async()=>{
   const m={id:'a',from_address:'a@example.org',account_email:'box@example.org',verification:{codes:['000123']}}
   const fetch=vi.fn()

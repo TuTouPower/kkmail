@@ -857,4 +857,75 @@ test.describe('侧栏账号文件夹树布局与交互 (AC-001 ~ AC-004)', () =>
     expect(selectedLayout.selected).toBe(true)
     assertReadable(selectedLayout)
   })
+
+  test('t0291: 隐藏验证码控件位于写信左侧且只属于验证码界面，原信详情不重复显示验证码条', async ({ page }) => {
+    await setupStubApi(page, { authedInitially: true, accounts, folderStatsByAccount })
+    const record = {
+      id: 'code-1', account_id: 'acc-1', account_email: 'alpha@example.com',
+      from_address: 'noreply@example.com', subject: '验证码通知',
+      sort_time: '2027-01-01T00:00:00Z', is_read: false,
+      verification: { codes: ['001234'], recipient: 'alpha@example.com' },
+    }
+    const detail = {
+      id: 'code-1', account_id: 'acc-1', subject: '验证码通知',
+      from: 'No Reply <noreply@example.com>', from_address: 'noreply@example.com', from_name: 'No Reply',
+      to: 'alpha@example.com', to_addresses: [{ name: null, address: 'alpha@example.com', text: null }],
+      cc: '', cc_addresses: [], sort_time: '2027-01-01T00:00:00Z', date: '2027-01-01T00:00:00Z',
+      is_read: false, is_flagged: false, has_attachments: false,
+      body: 'Your verification code is 001234.', body_text: 'Your verification code is 001234.',
+      body_html: 'Your verification code is 001234.', body_type: 'text', parse_error: null,
+      verification: { codes: ['001234'] }, attachments: [],
+      remote_images_allowed: false, remote_images_message_allowed: false,
+      remote_images_sender_allowed: false, remote_images: [],
+    }
+    await page.route('**/verification-codes**', route => route.fulfill({ json: { items: [record], indexing: false } }))
+    await page.route('**/messages/*/locate', route => route.fulfill({ json: record }))
+    await page.route('**/api/mail/messages/code-1', route => route.fulfill({ json: detail }))
+    await page.setViewportSize({ width: 360, height: 740 })
+    await page.goto('/')
+    await expect(page.getByText('欢迎体验 kkmail 邮件内核')).toBeVisible({ timeout: 10000 })
+    await expect(page.getByText('隐藏验证码')).toHaveCount(0)
+    await expect(page.locator('.list-primary-actions .code-hidden-toggle')).toHaveCount(0)
+
+    await page.locator('.sidebar-expand-btn').click()
+    await page.getByRole('button', { name: '验证码', exact: true }).click()
+    const pane = page.getByRole('region', { name: '验证码列表' })
+    await expect(pane.locator('article')).toHaveCount(1)
+    const layout = await pane.evaluate(node => {
+      const actions = node.querySelector('.list-primary-actions') as HTMLElement
+      const row = node.querySelector('.list-title-row') as HTMLElement
+      const label = [...actions.querySelectorAll('label')].find(item => item.textContent?.includes('隐藏验证码')) as HTMLElement
+      const checkbox = label?.querySelector('input[type="checkbox"]') as HTMLInputElement | null
+      const compose = actions.querySelector('button[aria-label="写信"]') as HTMLElement
+      const box = (element: HTMLElement) => {
+        const rect = element.getBoundingClientRect()
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+      }
+      return {
+        labelInActions: actions.contains(label), labelFollowedByCompose: label?.nextElementSibling === compose,
+        checkboxPresent: Boolean(checkbox), labelBox: box(label), checkboxBox: box(checkbox!), composeBox: box(compose),
+        actionsBox: box(actions), rowBox: box(row), paneScrollWidth: node.scrollWidth, paneClientWidth: node.clientWidth,
+        checkboxCount: node.querySelectorAll('input[type="checkbox"]').length,
+      }
+    })
+    expect(layout.checkboxPresent).toBe(true)
+    expect(layout.labelInActions).toBe(true)
+    expect(layout.labelFollowedByCompose).toBe(true)
+    expect(layout.checkboxCount).toBe(1)
+    expect(layout.labelBox.right).toBeLessThanOrEqual(layout.composeBox.left)
+    expect(layout.checkboxBox.left).toBeGreaterThanOrEqual(layout.labelBox.left)
+    expect(layout.composeBox.right).toBeLessThanOrEqual(layout.actionsBox.right + 1)
+    expect(layout.paneScrollWidth).toBeLessThanOrEqual(layout.paneClientWidth + 1)
+    expect(await pane.locator('article .code-digits').count()).toBe(0)
+    await pane.locator('label.code-hidden-toggle input[type="checkbox"]').uncheck()
+    await expect(pane.locator('article .code-digits')).toHaveText('001234')
+    await pane.locator('label.code-hidden-toggle input[type="checkbox"]').check()
+    await expect(pane.locator('article .code-digits')).toHaveCount(0)
+    await expect(pane.getByRole('button', { name: '复制验证码 1' })).toBeVisible()
+
+    await pane.locator('article').getByRole('button', { name: /打开原信/ }).click()
+    const reader = page.locator('.reader-pane')
+    await expect(reader.locator('.email-body-text')).toContainText('Your verification code is 001234.')
+    await expect(reader.getByRole('button', { name: '复制验证码 1' })).toHaveCount(0)
+  })
 })
