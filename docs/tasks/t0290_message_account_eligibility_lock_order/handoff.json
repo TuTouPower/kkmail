@@ -1,0 +1,18 @@
+{
+  "tid": "t0290",
+  "attempt": 1,
+  "execution_id": "9583497a4af7423c8be7d2cf9f3042d3",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0290_message_account_eligibility_lock_order",
+  "base_sha": "cf278952f1f6ce460e2c7d5c763806f0dbb94cf9",
+  "spec_source_sha": "cf278952f1f6ce460e2c7d5c763806f0dbb94cf9",
+  "tests": "`scripts/run-mail-core-tests.sh run -k \"verification\" --no-cov` 45 passed；`scripts/run-mail-core-tests.sh run -k \"migration_validation or schema_pg or baseline_unit\" --no-cov` 23 passed；日志 `.scratch/t0290_verification.log`、`.scratch/t0290_schema.log`",
+  "blackbox": "真实 PostgreSQL 测试数据库多会话并发回归（辅助行锁制造父行/消息行阻塞交错）与 Alembic 升级/降级往返；观测无死锁、事务在限定时间完成、最终 `scan_eligible` 与资格谓词一致且数据/索引保留；证据目录 `.scratch/e2e_t0290/`（真实 PostgreSQL 并发测试与迁移 schema 测试原始输出）",
+  "review": "code Round 3 PASS、test Round 3 PASS（零 finding，AC 全部 TICK-VALID，reviewed_scope=f718d9296c13bb63）",
+  "review_scope": "f718d9296c13bb63",
+  "follow_up_tasks": [
+    "t0297"
+  ],
+  "findings": []
+}
