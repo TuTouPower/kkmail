@@ -736,11 +736,16 @@ class CodePageOut(PageOut):
 
 
 @router.get("/verification-codes", response_model=CodePageOut)
-def verification_codes(response: Response, cursor: str | None = None, limit: int = Query(50, ge=1, le=100)):
+def verification_codes(
+    response: Response,
+    cursor: str | None = None,
+    account_id: UUID | None = None,
+    limit: int = Query(50, ge=1, le=100),
+):
     response.headers["Cache-Control"] = "no-store"
     with get_session_factory()() as session:
         try:
-            hints, next_cursor, indexing = code_page(session, limit, cursor)
+            hints, next_cursor, indexing = code_page(session, limit, cursor, account_id=account_id)
         except InvalidCursor as exc:
             raise HTTPException(400, str(exc)) from exc
         items = messages_by_ids(session, list(hints))

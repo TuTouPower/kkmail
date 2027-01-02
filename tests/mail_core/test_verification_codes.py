@@ -511,3 +511,87 @@ def test_delete_account_emits_removal_event():
     assert matching[-1].payload == {"account_id": str(account_id), "deleted": True}
     with get_session_factory()() as db:
         assert db.get(Account, account_id) is None
+
+
+@pytest.mark.skipif(not os.getenv("MAIL_CORE_DATABASE_URL"), reason="PG required")
+def test_verification_code_account_filter_pagination_and_invalid_query(api_client):
+    from uuid import uuid4
+    from sqlalchemy import update
+    from mail_core.db.session import get_session_factory
+    from mail_core.mail.storage.models import Account, Folder, Message, MessageBody, MessageLocation
+
+    now = datetime.now(timezone.utc)
+    with get_session_factory().begin() as db:
+        accounts = [
+            Account(email=f"{uuid4()}@example.org", provider="imap", config={})
+            for _ in range(2)
+        ]
+        db.add_all(accounts)
+        db.flush()
+        expected = {account.id: [] for account in accounts}
+        inboxes = {
+            account.id: Folder(account_id=account.id, remote_id="INBOX", name="INBOX", role="inbox")
+            for account in accounts
+        }
+        db.add_all(inboxes.values())
+        db.flush()
+        for index in range(4):
+            account = accounts[index % 2]
+            message = Message(
+                account_id=account.id,
+                remote_id=f"code-{index}",
+                subject=f"验证码 {200000 + index}",
+                sort_time=now - timedelta(minutes=index + 1),
+                from_address="sender@example.org",
+            )
+            db.add(message)
+            db.flush()
+            db.add(MessageLocation(message_id=message.id, folder_id=inboxes[account.id].id))
+            db.add(MessageBody(message_id=message.id, text_plain=message.subject))
+            db.flush()
+            db.execute(
+                update(Message).where(Message.id == message.id).values(has_code=True, code_dirty=False)
+            )
+            expected[account.id].append(message.id)
+        account_ids = [account.id for account in accounts]
+
+    def walk(account_id):
+        cursor = None
+        seen = []
+        while True:
+            response = api_client.get(
+                "/api/mail/verification-codes",
+                params={"account_id": str(account_id), "limit": 1, **({"cursor": cursor} if cursor else {})},
+            )
+            assert response.status_code == 200, response.text
+            body = response.json()
+            seen.extend(item["id"] for item in body["items"])
+            cursor = body["next_cursor"]
+            if cursor is None:
+                return seen
+
+    with get_session_factory()() as db:
+        direct, _, _ = code_page(db, 50, None, account_id=account_ids[0])
+        assert set(direct) == set(expected[account_ids[0]])
+    assert walk(account_ids[0]) == [str(value) for value in expected[account_ids[0]]]
+    assert walk(account_ids[1]) == [str(value) for value in expected[account_ids[1]]]
+    assert api_client.get(
+        "/api/mail/verification-codes", params={"account_id": str(account_ids[0])}
+    ).json()["items"][0]["account_id"] == str(account_ids[0])
+    assert api_client.get(
+        "/api/mail/verification-codes", params={"account_id": str(uuid4())}
+    ).json()["items"] == []
+    invalid = api_client.get(
+        "/api/mail/verification-codes", params={"account_id": "not-a-uuid"}
+    )
+    assert invalid.status_code == 422
+    ordinary = api_client.get("/api/mail/verification-codes", params={"limit": 50}).json()
+    assert {item["account_id"] for item in ordinary["items"]} == {str(value) for value in account_ids}
+
+    with get_session_factory().begin() as db:
+        db.get(Account, account_ids[0]).sync_enabled = False
+    assert api_client.get(
+        "/api/mail/verification-codes", params={"account_id": str(account_ids[0])}
+    ).json()["items"] == []
+    remaining = api_client.get("/api/mail/verification-codes", params={"limit": 50}).json()
+    assert {item["account_id"] for item in remaining["items"]} == {str(account_ids[1])}

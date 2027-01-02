@@ -650,6 +650,8 @@ describe('<SettingsModal />', () => {
     queryClient.setQueryData(queryKeys.inbox(), ['old-mail'])
     queryClient.setQueryData(queryKeys.stats, { total_unread: 4, total_count: 4, accounts: [{ account_id: 'account-delete', unread_count: 4, total_count: 4, fault_exempt: false }] })
     queryClient.setQueryData(queryKeys.verificationCodes, { pages: [{ items: [{ id: 'code-delete' }], indexing: false }], pageParams: [''] })
+    useMailStore.getState().openOutboxAccount('account-delete')
+    queryClient.setQueryData(queryKeys.outgoingAccount('account-delete'), { pages: [{ rows: [{ id: 'out-delete' }] }], pageParams: [null] })
 
     const { container } = await render(<><Sidebar /><SettingsPage /></>)
     const inbox = container.querySelector('button[aria-label="所有收件箱"]') as HTMLButtonElement
@@ -663,6 +665,12 @@ describe('<SettingsModal />', () => {
     expect(queryClient.getQueryData(queryKeys.inbox())).toBeUndefined()
     expect(queryClient.getQueryData(queryKeys.stats)).toEqual({ total_unread: 0, total_count: 0, accounts: [], folder_stats_by_account: null })
     expect(queryClient.getQueryData(queryKeys.verificationCodes)).toBeUndefined()
+    expect(queryClient.getQueryData(queryKeys.outgoingAccount('account-delete'))).toBeUndefined()
+    expect(useMailStore.getState()).toMatchObject({
+      outboxOpen: false,
+      outboxAccountId: undefined,
+      view: { type: 'allInbox' },
+    })
   })
 
   it('refreshes global unread statistics after adding an account', async () => {

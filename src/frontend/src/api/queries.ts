@@ -93,7 +93,11 @@ export const queryKeys = {
   accounts: ['accounts'] as const,
   sidebarLayout: ['sidebar-layout'] as const,
   settings: ['settings'] as const,
+  outgoing: ['outgoing'] as const,
+  outgoingAccount: (accountId: string) => ['outgoing', 'account', accountId] as const,
   verificationCodes: ['mail-core', 'verification-codes'] as const,
+  verificationCodesAccount: (accountId: string) =>
+    ['mail-core', 'verification-codes', 'account', accountId] as const,
   stats: ['mail-core', 'stats'] as const,
   statsForAccounts: (accountIds: readonly string[]) =>
     ['mail-core', 'stats', [...accountIds].sort().join(',')] as const,

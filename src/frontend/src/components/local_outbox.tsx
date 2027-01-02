@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type Ref } from 'react'
 import { type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, PanelLeft, RefreshCw } from 'lucide-react'
 import { apiRequest } from '../api/client'
+import { queryKeys } from '../api/queries'
 import { addresses, type Outgoing, type OutgoingDetail } from '../lib/composer'
 import { errorMessage } from '../lib/actions'
 import { useMailStore } from '../store/mailStore'
@@ -10,7 +11,9 @@ import { ComposeButton } from './compose_button'
 
 const states = { draft: '待发送', waiting: '等待发送', sending: '发送中', accepted: '服务商已受理', partial: '部分拒收', rejected: '发送失败', unknown: '结果待核实，请检查已发送' }
 const base = '/api/outgoing'
-const outKey = ['outgoing']
+function outboxKey(accountId?: string) {
+  return accountId ? queryKeys.outgoingAccount(accountId) : queryKeys.outgoing
+}
 
 function Undo({ row, action }: { row: Outgoing; action: () => void }) {
   const deadline = Date.parse(row.due_at ?? '')
@@ -50,7 +53,12 @@ async function verifySelection(cursor: Cursor, rows: Outgoing[], signal: AbortSi
   }
 }
 
-async function readPage(cursor: Cursor, signal: AbortSignal, previous?: InfiniteData<Page>): Promise<Page> {
+async function readPage(
+  cursor: Cursor,
+  signal: AbortSignal,
+  previous?: InfiniteData<Page>,
+  accountId?: string,
+): Promise<Page> {
   const end = previous?.pages.at(-1)
   const boundary = end?.rows.at(-1)
   const refreshingTail = previous && (cursor?.index ?? 0) === previous.pages.length - 1
@@ -59,6 +67,7 @@ async function readPage(cursor: Cursor, signal: AbortSignal, previous?: Infinite
   let expected = cursor?.expected
   for (;;) {
     const params = new URLSearchParams({ limit: String(size + 1), visible_only: 'true' })
+    if (accountId) params.set('account_id', accountId)
     if (after) {
       params.set('before_updated_at', after.updated_at)
       params.set('before_id', after.id)
@@ -85,12 +94,13 @@ async function readPage(cursor: Cursor, signal: AbortSignal, previous?: Infinite
   }
 }
 
-function useOutbox(poll = false) {
+function useOutbox(poll = false, accountId?: string) {
   const client = useQueryClient()
+  const queryKey = outboxKey(accountId)
   const result = useInfiniteQuery({
-    queryKey: outKey,
+    queryKey,
     initialPageParam: null as Cursor,
-    queryFn: ({ pageParam, signal }) => readPage(pageParam, signal, client.getQueryData<InfiniteData<Page>>(outKey)),
+    queryFn: ({ pageParam, signal }) => readPage(pageParam, signal, client.getQueryData<InfiniteData<Page>>(queryKey), accountId),
     getNextPageParam: (page, pages) => {
       if (!page.next) return undefined
       const id = useMailStore.getState().outgoingId
@@ -128,7 +138,8 @@ function back() {
 export function OutboxList({ sidebarToggleRef }: {sidebarToggleRef?: Ref<HTMLButtonElement>}) {
   const wide = useIsWide()
   const id = useMailStore(s => s.outgoingId)
-  const { rows, isError, isPending, hasNextPage, isFetching, fetchNextPage, refetch } = useOutbox(true)
+  const accountId = useMailStore(s => s.outboxAccountId)
+  const { rows, isError, isPending, hasNextPage, isFetching, fetchNextPage, refetch } = useOutbox(true, accountId)
   const store = useMailStore.getState()
   return <section className="list-pane" aria-label="本地发件箱列表">
     <div className="list-header"><div className="list-title-row">
@@ -154,7 +165,8 @@ export function OutboxList({ sidebarToggleRef }: {sidebarToggleRef?: Ref<HTMLBut
 
 export function OutboxReader() {
   const id = useMailStore(s=>s.outgoingId)
-  const { rows, isSuccess, isFetching } = useOutbox()
+  const accountId = useMailStore(s=>s.outboxAccountId)
+  const { rows, isSuccess, isFetching } = useOutbox(false, accountId)
   const row = rows.find(r=>r.id===id)
   useEffect(()=>{
     if (id && !row && isSuccess && !isFetching && useMailStore.getState().outgoingId === id) back()
@@ -166,6 +178,8 @@ export function OutboxReader() {
 
 function OutboxDetail({ row }: {row: Outgoing}) {
   const query = useQueryClient()
+  const accountId = useMailStore(s => s.outboxAccountId)
+  const cacheKey = outboxKey(accountId)
   const [notice,setNotice] = useState('')
   const [busy,setBusy] = useState(false)
   const url = base + '/' + row.id
@@ -186,19 +200,22 @@ function OutboxDetail({ row }: {row: Outgoing}) {
         const updated = await apiRequest<Outgoing | true>(url + (action==='undo'?'/undo':'') + '?revision=' + row.revision,
           {method:action==='undo'?'POST':'DELETE'})
         if (action === 'delete' && useMailStore.getState().outgoingId === row.id) back()
-        await query.cancelQueries({queryKey:outKey})
-        query.setQueryData<InfiniteData<Page>>(outKey, old => old && ({
-          ...old,
-          pages: old.pages.map(page => ({
-            ...page,
-            rows: page.rows.flatMap(item => {
-              if (item.id !== row.id) return [item]
-              if (updated === true) return []
-              return [item.revision > updated.revision ? item : updated]
-            }),
-          })),
-        }))
-        await query.invalidateQueries({queryKey:outKey})
+        await query.cancelQueries({queryKey: queryKeys.outgoing})
+        const keys = accountId ? [queryKeys.outgoing, cacheKey] : [queryKeys.outgoing]
+        for (const key of keys) {
+          query.setQueryData<InfiniteData<Page>>(key, old => old && ({
+            ...old,
+            pages: old.pages.map(page => ({
+              ...page,
+              rows: page.rows.flatMap(item => {
+                if (item.id !== row.id) return [item]
+                if (updated === true) return []
+                return [item.revision > updated.revision ? item : updated]
+              }),
+            })),
+          }))
+        }
+        await query.invalidateQueries({queryKey: queryKeys.outgoing})
         return
       }
       if (!draft || detail.data?.revision !== row.revision || detail.data.state !== row.state) throw new Error('请刷新后重试')
@@ -213,7 +230,7 @@ function OutboxDetail({ row }: {row: Outgoing}) {
         }
         const saved = await apiRequest<Outgoing>(url + '?revision=' + revision,{method:'PUT',body:JSON.stringify(copy)})
         revision = saved.revision
-        void query.invalidateQueries({queryKey:outKey})
+        void query.invalidateQueries({queryKey: queryKeys.outgoing})
       }
       const state = useMailStore.getState()
       if (state.outgoingId === row.id && !state.composePanel) {

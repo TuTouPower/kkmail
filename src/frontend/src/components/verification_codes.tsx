@@ -62,6 +62,7 @@ function CodeCandidate({ code, index, total, hidden }: { code: string; index: nu
 export function CodeFolder({ active = true, sidebarToggleRef }: { active?: boolean; sidebarToggleRef?: Ref<HTMLButtonElement> }) {
   const hidden = useMailStore(s => s.hideCodes)
   const selected = useMailStore(s => s.selectedKey)
+  const accountId = useMailStore(s => s.codesAccountId)
   const wide = useIsWide()
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -71,13 +72,20 @@ export function CodeFolder({ active = true, sidebarToggleRef }: { active?: boole
   const [error, setError] = useState('')
   const pending = useRef<AbortController | null>(null)
   useEffect(() => () => pending.current?.abort(), [active])
+  const queryKey = accountId
+    ? queryKeys.verificationCodesAccount(accountId)
+    : VERIFICATION_CODES_QUERY_KEY
   const records = useInfiniteQuery({
-    queryKey: VERIFICATION_CODES_QUERY_KEY,
+    queryKey,
     enabled: active,
     initialPageParam: '',
     queryFn: async ({ pageParam, signal }) => {
+      const params = new URLSearchParams()
+      if (accountId) params.set('account_id', accountId)
+      if (pageParam) params.set('cursor', pageParam)
+      const suffix = params.size ? '?' + params.toString() : ''
       const page = await apiRequest<schemas['CodePageOut']>(
-        '/api/mail/verification-codes' + (pageParam ? '?cursor=' + encodeURIComponent(pageParam) : ''), { signal })
+        '/api/mail/verification-codes' + suffix, { signal })
       signal.throwIfAborted()
       return page
     },

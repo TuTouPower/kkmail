@@ -11,11 +11,11 @@ import {
   Folder as FolderIcon,
   FolderPlus,
   Inbox,
-  Keyboard,
   MailOpen,
   Plus,
   Search,
   Settings,
+  ShieldCheck,
   Upload,
   X,
 } from 'lucide-react'
@@ -28,7 +28,7 @@ import { useDismissLayer } from '../design-system/useDismissLayer'
 import { EASE_OUT_QUINT, IS_TEST_ENV } from '../design-system/motionTokens'
 import { confirmAction, errorMessage } from '../lib/actions'
 import { buildSidebarMemberships, compareAccounts, isSidebarLayoutReady, orderedMembers } from '../lib/sidebar_layout'
-import { useMailStore, type FavoriteCategory } from '../store/mailStore'
+import { clearLocalAccountFilter, useMailStore, type FavoriteCategory } from '../store/mailStore'
 import { useIsWide } from '../lib/viewport'
 import AccountIcon from './AccountIcon'
 import CopyAddress from './CopyAddress'
@@ -57,7 +57,13 @@ function renderDisclosureIcon(expanded: boolean) {
 
 function Sidebar() {
   const codesOpen = useMailStore(s => s.codesOpen)
+  const codesAccountId = useMailStore(s => s.codesAccountId)
   const outboxOpen = useMailStore(s => s.outboxOpen)
+  const outboxAccountId = useMailStore(s => s.outboxAccountId)
+  const openCodes = useMailStore(s => s.openCodes)
+  const openCodesAccount = useMailStore(s => s.openCodesAccount)
+  const openOutbox = useMailStore(s => s.openOutbox)
+  const openOutboxAccount = useMailStore(s => s.openOutboxAccount)
   const view = useMailStore((state) => state.view)
   const setView = useMailStore((state) => state.setView)
   const setSearch = useMailStore((state) => state.setSearch)
@@ -106,15 +112,17 @@ function Sidebar() {
     [enabledAccounts, masterSearchActive, masterSearchTerm],
   )
 
-  const selectedAccountId =
-    view.type === 'account' || view.type === 'folder' || view.type === 'favorite' ? view.accountId : undefined
+  const localFilterAccountId = outboxOpen ? outboxAccountId : codesOpen ? codesAccountId : undefined
+  const selectedAccountId = localFilterAccountId ??
+    (view.type === 'account' || view.type === 'folder' || view.type === 'favorite' ? view.accountId : undefined)
 
   useEffect(() => {
     if (!accountsQuery.isSuccess || !selectedAccountId || enabledAccountIds.has(selectedAccountId)) return
-    setView({ type: 'allInbox' })
+    if (localFilterAccountId) clearLocalAccountFilter(localFilterAccountId)
+    else setView({ type: 'allInbox' })
     setSearch('')
     clearSelected()
-  }, [accountsQuery.isSuccess, clearSelected, enabledAccountIds, selectedAccountId, setSearch, setView])
+  }, [accountsQuery.isSuccess, clearSelected, enabledAccountIds, localFilterAccountId, selectedAccountId, setSearch, setView])
 
   const visibleAccounts = enabledAccounts
   const [actionError, setActionError] = useState('')
@@ -723,6 +731,83 @@ function Sidebar() {
     )
   }
 
+  function renderLocalFolder(
+    kind: 'outbox' | 'codes',
+    label: string,
+    Icon: typeof Upload,
+  ) {
+    const key = kind === 'outbox' ? 'local:outbox' : 'local:codes'
+    const open = kind === 'outbox' ? outboxOpen : codesOpen
+    const filterId = kind === 'outbox' ? outboxAccountId : codesAccountId
+    const expanded = expandedCategories.includes(key)
+    const active = open && !filterId
+    const onTitle = kind === 'outbox' ? openOutbox : openCodes
+    const onAccount = kind === 'outbox' ? openOutboxAccount : openCodesAccount
+    const accountRows = visibleAccounts.map((account) => {
+      const activeAccount = open && filterId === account.id
+      return (
+        <div key={account.id} className="tree-category-account-row">
+          <button
+            type="button"
+            className={`tree-nav-row tree-category-account ${activeAccount ? 'active' : ''}`}
+            style={{ paddingLeft: '48px' }}
+            title={account.email}
+            onClick={() => onAccount(account.id)}
+          >
+            <span className="tree-disclosure-slot" aria-hidden="true" />
+            <AccountIcon
+              email={account.email}
+              provider={account.provider}
+              accountType={account.account_type}
+              groupColor={account.group_color}
+            />
+            <span className="tree-label">{account.email}</span>
+          </button>
+          <CopyAddress variant="icon" address={account.email} />
+        </div>
+      )
+    })
+    return (
+      <div key={key} className="tree-category-block">
+        <div className={`tree-category-heading ${active ? 'active' : ''}`} style={{ paddingLeft: '24px' }}>
+          <button
+            type="button"
+            className="tree-disclosure"
+            aria-label={expanded ? `折叠 ${label}` : `展开 ${label}`}
+            aria-expanded={expanded}
+            onClick={() => toggleExpandedCategory(key)}
+          >
+            {renderDisclosureIcon(expanded)}
+          </button>
+          <button
+            data-ui={kind === 'outbox' ? 'SB25' : 'SB26'}
+            type="button"
+            className="tree-nav-row tree-category-row"
+            aria-label={label}
+            aria-pressed={active}
+            onClick={onTitle}
+          >
+            <Icon size={16} aria-hidden="true" />
+            <span className="tree-label">{label}</span>
+          </button>
+        </div>
+        {expanded &&
+          (IS_TEST_ENV ? (
+            <div className="tree-category-accounts">{accountRows}</div>
+          ) : (
+            <motion.div
+              className="tree-category-accounts"
+              initial={{ opacity: 0, y: -3 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.14, ease: EASE_OUT_QUINT }}
+            >
+              {accountRows}
+            </motion.div>
+          ))}
+      </div>
+    )
+  }
+
   function renderAccount(
     account: (typeof accounts)[number],
     sourceList: 'master' | 'group',
@@ -962,34 +1047,8 @@ function Sidebar() {
           </div>
           {sidebarSections.allAccounts && (
             <>
-              <div className={'tree-category-heading' + (outboxOpen ? ' active' : '')} style={{ paddingLeft: 24 }}>
-                <span className="tree-disclosure-slot" aria-hidden="true" />
-                <button
-                  data-ui="SB25"
-                  type="button"
-                  className="tree-nav-row tree-category-row"
-                  aria-label="本地发件箱"
-                  aria-pressed={outboxOpen}
-                  onClick={useMailStore.getState().openOutbox}
-                >
-                  <Upload size={16} aria-hidden="true" />
-                  <span className="tree-label">本地发件箱</span>
-                </button>
-              </div>
-              <div className={'tree-category-heading' + (codesOpen ? ' active' : '')} style={{ paddingLeft: 24 }}>
-                <span className="tree-disclosure-slot" aria-hidden="true" />
-                <button
-                  data-ui="SB26"
-                  type="button"
-                  className="tree-nav-row tree-category-row"
-                  aria-label="验证码"
-                  aria-pressed={codesOpen}
-                  onClick={useMailStore.getState().openCodes}
-                >
-                  <Keyboard size={16} aria-hidden="true" />
-                  <span className="tree-label">验证码</span>
-                </button>
-              </div>
+              {renderLocalFolder('outbox', '本地发件箱', Upload)}
+              {renderLocalFolder('codes', '验证码', ShieldCheck)}
             </>
           )}
           {sidebarSections.allAccounts &&

@@ -1,0 +1,16 @@
+{
+  "tid": "t0295",
+  "attempt": 1,
+  "execution_id": "ba3ffb814c1d491994bbb2fcb1ec8582",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0295_sidebar_local_folders_disclosure_and_code_icon",
+  "base_sha": "6bb3c5b70b101ccfadbafe19e7933a3c12a47848",
+  "spec_source_sha": "cf278952f1f6ce460e2c7d5c763806f0dbb94cf9",
+  "tests": "`scripts/run-mail-core-tests.sh run -k \"test_verification_code or test_outgoing or test_local_outbox\"` 48 passed；`cd src/frontend && npm test`（79 files / 810 tests + openapi/css 检查）、`npx tsc -b`、`npm run lint`、`npm run build`、`.venv/bin/python scripts/export_openapi.py --check` 通过。",
+  "blackbox": "真实 FastAPI + Worker + PostgreSQL + SPA 全栈端到端 23 passed，覆盖双账号折叠展开与启用账号子项、折叠集合跨刷新服务端保持、本地发件箱按账号过滤与标题恢复聚合、折叠侧栏停用过滤账号清空筛选、手机抽屉盾牌图标几何对齐；stubApi 浏览器端到端全部 43 passed，覆盖侧栏折叠/账号过滤、刷新保持、互斥选中与窄屏几何；证据 `.scratch/e2e_t0295/full_stack.log`、`.scratch/e2e_t0295/stub_e2e_all.log`、`.scratch/e2e_t0295/sidebar_tree.log`。",
+  "review": "独立单路评审 Round 1 判 FAIL（1 important、2 minor，AC-0005 `TICK-VOID`）；修复后 Round 2 PASS，前轮 3 条 finding 全部消除，本轮零 finding，6/6 AC `TICK-VALID`；见 `review_general.md`。",
+  "review_scope": "8107bbd224b1987a",
+  "follow_up_tasks": [],
+  "findings": []
+}

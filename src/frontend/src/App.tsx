@@ -2,14 +2,15 @@ import { CodeFolder } from './components/verification_codes'
 import { OutboxList, OutboxReader } from './components/local_outbox'
 import { MailTarget } from './components/message_tools'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
-import { useMailStore } from './store/mailStore'
+import { clearLocalAccountFilter, useMailStore } from './store/mailStore'
 import MessageList from './components/MessageList'
 import LoginPage from './components/LoginPage'
 import ColumnResize from './components/ColumnResize'
 import ErrorBoundary from './components/ErrorBoundary'
 import { UNAUTHORIZED_EVENT, api } from './api/client'
-import { queryClient, queryKeys } from './api/queries'
+import { fetchAccounts, queryClient, queryKeys } from './api/queries'
 import './design-system/tokens.css'
 import './design-system/base.css'
 import './design-system/components.css'
@@ -27,6 +28,12 @@ const Sidebar = lazy(() => import('./components/Sidebar'))
 const MessageReader = lazy(() => import('./components/MessageReader'))
 const SettingsPage = lazy(() => import('./components/SettingsModal'))
 const UiReferenceOverlay = lazy(() => import('./components/UiReferenceOverlay'))
+
+function resetSessionState() {
+  queryClient.removeQueries({ queryKey: queryKeys.verificationCodes })
+  queryClient.removeQueries({ queryKey: queryKeys.outgoing })
+  useMailStore.getState().setView({ type: 'allInbox' })
+}
 
 function App() {
   const codesOpen = useMailStore(s => s.codesOpen)
@@ -53,6 +60,37 @@ function App() {
   const consumeOAuthReturn = useCallback(() => setOAuthReturnPending(false), [])
 
   useMailCoreRealtime(authed === true)
+  const accountsQuery = useQuery({
+    queryKey: queryKeys.accounts,
+    queryFn: fetchAccounts,
+    enabled: authed === true,
+  })
+
+  useEffect(() => {
+    if (!accountsQuery.isSuccess) return
+    const enabledIds = new Set(
+      accountsQuery.data.filter((account) => account.sync_enabled !== false).map((account) => account.id),
+    )
+    const state = useMailStore.getState()
+    const filterId = state.outboxOpen && state.outboxAccountId
+      ? state.outboxAccountId
+      : state.codesOpen && state.codesAccountId
+        ? state.codesAccountId
+        : undefined
+    const staleKeys = queryClient.getQueryCache().getAll().flatMap((query) => {
+      const key = query.queryKey
+      if (key[0] === 'outgoing' && key[1] === 'account' && typeof key[2] === 'string' && !enabledIds.has(key[2])) {
+        return [key]
+      }
+      if (key[0] === 'mail-core' && key[1] === 'verification-codes' && key[2] === 'account'
+        && typeof key[3] === 'string' && !enabledIds.has(key[3])) {
+        return [key]
+      }
+      return []
+    })
+    for (const key of staleKeys) queryClient.removeQueries({ queryKey: key })
+    if (filterId && !enabledIds.has(filterId)) clearLocalAccountFilter(filterId)
+  }, [accountsQuery.isSuccess, accountsQuery.data])
 
   useEffect(() => {
     if (authed !== true) {
@@ -151,8 +189,8 @@ function App() {
       })
     const onUnauthorized = () => {
       setSessionCheckFailed(false)
+      resetSessionState()
       setAuthed(false)
-      queryClient.removeQueries({ queryKey: queryKeys.verificationCodes })
     }
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
     return () => {
@@ -195,11 +233,11 @@ function App() {
       <MotionConfig reducedMotion="user">
         <LoginPage
           onSuccess={() => {
+            resetSessionState()
             setAuthed(true)
             if (consumeOAuthReturnIfPresent()) {
               setOAuthReturnPending(true)
             }
-            queryClient.removeQueries({ queryKey: queryKeys.verificationCodes })
             void queryClient.invalidateQueries()
           }}
         />

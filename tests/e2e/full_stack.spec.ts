@@ -1242,6 +1242,118 @@ test('t0294: 侧栏账号目录批量展开偏好跨刷新保持', async ({ page
     .not.toContain(alice!.id)
 })
 
+test('t0295: 本地目录按账号过滤、标题恢复聚合、折叠偏好跨刷新与手机抽屉', async ({ page }) => {
+  test.setTimeout(90000)
+  await loginFullStack(page)
+  const csrf = (await (await page.request.get('/api/auth/me')).json()).csrf_token as string
+  const headers = { 'x-csrf-token': csrf }
+  const nonce = randomUUID().slice(0, 8)
+  const createdAccounts: string[] = []
+  const createdDrafts: string[] = []
+  try {
+    const createAccount = async (email: string) => {
+      const response = await page.request.post('/api/accounts', { data: { email, provider: 'memory' }, headers })
+      expect(response.status()).toBe(200)
+      const id = (await response.json()).id as string
+      createdAccounts.push(id)
+      return { id, email }
+    }
+    const saveDraft = async (accountId: string, subject: string) => {
+      const id = randomUUID()
+      const response = await page.request.put(`/api/outgoing/${id}?revision=0`, {
+        headers,
+        data: { sender_id: accountId, to: '', cc: '', bcc: '', subject, text: 'scope fixture', files: [] },
+      })
+      expect(response.status()).toBe(200)
+      createdDrafts.push(id)
+    }
+    const accountA = await createAccount(`scope-a-${nonce}@kkmail.test`)
+    const accountB = await createAccount(`scope-b-${nonce}@kkmail.test`)
+    const subjectA = `范围草稿 A ${nonce}`
+    const subjectB = `范围草稿 B ${nonce}`
+    await saveDraft(accountA.id, subjectA)
+    await saveDraft(accountB.id, subjectB)
+
+    await page.reload()
+    await expect(page.getByRole('button', { name: '所有收件箱', exact: true })).toBeVisible({ timeout: 15000 })
+    const section = page.locator('.tree-section').filter({ has: page.locator('[data-ui="SB12"]') })
+    const outboxBlock = section.locator('.tree-category-block').filter({ has: page.locator('[data-ui="SB25"]') })
+    const codesBlock = section.locator('.tree-category-block').filter({ has: page.locator('[data-ui="SB26"]') })
+    await expect(section.locator('[data-ui="SB25"]')).toBeVisible({ timeout: 15000 })
+    await expect(outboxBlock.locator('svg.lucide-upload')).toBeVisible()
+    await expect(codesBlock.locator('svg.lucide-shield-check')).toBeVisible()
+    await expect(codesBlock.locator('svg.lucide-keyboard')).toHaveCount(0)
+
+    await outboxBlock.locator('button.tree-disclosure').click()
+    await expect(outboxBlock.locator(`.tree-category-account[title="${accountA.email}"]`)).toBeVisible()
+    await expect(outboxBlock.locator(`.tree-category-account[title="${accountB.email}"]`)).toBeVisible()
+    await codesBlock.locator('button.tree-disclosure').click()
+    await expect(codesBlock.locator('button.tree-disclosure')).toHaveAttribute('aria-expanded', 'true')
+    await expect.poll(async () => (await readServerPreferences(page)).preferences.expanded_sidebar_categories)
+      .toEqual(expect.arrayContaining(['local:outbox', 'local:codes']))
+
+    await page.reload()
+    await expect(section.locator('[data-ui="SB25"]')).toBeVisible({ timeout: 15000 })
+    await expect(outboxBlock.locator('button.tree-disclosure')).toHaveAttribute('aria-expanded', 'true')
+    await expect(codesBlock.locator('button.tree-disclosure')).toHaveAttribute('aria-expanded', 'true')
+    await expect(codesBlock.locator(`.tree-category-account[title="${accountB.email}"]`)).toBeVisible()
+
+    await outboxBlock.locator(`.tree-category-account[title="${accountA.email}"]`).click()
+    const outboxPane = page.getByRole('region', { name: '本地发件箱列表' })
+    await expect(outboxPane.locator('.message-row').filter({ hasText: subjectA })).toBeVisible({ timeout: 15000 })
+    await expect(outboxPane.locator('.message-row').filter({ hasText: subjectB })).toHaveCount(0)
+    await expect(outboxBlock.locator('.tree-category-account.active')).toHaveText(accountA.email)
+    await expect(section.locator('.tree-category-heading.active')).toHaveCount(0)
+    await expect.poll(async () => {
+      const res = await page.request.get(`/api/outgoing?visible_only=true&limit=100&account_id=${accountA.id}`)
+      return ((await res.json()) as Array<{ subject?: string }>).map(row => row.subject)
+    }).toContain(subjectA)
+
+    await outboxBlock.locator('[data-ui="SB25"]').click()
+    await expect(outboxPane.locator('.message-row').filter({ hasText: subjectA })).toBeVisible({ timeout: 15000 })
+    await expect(outboxPane.locator('.message-row').filter({ hasText: subjectB })).toBeVisible({ timeout: 15000 })
+    await expect(outboxBlock.locator('.tree-category-account.active')).toHaveCount(0)
+    await expect(outboxBlock.locator('.tree-category-heading.active')).toHaveCount(1)
+
+    await outboxBlock.locator(`.tree-category-account[title="${accountA.email}"]`).click()
+    await expect(outboxPane.locator('.message-row').filter({ hasText: subjectA })).toBeVisible({ timeout: 15000 })
+    await page.getByRole('button', { name: '打开导航' }).click()
+    await expect(page.locator('aside.sidebar')).toHaveCount(0)
+    const disable = await page.request.patch(`/api/accounts/${accountA.id}`, { headers, data: { sync_enabled: false } })
+    expect(disable.status()).toBe(200)
+    await expect(outboxPane).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '展开侧栏' })).toBeVisible({ timeout: 15000 })
+    await page.getByRole('button', { name: '展开侧栏' }).click()
+    await expect(page.locator('aside.sidebar')).toBeVisible()
+    await expect(outboxBlock.locator(`.tree-category-account[title="${accountA.email}"]`)).toHaveCount(0)
+    await expect(outboxBlock.locator(`.tree-category-account[title="${accountB.email}"]`)).toBeVisible()
+
+    await page.setViewportSize({ width: 375, height: 667 })
+    await page.getByRole('button', { name: '打开导航' }).click()
+    await expect(page.locator('aside.sidebar')).toBeVisible()
+    await expect(codesBlock.locator('button.tree-disclosure')).toHaveAttribute('aria-expanded', 'true')
+    const geometry = await page.evaluate(() => {
+      const heading = document.querySelector('[data-ui="SB26"]')!.closest('.tree-category-heading')!
+      const baseHeading = document.querySelector('[data-ui="SB13"][aria-label="所有收件箱"]')!.closest('.tree-category-heading')!
+      const icon = heading.querySelector('svg.lucide-shield-check')!.getBoundingClientRect()
+      const baseIcon = baseHeading.querySelector('[data-ui="SB13"] svg')!.getBoundingClientRect()
+      return {
+        widthDelta: Math.abs(icon.width - baseIcon.width),
+        heightDelta: Math.abs(icon.height - baseIcon.height),
+      }
+    })
+    expect(geometry.widthDelta).toBeLessThanOrEqual(1)
+    expect(geometry.heightDelta).toBeLessThanOrEqual(1)
+  } finally {
+    for (const id of createdDrafts) {
+      await page.request.delete(`/api/outgoing/${id}?revision=1`, { headers })
+    }
+    for (const id of createdAccounts) {
+      await page.request.delete(`/api/accounts/${id}`, { headers })
+    }
+  }
+})
+
 test('t0292: 窄屏全部阅读操作收入更多菜单，点击正文收起弹层', async ({ page }) => {
   await page.goto('/')
   await page.locator('#login-password').fill(E2E_PASSWORD)

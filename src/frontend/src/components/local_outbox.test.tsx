@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { afterEach, test, vi, expect } from 'vitest'
 import { cleanup, click, render, waitFor } from '../test/render'
-import { queryClient } from '../api/queries'
+import { queryClient, queryKeys } from '../api/queries'
 import { useMailStore } from '../store/mailStore'
 import { OutboxList, OutboxReader } from './local_outbox'
 
@@ -14,8 +14,8 @@ afterEach(() => {
 })
 
 const item = (id: string) => ({id, subject:id, state:'draft', refused:[], revision:1, updated_at:new Date().toISOString()})
-async function open() {
-  useMailStore.getState().openOutbox()
+async function open(openStore: () => void = () => useMailStore.getState().openOutbox()) {
+  openStore()
   const {container} = await render(<><OutboxList/><OutboxReader/></>)
   const button = (name:string) => [...container.querySelectorAll('button')].find(b=>b.textContent?.includes(name))!
   return {container,button}
@@ -47,6 +47,117 @@ test('local outbox reads without editing, closes a hidden item and never sends',
   await waitFor(()=>expect(useMailStore.getState().mobileView).toBe('list'))
   expect(container.textContent).not.toContain('saved text')
   expect(calls.every(url=>!url.includes('/send'))).toBe(true)
+})
+
+test('account filter scopes every outbox page and resets to aggregate view', async () => {
+  const accountRows = sortedRows(51).map(row => ({ ...row, sender_id: 'acc-a' }))
+  const other = { ...item('other-account'), sender_id: 'acc-b', updated_at: '2027-01-02T00:00:00Z' }
+  const allRows = [other, ...accountRows]
+  const listParams: URLSearchParams[] = []
+  vi.stubGlobal('fetch', async (url: string) => {
+    const target = new URL(url, 'http://localhost')
+    if (target.pathname === '/api/outgoing' && target.searchParams.has('visible_only')) {
+      listParams.push(target.searchParams)
+      const accountId = target.searchParams.get('account_id')
+      const filtered = allRows.filter(row => !accountId || row.sender_id === accountId)
+      const start = filtered.findIndex(row => row.id === target.searchParams.get('before_id')) + 1
+      return Response.json(filtered.slice(start, start + Number(target.searchParams.get('limit'))))
+    }
+    const hit = allRows.find(row => url.endsWith(row.id))
+    return Response.json({ ...hit, draft: { files: [], text: 'scoped detail' } })
+  })
+  const { container, button } = await open(() => useMailStore.getState().openOutboxAccount('acc-a'))
+  await waitFor(() => expect(button('row-051')).toBeTruthy())
+  expect(button('other-account')).toBeFalsy()
+  expect(listParams.every(params => params.get('account_id') === 'acc-a')).toBe(true)
+
+  await click(button('加载更早邮件'))
+  await waitFor(() => expect(button('row-001')).toBeTruthy())
+  expect(listParams[1].get('account_id')).toBe('acc-a')
+  expect(listParams[1].get('before_id')).toBeTruthy()
+  expect(button('other-account')).toBeFalsy()
+
+  await click(button('row-001'))
+  await waitFor(() => expect(container.textContent).toContain('scoped detail'))
+
+  await act(async () => { useMailStore.getState().openOutbox() })
+  await waitFor(() => expect(button('other-account')).toBeTruthy())
+  expect(listParams.at(-1)?.get('account_id')).toBeNull()
+})
+
+test('account filter keeps delete, undo and polling scoped while refreshing aggregate cache', async () => {
+  interface Row {
+    id: string
+    subject: string
+    state: string
+    refused: string[]
+    revision: number
+    updated_at: string
+    sender_id: string
+    due_at?: string
+  }
+  let rows: Row[] = [
+    { id: 'draft-a', subject: 'draft-a', state: 'draft', refused: [], revision: 1, sender_id: 'acc-a', updated_at: '2027-01-02T03:00:00Z' },
+    { id: 'wait-a', subject: 'wait-a', state: 'waiting', refused: [], revision: 1, sender_id: 'acc-a', updated_at: '2027-01-02T02:00:00Z', due_at: new Date(Date.now() + 30000).toISOString() },
+    { id: 'other-b', subject: 'other-b', state: 'draft', refused: [], revision: 1, sender_id: 'acc-b', updated_at: '2027-01-02T01:00:00Z' },
+  ]
+  const listParams: URLSearchParams[] = []
+  let deleted = false
+  let undone = false
+  vi.stubGlobal('confirm', () => true)
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url.includes('/auth/me')) return Response.json({ csrf_token: 'local' })
+    const method = init?.method || 'GET'
+    if (method === 'DELETE') {
+      deleted = true
+      rows = rows.filter(row => row.id !== 'draft-a')
+      return Response.json(true)
+    }
+    if (method === 'POST' && url.includes('/undo')) {
+      undone = true
+      rows = rows.map(row => row.id === 'wait-a'
+        ? { ...row, state: 'draft', revision: row.revision + 1, due_at: undefined }
+        : row)
+      return Response.json(rows.find(row => row.id === 'wait-a'))
+    }
+    if (url.includes('visible_only')) {
+      const target = new URL(url, 'http://localhost')
+      listParams.push(target.searchParams)
+      const accountId = target.searchParams.get('account_id')
+      return Response.json(rows.filter(row => !accountId || row.sender_id === accountId))
+    }
+    const hit = rows.find(row => url.endsWith('/' + row.id))
+    return Response.json({ ...hit, draft: { files: [], text: 'scoped detail' } })
+  })
+  queryClient.setQueryData(queryKeys.outgoing, { pages: [{ rows: rows.map(row => ({ ...row })) }], pageParams: [null] })
+  const { button } = await open(() => useMailStore.getState().openOutboxAccount('acc-a'))
+  await waitFor(() => expect(button('draft-a')).toBeTruthy())
+  expect(button('other-b')).toBeFalsy()
+
+  await click(button('draft-a'))
+  await click(button('删除'))
+  await waitFor(() => expect(button('draft-a')).toBeFalsy())
+  expect(deleted).toBe(true)
+  expect(listParams.length).toBeGreaterThan(0)
+  expect(listParams.every(params => params.get('account_id') === 'acc-a')).toBe(true)
+  const aggregate = queryClient.getQueryData<{ pages: Array<{ rows: Array<{ id: string }> }> }>(queryKeys.outgoing)
+  expect(aggregate?.pages[0].rows.some(row => row.id === 'draft-a')).toBe(false)
+
+  await click(button('wait-a'))
+  await click(button('撤销发送'))
+  await waitFor(() => expect(undone).toBe(true))
+  await waitFor(() => expect(button('继续编辑')?.disabled).toBe(false))
+  expect(listParams.every(params => params.get('account_id') === 'acc-a')).toBe(true)
+  const refreshedAggregate = queryClient.getQueryData<{ pages: Array<{ rows: Array<{ id: string; state: string }> }> }>(queryKeys.outgoing)
+  expect(refreshedAggregate?.pages[0].rows.find(row => row.id === 'wait-a')?.state).toBe('draft')
+
+  const beforePoll = listParams.length
+  rows = [{ id: 'poll-a', subject: 'poll-a', state: 'draft', refused: [], revision: 1, sender_id: 'acc-a', updated_at: new Date().toISOString() }, ...rows]
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 2800)) })
+  expect(listParams.length).toBeGreaterThan(beforePoll)
+  expect(listParams.slice(beforePoll).every(params => params.get('account_id') === 'acc-a')).toBe(true)
+  await waitFor(() => expect(button('poll-a')).toBeTruthy())
+  expect(button('other-b')).toBeFalsy()
 })
 
 test('delete an older draft, ignoring a delayed refresh and preserving an expired waiting item',async()=>{

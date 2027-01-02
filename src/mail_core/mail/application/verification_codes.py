@@ -152,13 +152,15 @@ def run_index_batch(session_factory, batch=200):
             raise
 
 
-def code_page(session, limit, cursor):
+def code_page(session, limit, cursor, account_id=None):
     position = decode_cursor(cursor) if cursor else None
     indexing = has_pending(session)
     eligible = eligible_location_clause()
     query = _sources().join(Account, Account.id == Message.account_id).add_columns(Account.id, Account.email).where(
         Message.has_code.is_(True), Account.sync_enabled.is_(True), eligible
     )
+    if account_id is not None:
+        query = query.where(Message.account_id == account_id)
     if position:
         received, uid = position
         if received is None:
