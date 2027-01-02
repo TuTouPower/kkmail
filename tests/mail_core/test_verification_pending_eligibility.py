@@ -431,7 +431,7 @@ def test_upgrade_backfills_pending_eligibility_and_downgrade_preserves_data():
                 text("SELECT message_id, folder_id FROM message_locations WHERE message_id = ANY(:ids)"),
                 {"ids": list(message_ids)},
             ).all()) == location_rows
-        assert CURRENT_HEAD_REVISION == "20270102_0009"
+        assert CURRENT_HEAD_REVISION == "20270102_0010"
 
         command.upgrade(cfg, "head")
         with Session() as db:
@@ -462,6 +462,87 @@ def test_upgrade_backfills_pending_eligibility_and_downgrade_preserves_data():
             assert verify_baseline_schema(engine) == []
             revision = db.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
             assert revision == CURRENT_HEAD_REVISION
+    finally:
+        with engine.connect():
+            command.upgrade(cfg, "head")
+
+
+def test_eligibility_lock_order_migration_roundtrip_repairs_stale_rows():
+    cfg = Config(ALEMBIC_INI)
+    cfg.set_main_option("script_location", str(ROOT / "src/mail_core/db/alembic"))
+    cfg.set_main_option("sqlalchemy.url", os.environ["MAIL_CORE_DATABASE_URL"].replace("%", "%%"))
+    Session = get_session_factory()
+    engine = get_engine()
+    try:
+        with Session.begin() as db:
+            enabled = _account("roundtrip-enabled")
+            disabled = _account("roundtrip-disabled", sync_enabled=False)
+            db.add_all([enabled, disabled])
+            db.flush()
+            inbox = _folder(enabled, role="inbox")
+            disabled_inbox = _folder(disabled, role="inbox")
+            db.add_all([inbox, disabled_inbox])
+            db.flush()
+            eligible = _message(enabled, subject="验证码 555555")
+            hidden = _message(disabled, subject="验证码 666666")
+            db.add_all([eligible, hidden])
+            db.flush()
+            db.add_all([
+                MessageLocation(message_id=eligible.id, folder_id=inbox.id),
+                MessageLocation(message_id=hidden.id, folder_id=disabled_inbox.id),
+            ])
+            db.flush()
+            message_ids = [eligible.id, hidden.id]
+            eligible_id = eligible.id
+            hidden_id = hidden.id
+            location_rows = {
+                (row.message_id, row.folder_id)
+                for row in db.execute(
+                    select(MessageLocation.message_id, MessageLocation.folder_id)
+                    .where(MessageLocation.message_id.in_(message_ids))
+                )
+            }
+            original_codes = {
+                row.id: (row.has_code, row.code_dirty)
+                for row in db.execute(
+                    select(Message.id, Message.has_code, Message.code_dirty)
+                    .where(Message.id.in_(message_ids))
+                )
+            }
+
+        command.downgrade(cfg, "20270102_0009")
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE messages SET scan_eligible = NOT scan_eligible WHERE id = ANY(:ids)"),
+                {"ids": message_ids},
+            )
+            stale = dict(conn.execute(
+                text("SELECT id, scan_eligible FROM messages WHERE id = ANY(:ids)"),
+                {"ids": message_ids},
+            ).all())
+            assert stale == {eligible_id: False, hidden_id: True}
+
+        command.upgrade(cfg, "head")
+        with Session() as db:
+            repaired = dict(db.execute(
+                select(Message.id, Message.scan_eligible).where(Message.id.in_(message_ids))
+            ).all())
+            assert repaired == {eligible_id: True, hidden_id: False}
+            assert {
+                row.id: (row.has_code, row.code_dirty)
+                for row in db.execute(
+                    select(Message.id, Message.has_code, Message.code_dirty)
+                    .where(Message.id.in_(message_ids))
+                )
+            } == original_codes
+            assert {
+                (row.message_id, row.folder_id)
+                for row in db.execute(
+                    select(MessageLocation.message_id, MessageLocation.folder_id)
+                    .where(MessageLocation.message_id.in_(message_ids))
+                )
+            } == location_rows
+            assert verify_baseline_schema(engine) == []
     finally:
         with engine.connect():
             command.upgrade(cfg, "head")
