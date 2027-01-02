@@ -4051,6 +4051,7 @@ export interface operations {
         parameters: {
             query?: {
                 cursor?: string | null;
+                account_id?: string | null;
                 limit?: number;
             };
             header?: never;
@@ -4085,6 +4086,7 @@ export interface operations {
                 state?: ("draft" | "waiting" | "sending" | "accepted" | "partial" | "rejected" | "unknown") | null;
                 exclude_draft?: boolean;
                 visible_only?: boolean;
+                account_id?: string | null;
                 limit?: number;
                 before_updated_at?: string | null;
                 before_id?: string | null;

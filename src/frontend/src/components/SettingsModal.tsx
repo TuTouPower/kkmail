@@ -14,7 +14,7 @@ import { checkBrowserTranslation, type BrowserTranslationCheck } from '../lib/br
 import { newSyncClientRequestId } from '../lib/syncClientId'
 import { useIsWide } from '../lib/viewport'
 import { maintenanceScope } from '../lib/viewScope'
-import { useMailStore } from '../store/mailStore'
+import { clearLocalAccountFilter, useMailStore } from '../store/mailStore'
 import AccountDialog from './settings_account_form'
 import { SettingsAccountsSection } from './settings/SettingsAccountsSection'
 import { SettingsGeneralSection } from './settings/SettingsGeneralSection'
@@ -321,6 +321,8 @@ export default function SettingsPage({
       async () => {
         await api.deleteAccount(account.id)
         qc.removeQueries({ queryKey: queryKeys.verificationCodes })
+        qc.removeQueries({ queryKey: queryKeys.outgoingAccount(account.id) })
+        clearLocalAccountFilter(account.id)
         await qc.invalidateQueries({ queryKey: queryKeys.accounts })
         setSelected((current) => new Set([...current].filter((id) => id !== account.id)))
         const state = useMailStore.getState()

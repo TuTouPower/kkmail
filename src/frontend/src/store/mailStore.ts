@@ -21,10 +21,14 @@ interface MailUiState {
   composeSeed?: Editor
   composePanel?: 'edit' | 'mini' | null
   codesOpen: boolean
+  codesAccountId?: string
   openCodes: () => void
+  openCodesAccount: (accountId: string) => void
   outboxOpen: boolean
+  outboxAccountId?: string
   outgoingId?: string
   openOutbox: () => void
+  openOutboxAccount: (accountId: string) => void
   threadEnabled: boolean
   senderId?: string
   theme: PreferenceTheme
@@ -88,7 +92,9 @@ interface MailUiState {
 // two cannot drift: selection is dropped, the reader returns to the list, and the mobile drawer closes.
 const navigationReset = () => ({
   outboxOpen: false,
+  outboxAccountId: undefined,
   codesOpen: false,
+  codesAccountId: undefined,
   outgoingId: undefined,
   selectedKey: null,
   selectedIds: [] as string[],
@@ -99,6 +105,29 @@ const navigationReset = () => ({
   search: '',
   listFilter: 'all' as const,
 })
+
+export function clearLocalAccountFilter(accountId: string): boolean {
+  const state = useMailStore.getState()
+  const affected = (state.outboxOpen && state.outboxAccountId === accountId)
+    || (state.codesOpen && state.codesAccountId === accountId)
+  if (!affected) return false
+  useMailStore.setState({
+    view: { type: 'allInbox' },
+    outboxOpen: false,
+    outboxAccountId: undefined,
+    codesOpen: false,
+    codesAccountId: undefined,
+    outgoingId: undefined,
+    selectedKey: null,
+    selectedIds: [],
+    linkedMail: undefined,
+    mobileView: 'list',
+    mobileSidebarOpen: false,
+    search: '',
+    listFilter: 'all',
+  })
+  return true
+}
 
 export const useMailStore = create<MailUiState>()(
   persist(
@@ -149,9 +178,22 @@ export const useMailStore = create<MailUiState>()(
       preferencesError: null,
       threadEnabled: true,
       outboxOpen: false,
+      outboxAccountId: undefined,
       codesOpen: false,
+      codesAccountId: undefined,
       openCodes: () => set({ ...navigationReset(), view: { type: 'allInbox' }, codesOpen: true }),
+      openCodesAccount: (accountId) => set({
+        ...navigationReset(),
+        view: { type: 'allInbox' },
+        codesOpen: true,
+        codesAccountId: accountId,
+      }),
       openOutbox: () => set({ ...navigationReset(), outboxOpen: true }),
+      openOutboxAccount: (accountId) => set({
+        ...navigationReset(),
+        outboxOpen: true,
+        outboxAccountId: accountId,
+      }),
       setSelectedKey: (key) => set(key === null
         ? { selectedKey: null, linkedMail: undefined, mobileView: 'list' }
         : { selectedKey: key, linkedMail: undefined }),

@@ -109,6 +109,7 @@ def messages(
     state: Literal["draft", "waiting", "sending", "accepted", "partial", "rejected", "unknown"] | None = None,
     exclude_draft: bool = False,
     visible_only: bool = False,
+    account_id: UUID | None = None,
     limit: int = Query(100, ge=1, le=500),
     before_updated_at: CursorTime | None = None,
     before_id: UUID | None = None,
@@ -123,6 +124,8 @@ def messages(
         page = page.where(OutgoingMessage.state != literal_column("'accepted'"))
     if exclude_draft:
         page = page.where(OutgoingMessage.state != "draft")
+    if account_id is not None:
+        page = page.where(OutgoingMessage.content["sender_id"].astext == str(account_id))
     if before_updated_at is not None and before_id is not None:
         page = page.where(tuple_(OutgoingMessage.updated_at, OutgoingMessage.id) < (before_updated_at, before_id))
     # Keep JSON extraction above LIMIT, including for generic prepared plans.

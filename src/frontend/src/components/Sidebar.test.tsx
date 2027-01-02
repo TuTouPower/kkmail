@@ -1514,17 +1514,22 @@ describe('<Sidebar />', () => {
 
     const outboxHeading = outbox.closest('.tree-category-heading')!
     const codesHeading = codes.closest('.tree-category-heading')!
-    expect(outboxHeading.querySelector('button.tree-disclosure')).toBeNull()
-    expect(outboxHeading.querySelector('.tree-disclosure-slot')).not.toBeNull()
-    expect(codesHeading.querySelector('button.tree-disclosure')).toBeNull()
-    expect(codesHeading.querySelector('.tree-disclosure-slot')).not.toBeNull()
+    const outboxDisclosure = outboxHeading.querySelector('button.tree-disclosure')!
+    const codesDisclosure = codesHeading.querySelector('button.tree-disclosure')!
+    expect(outboxDisclosure.getAttribute('aria-label')).toBe('展开 本地发件箱')
+    expect(outboxDisclosure.getAttribute('aria-expanded')).toBe('false')
+    expect(codesDisclosure.getAttribute('aria-label')).toBe('展开 验证码')
+    expect(codesDisclosure.getAttribute('aria-expanded')).toBe('false')
+    expect(outboxHeading.querySelector('.tree-disclosure-slot')).toBeNull()
+    expect(codesHeading.querySelector('.tree-disclosure-slot')).toBeNull()
+    expect(outboxHeading.querySelector('button.tree-disclosure svg')?.getAttribute('class')).toContain('lucide-chevron-right')
 
     const iconClass = (root: Element) => root.querySelector('svg')?.getAttribute('class') || ''
     const allCategoryIcons = [...section.querySelectorAll('[data-ui="SB13"], [data-ui="SB12"]')].map(iconClass)
     const outboxIcon = iconClass(outbox)
     const codesIcon = iconClass(codes)
     expect(outboxIcon).toContain('lucide-upload')
-    expect(codesIcon).toContain('lucide-keyboard')
+    expect(codesIcon).toContain('lucide-shield-check')
     expect(outboxIcon).not.toBe(codesIcon)
     expect(allCategoryIcons.every(name => name !== outboxIcon && name !== codesIcon)).toBe(true)
     await waitFor(() => expect(container.querySelector('.tree-groups-section')?.textContent).toContain('税务归档'))
@@ -1550,5 +1555,74 @@ describe('<Sidebar />', () => {
     expect(section.querySelector('[data-ui="SB25"]')).toBeNull()
     expect(section.querySelector('[data-ui="SB26"]')).toBeNull()
     expect(calls.some(call => call.method !== 'GET')).toBe(false)
+  })
+
+  it('expands local folders by enabled account with exclusive filtering and persisted state', async () => {
+    mockApi()
+    const preferencePatch = vi.fn().mockResolvedValue({})
+    configurePreferenceSync({ transport: preferencePatch, onError: vi.fn(), onSuccess: vi.fn() })
+    const { container } = await render(<Sidebar />)
+    await waitFor(() => expect(container.querySelector('[data-ui="SB12"]')).not.toBeNull())
+    const section = container.querySelector('[data-ui="SB12"]')!.closest('.tree-section')!
+    const outboxHeading = section.querySelector('[data-ui="SB25"]')!.closest('.tree-category-heading')!
+    const codesHeading = section.querySelector('[data-ui="SB26"]')!.closest('.tree-category-heading')!
+    const outboxDisclosure = outboxHeading.querySelector('button.tree-disclosure') as HTMLButtonElement
+    const codesDisclosure = codesHeading.querySelector('button.tree-disclosure') as HTMLButtonElement
+
+    await click(outboxDisclosure)
+    expect(useMailStore.getState().expandedSidebarCategories).toEqual(['local:outbox'])
+    expect(outboxDisclosure.getAttribute('aria-expanded')).toBe('true')
+    expect(outboxDisclosure.getAttribute('aria-label')).toBe('折叠 本地发件箱')
+    expect(useMailStore.getState().outboxOpen).toBe(false)
+    expect(useMailStore.getState().codesOpen).toBe(false)
+    const outboxBlock = outboxHeading.parentElement!
+    const outboxAccounts = [...outboxBlock.querySelectorAll<HTMLButtonElement>('.tree-category-account')]
+    expect(new Set(outboxAccounts.map(node => node.title))).toEqual(new Set(['finance@z.example', 'notes@a.example']))
+    expect(outboxBlock.querySelectorAll('.tree-category-account .account-dot')).toHaveLength(2)
+    expect(codesHeading.parentElement!.querySelectorAll('.tree-category-account')).toHaveLength(0)
+
+    await click(codesDisclosure)
+    expect(useMailStore.getState().expandedSidebarCategories).toEqual(['local:outbox', 'local:codes'])
+    await waitFor(() => expect(preferencePatch).toHaveBeenCalledWith(expect.objectContaining({
+      expandedSidebarCategories: ['local:outbox', 'local:codes'],
+    })))
+
+    const outboxAcc1 = outboxAccounts.find(node => node.title === 'finance@z.example')!
+    await click(outboxAcc1)
+    expect(useMailStore.getState().outboxOpen).toBe(true)
+    expect(useMailStore.getState().outboxAccountId).toBe('acc-1')
+    expect(useMailStore.getState().codesOpen).toBe(false)
+    expect(useMailStore.getState().codesAccountId).toBeUndefined()
+    expect(outboxAcc1.classList.contains('active')).toBe(true)
+    expect(outboxHeading.classList.contains('active')).toBe(false)
+
+    const codesAccounts = [...codesHeading.parentElement!.querySelectorAll<HTMLButtonElement>('.tree-category-account')]
+    const codesAcc2 = codesAccounts.find(node => node.title === 'notes@a.example')!
+    await click(codesAcc2)
+    expect(useMailStore.getState().codesOpen).toBe(true)
+    expect(useMailStore.getState().codesAccountId).toBe('acc-2')
+    expect(useMailStore.getState().outboxOpen).toBe(false)
+    expect(useMailStore.getState().outboxAccountId).toBeUndefined()
+    expect(codesAcc2.classList.contains('active')).toBe(true)
+    expect(outboxAcc1.classList.contains('active')).toBe(false)
+
+    await click(section.querySelector('[data-ui="SB25"]')!)
+    expect(useMailStore.getState().outboxOpen).toBe(true)
+    expect(useMailStore.getState().outboxAccountId).toBeUndefined()
+    expect(outboxHeading.classList.contains('active')).toBe(true)
+  })
+
+  it('hides disabled accounts from local folders and clears disabled local filters', async () => {
+    mockApi({ disabledAcc2: true })
+    useMailStore.setState({ outboxOpen: true, outboxAccountId: 'acc-2' })
+    const { container } = await render(<Sidebar />)
+    await waitFor(() => expect(useMailStore.getState().outboxOpen).toBe(false))
+    expect(useMailStore.getState().outboxAccountId).toBeUndefined()
+    expect(useMailStore.getState().view).toEqual({ type: 'allInbox' })
+
+    const outboxHeading = container.querySelector('[data-ui="SB25"]')!.closest('.tree-category-heading')!
+    await click(outboxHeading.querySelector('button.tree-disclosure')!)
+    const accounts = [...outboxHeading.parentElement!.querySelectorAll<HTMLButtonElement>('.tree-category-account')]
+    expect(accounts.map(node => node.title)).toEqual(['finance@z.example'])
   })
 })

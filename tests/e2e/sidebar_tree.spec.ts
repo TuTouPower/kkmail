@@ -708,6 +708,7 @@ test.describe('侧栏账号文件夹树布局与交互 (AC-001 ~ AC-004)', () =>
           iconClass: svg.getAttribute('class') || '',
           disclosureButton: heading.querySelector('button.tree-disclosure') !== null,
           disclosureSlot: heading.querySelector('.tree-disclosure-slot') !== null,
+          disclosureAriaExpanded: heading.querySelector('button.tree-disclosure')?.getAttribute('aria-expanded') ?? null,
         }
       })
     })
@@ -721,9 +722,10 @@ test.describe('侧栏账号文件夹树布局与交互 (AC-001 ~ AC-004)', () =>
         expect(Math.abs(row.iconWidth - base.iconWidth)).toBeLessThanOrEqual(1)
       }
       expect(new Set(rows.map(row => row.iconClass)).size).toBe(4)
-      for (const row of rows.slice(2)) {
-        expect(row.disclosureButton).toBe(false)
-        expect(row.disclosureSlot).toBe(true)
+      expect(rows[3].iconClass).toContain('lucide-shield-check')
+      for (const row of rows) {
+        expect(row.disclosureButton).toBe(true)
+        expect(row.disclosureSlot).toBe(false)
       }
     }
 
@@ -744,6 +746,25 @@ test.describe('侧栏账号文件夹树布局与交互 (AC-001 ~ AC-004)', () =>
     await expect(section.locator('[data-ui="SB26"]')).toHaveCount(0)
     await section.locator('[data-ui="SB12"]').click()
     await expect(section.locator('[data-ui="SB25"]')).toBeVisible()
+    await section.locator('[data-ui="SB25"]').click()
+    await expect(section.locator('.tree-category-heading.active [data-ui="SB25"]')).toHaveCount(1)
+    await expect(section.locator('.tree-category-heading.active')).toHaveCount(1)
+    await section.locator('[data-ui="SB26"]').click()
+    await expect(section.locator('.tree-category-heading.active [data-ui="SB26"]')).toHaveCount(1)
+    await expect(section.locator('.tree-category-heading.active')).toHaveCount(1)
+    await section.locator('[data-ui="SB13"][aria-label="所有收件箱"]').click()
+    await expect(section.locator('.tree-category-heading.active [data-ui="SB13"]')).toHaveCount(1)
+    await expect(section.locator('.tree-category-heading.active')).toHaveCount(1)
+
+    const outboxHeading = section.locator('[data-ui="SB25"]').locator('xpath=ancestor::div[contains(@class,"tree-category-heading")]')
+    const codesHeading = section.locator('[data-ui="SB26"]').locator('xpath=ancestor::div[contains(@class,"tree-category-heading")]')
+    await outboxHeading.locator('button.tree-disclosure').click()
+    await expect(outboxHeading.locator('button.tree-disclosure')).toHaveAttribute('aria-expanded', 'true')
+    await expect(codesHeading.locator('button.tree-disclosure')).toHaveAttribute('aria-expanded', 'false')
+    await expect(section.locator('.tree-category-block').filter({ has: page.locator('[data-ui="SB25"]') }).locator('.tree-category-account')).toHaveCount(3)
+    await expect(section.locator('.tree-category-block').filter({ has: page.locator('[data-ui="SB25"]') }).locator('.tree-category-account .account-dot')).toHaveCount(3)
+    await codesHeading.locator('button.tree-disclosure').click()
+    await expect(codesHeading.locator('button.tree-disclosure')).toHaveAttribute('aria-expanded', 'true')
 
     await page.setViewportSize({ width: 375, height: 667 })
     await page.locator('.sidebar-expand-btn').click()
@@ -928,4 +949,107 @@ test.describe('侧栏账号文件夹树布局与交互 (AC-001 ~ AC-004)', () =>
     await expect(reader.locator('.email-body-text')).toContainText('Your verification code is 001234.')
     await expect(reader.getByRole('button', { name: '复制验证码 1' })).toHaveCount(0)
   })
+
+  test('t0295: 本地目录折叠展开按账号过滤、刷新保持与互斥选中', async ({ page }) => {
+    const accounts = [
+      { id: 'acc-1', email: 'alpha@example.com', provider: 'imap', sync_state: 'idle', sync_enabled: true },
+      { id: 'acc-2', email: 'beta@example.com', provider: 'imap', sync_state: 'idle', sync_enabled: true },
+      { id: 'acc-3', email: 'gamma@example.com', provider: 'imap', sync_state: 'idle', sync_enabled: false },
+    ]
+    await setupStubApi(page, { authedInitially: true, accounts, folderStatsByAccount })
+    const outboundRows = [
+      { id: 'out-a', state: 'draft', history: false, revision: 1, updated_at: '2027-01-02T01:00:00Z', sender_id: 'acc-1', sender: 'alpha@example.com', subject: 'Alpha draft' },
+      { id: 'out-b', state: 'draft', history: false, revision: 1, updated_at: '2027-01-02T00:00:00Z', sender_id: 'acc-2', sender: 'beta@example.com', subject: 'Beta draft' },
+    ]
+    const codeRows = [
+      { id: 'code-a', account_id: 'acc-1', account_email: 'alpha@example.com', from_address: 'sender-alpha@example.net', subject: 'A', sort_time: '2027-01-02T02:00:00Z', is_read: false, verification: { codes: ['111111'] } },
+      { id: 'code-b', account_id: 'acc-2', account_email: 'beta@example.com', from_address: 'sender-beta@example.net', subject: 'B', sort_time: '2027-01-02T01:00:00Z', is_read: false, verification: { codes: ['222222'] } },
+    ]
+    const outgoingAccountIds: Array<string | null> = []
+    const codesAccountIds: Array<string | null> = []
+    await page.route('**/api/outgoing?**', route => {
+      const url = new URL(route.request().url())
+      const accountId = url.searchParams.get('account_id')
+      outgoingAccountIds.push(accountId)
+      return route.fulfill({ json: outboundRows.filter(row => !accountId || row.sender_id === accountId) })
+    })
+    await page.route('**/api/mail/verification-codes**', route => {
+      const url = new URL(route.request().url())
+      const accountId = url.searchParams.get('account_id')
+      codesAccountIds.push(accountId)
+      return route.fulfill({ json: { items: codeRows.filter(row => !accountId || row.account_id === accountId), indexing: false } })
+    })
+    await page.route('**/api/outgoing/*', route => {
+      const id = new URL(route.request().url()).pathname.split('/').pop()
+      const row = outboundRows.find(item => item.id === id)!
+      return route.fulfill({ json: { ...row, draft: { sender_id: row.sender_id, to: '', cc: '', bcc: '', subject: row.subject, text: 'scoped body', files: [] } } })
+    })
+    await page.goto('/')
+    await page.setViewportSize({ width: 1200, height: 800 })
+    const section = page.locator('.tree-section').filter({ has: page.locator('[data-ui="SB12"]') })
+    const outboxBlock = section.locator('.tree-category-block').filter({ has: page.locator('[data-ui="SB25"]') })
+    const codesBlock = section.locator('.tree-category-block').filter({ has: page.locator('[data-ui="SB26"]') })
+    await expect(section.locator('[data-ui="SB25"]')).toBeVisible({ timeout: 10000 })
+
+    await outboxBlock.locator('button.tree-disclosure').click()
+    await expect(outboxBlock.locator('.tree-category-account')).toHaveCount(2)
+    await expect(outboxBlock.getByText('gamma@example.com')).toHaveCount(0)
+    await codesBlock.locator('button.tree-disclosure').click()
+    await expect(codesBlock.locator('.tree-category-account')).toHaveCount(2)
+    await expect.poll(async () => {
+      const prefs = await page.evaluate(async () => (await (await fetch('/api/preferences')).json()).preferences)
+      return prefs.expanded_sidebar_categories
+    }).toEqual(expect.arrayContaining(['local:outbox', 'local:codes']))
+
+    await page.reload()
+    await expect(section.locator('[data-ui="SB25"]')).toBeVisible({ timeout: 10000 })
+    await expect(outboxBlock.locator('button.tree-disclosure')).toHaveAttribute('aria-expanded', 'true')
+    await expect(codesBlock.locator('button.tree-disclosure')).toHaveAttribute('aria-expanded', 'true')
+
+    await outboxBlock.locator('.tree-category-account').filter({ hasText: 'alpha@example.com' }).click()
+    await expect(page.getByRole('region', { name: '本地发件箱列表' })).toContainText('Alpha draft')
+    await expect(page.getByRole('region', { name: '本地发件箱列表' })).not.toContainText('Beta draft')
+    await expect(outboxBlock.locator('.tree-category-account.active')).toHaveText('alpha@example.com')
+    await expect(outboxBlock.locator('.tree-category-heading.active')).toHaveCount(0)
+    expect(outgoingAccountIds.at(-1)).toBe('acc-1')
+    await expect(page.getByRole('button', { name: 'alpha@example.com', exact: true }).last()).toBeVisible()
+
+    await codesBlock.locator('.tree-category-account').filter({ hasText: 'beta@example.com' }).click()
+    await expect(page.getByRole('region', { name: '验证码列表' })).toContainText('sender-beta@example.net')
+    await expect(page.getByRole('region', { name: '验证码列表' })).not.toContainText('sender-alpha@example.net')
+    await expect(codesBlock.locator('.tree-category-account.active')).toHaveText('beta@example.com')
+    await expect(outboxBlock.locator('.tree-category-account.active')).toHaveCount(0)
+    expect(codesAccountIds.at(-1)).toBe('acc-2')
+
+    await section.locator('[data-ui="SB26"]').click()
+    await expect(page.getByRole('region', { name: '验证码列表' })).toContainText('sender-alpha@example.net')
+    await expect(page.getByRole('region', { name: '验证码列表' })).toContainText('sender-beta@example.net')
+    await expect(codesBlock.locator('.tree-category-account.active')).toHaveCount(0)
+    await expect(codesBlock.locator('.tree-category-heading.active')).toHaveCount(1)
+    expect(codesAccountIds.at(-1)).toBeNull()
+
+    await page.setViewportSize({ width: 375, height: 667 })
+    await page.getByRole('button', { name: '打开导航' }).click()
+    await expect(page.locator('aside.sidebar')).toBeVisible()
+    await expect(outboxBlock.locator('button.tree-disclosure')).toHaveAttribute('aria-expanded', 'true')
+    const geometry = await page.evaluate(() => {
+      const heading = document.querySelector('[data-ui="SB26"]')!.closest('.tree-category-heading')!
+      const title = heading.querySelector('[data-ui="SB26"] svg')!.getBoundingClientRect()
+      const base = document.querySelector('[data-ui="SB13"][aria-label="所有收件箱"]')!
+      const baseIcon = base.querySelector('svg')!.getBoundingClientRect()
+      const block = document.querySelector('[data-ui="SB26"]')!.closest('.tree-category-block')!
+      const row = block.querySelector('.tree-category-account')!
+      return {
+        iconDelta: Math.abs(title.width - baseIcon.width),
+        disclosure: heading.querySelector('button.tree-disclosure')?.getAttribute('aria-expanded'),
+        hasShield: heading.querySelector('svg.lucide-shield-check') !== null,
+        accountPadding: getComputedStyle(row).paddingLeft,
+      }
+    })
+    expect(geometry.iconDelta).toBeLessThanOrEqual(1)
+    expect(geometry.disclosure).toBe('true')
+    expect(geometry.hasShield).toBe(true)
+    expect(geometry.accountPadding).toBe('48px')
+  })
+
 })

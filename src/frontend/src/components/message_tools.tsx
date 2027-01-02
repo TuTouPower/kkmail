@@ -47,7 +47,8 @@ export function MailTarget() {
         if (controller.signal.aborted || location.hash !== hash) return
         if (row.id !== id) throw new Error()
         useMailStore.setState({ selectedKey: row.id, linkedMail: mailCoreToMailItem(row), mobileView: 'detail',
-          outboxOpen: false, outgoingId: undefined, settingsOpen: false, selectedIds: [], mobileSidebarOpen: false })
+          outboxOpen: false, outboxAccountId: undefined, codesOpen: false, codesAccountId: undefined,
+          outgoingId: undefined, settingsOpen: false, selectedIds: [], mobileSidebarOpen: false })
       } catch {
         if (!controller.signal.aborted && location.hash === hash) setError('邮件不存在或无法访问')
       }

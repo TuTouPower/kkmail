@@ -11,7 +11,7 @@ afterEach(()=>{
   queryClient.clear()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
-  useMailStore.setState({hideCodes:true, selectedKey:null})
+  useMailStore.setState({hideCodes:true, selectedKey:null, codesOpen:false, codesAccountId:undefined})
 })
 
 test('a failed read can retry, explicit copy preserves leading zeros and failed copy hides the code',async()=>{
@@ -207,4 +207,49 @@ test('shows partial results while indexing, then allows paging and distinguishes
   await click(container.querySelector('[aria-label="刷新验证码"]'))
   await waitFor(()=>expect(container.textContent).toContain('暂无验证码'))
   expect(container.querySelectorAll('article')).toHaveLength(0)
+})
+
+test('account filter scopes verification code pages and reloads when the account changes', async () => {
+  const record = (id: string, account: string) => ({
+    id, account_id: account, account_email: `${account}@example.org`,
+    from_address: `${id}@example.org`, subject: '验证码通知', sort_time: '2027-01-01T00:00:00Z',
+    is_read: false, verification: { codes: ['001234'] },
+  })
+  const requests: URL[] = []
+  const fetch = vi.fn(async (url: string) => {
+    const target = new URL(url, 'http://localhost')
+    requests.push(target)
+    const account = target.searchParams.get('account_id')
+    const cursor = target.searchParams.get('cursor')
+    if (account === 'acc-a') {
+      return Response.json(cursor === 'cursor-a'
+        ? { items: [record('a2', account)], indexing: false }
+        : { items: [record('a1', account)], next_cursor: 'cursor-a', indexing: false })
+    }
+    if (account === 'acc-b') {
+      return Response.json({ items: [record('b1', account)], indexing: false })
+    }
+    return Response.json({ items: [], indexing: false })
+  })
+  vi.stubGlobal('fetch', fetch)
+  useMailStore.getState().openCodesAccount('acc-a')
+  const { container } = await render(<CodeFolder />)
+  await waitFor(() => expect(container.textContent).toContain('a1@example.org'))
+  expect(requests[0].searchParams.get('account_id')).toBe('acc-a')
+  expect(requests[0].searchParams.get('cursor')).toBeNull()
+
+  await click([...container.querySelectorAll('button')].find(button => button.textContent === '加载更早验证码')!)
+  await waitFor(() => expect(container.textContent).toContain('a2@example.org'))
+  expect(requests[1].searchParams.get('account_id')).toBe('acc-a')
+  expect(requests[1].searchParams.get('cursor')).toBe('cursor-a')
+  expect(container.textContent).toContain('a1@example.org')
+
+  await act(async () => { useMailStore.getState().openCodesAccount('acc-b') })
+  await waitFor(() => expect(container.textContent).toContain('b1@example.org'))
+  expect(container.textContent).not.toContain('a1@example.org')
+  expect(container.textContent).not.toContain('a2@example.org')
+  const last = requests.at(-1)!
+  expect(last.searchParams.get('account_id')).toBe('acc-b')
+  expect(last.searchParams.get('cursor')).toBeNull()
+  expect(requests.filter(item => item.searchParams.get('account_id') === 'acc-a')).toHaveLength(2)
 })

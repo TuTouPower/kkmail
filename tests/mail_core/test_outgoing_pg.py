@@ -240,6 +240,77 @@ def test_outbox_list_is_projected_summary_with_pagination(setup_sender):
     assert detail["draft"]["text"] == "body-older" and "due_at" in detail
 
 
+def test_outgoing_account_filter_paginates_and_rejects_invalid(setup_sender):
+    from datetime import timedelta
+    from uuid import uuid4
+
+    client, payload = setup_sender
+    sender_id = uuid.UUID(payload["sender_id"])
+    with get_session_factory().begin() as session:
+        other = Account(email=f"{uuid4()}@example.org", provider="imap", config={})
+        session.add(other)
+        session.flush()
+        other_id = other.id
+
+    base_time = datetime.now(timezone.utc)
+    ids = {"a1": uuid.uuid4(), "a2": uuid.uuid4(), "b1": uuid.uuid4()}
+    for key, account_id, subject in (
+        ("a1", sender_id, "A first"),
+        ("a2", sender_id, "A second"),
+        ("b1", other_id, "B only"),
+    ):
+        response = client.put(
+            f"/api/outgoing/{ids[key]}?revision=0",
+            json={**payload, "sender_id": str(account_id), "subject": subject},
+        )
+        assert response.status_code == 200, response.text
+    receipt_id = uuid.uuid4()
+    with get_session_factory().begin() as session:
+        session.add(OutgoingMessage(
+            id=receipt_id,
+            revision=1,
+            state="partial",
+            content={
+                "history": True,
+                "sender_id": str(sender_id),
+                "sender": payload["sender_id"],
+                "subject": "A receipt",
+            },
+            refused=["lost@example.org"],
+            updated_at=base_time + timedelta(seconds=30),
+            submitted_at=base_time + timedelta(seconds=30),
+        ))
+        for key, offset in (("a1", 40), ("a2", 20), ("b1", 10)):
+            session.get(OutgoingMessage, ids[key]).updated_at = base_time + timedelta(seconds=offset)
+
+    def list_params(**params):
+        response = client.get("/api/outgoing", params={"visible_only": "true", **params})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    first = list_params(account_id=str(sender_id), limit=1)
+    assert [row["id"] for row in first] == [str(ids["a1"])]
+    second = list_params(
+        account_id=str(sender_id),
+        limit=1,
+        before_updated_at=first[0]["updated_at"],
+        before_id=first[0]["id"],
+    )
+    assert [row["id"] for row in second] == [str(receipt_id)]
+    third = list_params(
+        account_id=str(sender_id),
+        limit=1,
+        before_updated_at=second[0]["updated_at"],
+        before_id=second[0]["id"],
+    )
+    assert [row["id"] for row in third] == [str(ids["a2"])]
+    assert list_params(account_id=str(sender_id), limit=5)[0]["id"] == str(ids["a1"])
+    assert [row["id"] for row in list_params(account_id=str(other_id), limit=5)] == [str(ids["b1"])]
+    assert list_params(account_id=str(uuid.uuid4()), limit=5) == []
+    all_visible = {row["id"] for row in list_params(limit=10)}
+    assert {str(ids["a1"]), str(ids["a2"]), str(receipt_id), str(ids["b1"])} <= all_visible
+
+
 def test_local_outbox_filters_accepted_before_limit(setup_sender):
     client, payload = setup_sender
     uid = uuid.uuid4()
@@ -337,6 +408,7 @@ def test_outgoing_validation_contract_and_redaction(setup_sender):
         ("GET", "?exclude_draft=" + secret, "筛选"), ("GET", "?limit=0", "分页大小"),
         ("GET", "?before_id=" + secret, "游标"), ("GET", "?before_updated_at=" + secret, "游标"),
         ("GET", "?before_id=" + uid, "成对"), ("GET", "?before_updated_at=2026-01-01T00:00:00Z", "成对"),
+        ("GET", "?account_id=" + secret, "筛选"),
         ("GET", "/" + secret, "标识"), ("GET", "/original/" + uid + "?action=" + secret, "操作"),
         ("POST", "/" + uid + "/undo?revision=-1", "修订号"),
         ("DELETE", "/" + uid + "?revision=" + secret, "修订号"),
