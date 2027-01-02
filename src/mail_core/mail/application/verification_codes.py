@@ -106,8 +106,7 @@ def eligible_location_clause():
 def _pending_where():
     return (
         Message.has_code.is_(None),
-        Message.account_id.in_(select(Account.id).where(Account.sync_enabled.is_(True))),
-        eligible_location_clause(),
+        Message.scan_eligible.is_(True),
     )
 
 

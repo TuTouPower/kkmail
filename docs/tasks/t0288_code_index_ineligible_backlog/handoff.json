@@ -1,0 +1,18 @@
+{
+  "tid": "t0288",
+  "attempt": 1,
+  "execution_id": "67654599b6ed4f11b4a35c3ec04c35f5",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0288_code_index_ineligible_backlog",
+  "base_sha": "5fcede9efb8160ee3d4bcefa06f77aaee6acfc3f",
+  "spec_source_sha": "5fcede9efb8160ee3d4bcefa06f77aaee6acfc3f",
+  "tests": "后端靶向 PG 套件 `scripts/run-mail-core-tests.sh run -k \"test_verification_pending_eligibility or test_scan_eligibility_serializes_concurrent_account_and_folder_changes or test_verification_codes or test_migration_validation or test_clean_slate_invariants or test_baseline_unit or test_t099_migration_executor or test_schema_pg or test_t092_orthogonal_folder_lifecycle or test_sidebar_group_scope\"` 77 项通过（含账号/目录双向并发锁等待回归）；`full_gate_cmd` 通过（模板 contract、前端 `npm test`/`tsc -b`/`npm run build`、敏感文档扫描），`md_format.py --changed --check`、`git diff --check` 通过。证据见 `.scratch/e2e_t0288/red.log`、`.scratch/e2e_t0288/t0288_tests_after_fix.log`、`.scratch/e2e_t0288/backend_targeted_final.log`、`.scratch/e2e_t0288/backend_targeted_final_summary.json`、`.scratch/e2e_t0288/full_gate.log`。",
+  "blackbox": "真实 FastAPI、Worker、PostgreSQL、IMAP 与 Chromium 执行 `scripts/run_full_stack_e2e.py`，17 项通过；覆盖账号同步、验证码目录桌面与手机打开、刷新恢复遮码及全栈读写链路。复现与验证证据见 `.scratch/e2e_t0288/repro.log`、`.scratch/e2e_t0288/full_stack_round2.log`、`.scratch/e2e_t0288/api.log`、`.scratch/e2e_t0288/worker.log`。",
+  "review": "full 级独立代码与测试 review Round 2 两份报告均 `verdict: PASS`，5 条 AC 均 `TICK-VALID/re_verified`；唯一 minor 并发死锁窗口已转旁支草稿 `t0290`，无未解决 critical/important。",
+  "review_scope": "9825e3a9c068b207",
+  "follow_up_tasks": [
+    "t0290"
+  ],
+  "findings": []
+}
