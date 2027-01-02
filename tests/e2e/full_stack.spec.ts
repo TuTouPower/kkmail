@@ -984,6 +984,29 @@ test('t0292: 窄屏全部阅读操作收入更多菜单，点击正文收起弹�
   ]) {
     await expect(menu.getByRole('button', { name, exact: true })).toBeVisible()
   }
+  const menuGeometry = await menu.evaluate((surface) => {
+    const box = surface.getBoundingClientRect()
+    const buttons = [...surface.querySelectorAll('button')].map(button => {
+      const rect = button.getBoundingClientRect()
+      return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }
+    })
+    return {
+      box: { top: box.top, bottom: box.bottom, left: box.left, right: box.right },
+      buttons,
+      clientHeight: surface.clientHeight,
+      scrollHeight: surface.scrollHeight,
+      overflowY: getComputedStyle(surface).overflowY,
+    }
+  })
+  expect(menuGeometry.buttons.length).toBeGreaterThanOrEqual(10)
+  for (const button of menuGeometry.buttons) {
+    expect(button.top).toBeGreaterThanOrEqual(menuGeometry.box.top - 1)
+    expect(button.bottom).toBeLessThanOrEqual(menuGeometry.box.bottom + 1)
+    expect(button.left).toBeGreaterThanOrEqual(menuGeometry.box.left - 1)
+    expect(button.right).toBeLessThanOrEqual(menuGeometry.box.right + 1)
+  }
+  expect(menuGeometry.scrollHeight).toBeLessThanOrEqual(menuGeometry.clientHeight + 1)
+  expect(['auto', 'scroll']).toContain(menuGeometry.overflowY)
   const threadToggle = menu.getByRole('button', { name: /单封模式|查看会话/ })
   await expect(threadToggle).toBeVisible()
   const beforeLabel = await threadToggle.getAttribute('aria-label')

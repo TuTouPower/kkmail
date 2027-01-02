@@ -4,8 +4,8 @@ slug: "compact_more_menu_popover_overflow"
 title: "修复窄屏更多操作弹层背景未覆盖全部菜单项"
 kind: "bug"
 created_at: "2027-01-02T13:19:37+08:00"
-status: "draft"
-delivery_mode: ""
+status: "done"
+delivery_mode: "direct"
 resolution: ""
 branch: ""
 worktree: ""
@@ -16,7 +16,7 @@ diff_anchor: ""
 spec_source_sha: ""
 depends_on: ""
 conflicts_with: ""
-spec: ""
+spec: "inbox_ui_and_search"
 note: "来源：用户反馈，窄屏更多操作弹层部分按钮没有背景"
 ---
 
@@ -30,7 +30,9 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 
 创建期不预测实施步骤。只记有追溯价值的内容；无事项时写“无”。
 
-无
+- 2027-01-02 | 最小复现：Playwright 390×844 打开更多操作菜单，弹层 `clientHeight=320`、`scrollHeight=328`，最后按钮底部超出背板 8px；`overflow-y: visible`。
+- 2027-01-02 | 修复：菜单弹层纵向溢出改为自动滚动，`usePopover` 默认最大高度由 320 提升至 520（仍按可用视口夹取）；窄屏更多菜单与真实全栈窄屏用例补充菜单项包含于背板且无需滚动的几何断言。先红后绿：新增断言在修复前因最后一项超出背板失败。
+- 2027-01-02T13:33:55+08:00 | finished: draft -> done (delivery_mode=direct; base=9a2c8cd9cdff)
 
 ## Review 处置
 
@@ -49,16 +51,17 @@ front matter 只经 `task.py` 修改；reviewer 只写对应 `review_*.md`。
 ### 验收与验证
 
 - task：[`task.md`](task.md)
-- 结果：全部满足 / 未满足
-- 测试：待执行时填写（靶向单测与关联静态检查命令及结果）
-- 黑盒：待执行时填写（真实运行载体 + 端到端操作步骤 + 观测结果 + 实景证据目录；纯文档写「无运行时变更（纯文档）」）
-- review：待执行时填写
-- AC 判定：见 `task.md` 行内打勾
+- 结果：全部满足
+- 测试：`npx vitest run src/design-system/usePopover.test.tsx src/design-system/motion.test.tsx` 12 项通过；`npx tsc -b`、`npm run lint`、`npm run css:check`、`npm run build` 通过；`git diff --check` 通过。
+- 黑盒：真实 FastAPI + Worker + PostgreSQL + 生产 SPA 全栈 E2E（`scripts/run_full_stack_e2e.py`）18 项通过，其中窄屏更多菜单用例确认全部菜单项位于弹层背板内；stubApi 快速 E2E 42 项通过（含 360px 窄屏 13 项操作菜单几何断言）。证据：`.scratch/e2e_t0296/full_stack.log`、`.scratch/e2e_t0296/stub_e2e_all.log`、`.scratch/e2e_t0296/stub_reader_toolbar.log`。
+- review：无（delivery_mode=direct，跳过独立审阅）
+- AC 判定：草稿直修不适用
 
 ### 结果摘要
 
-- 待执行时填写；遗留只写引用，不复制正文
+- 菜单弹层表面增加纵向自动滚动，内容超出可用高度时不再溢出背景；弹出层默认最大高度提升至 520px 并按实际视口空间夹取。
+- 新增窄屏更多菜单几何回归断言，保证所有菜单项包含在弹层背板内。
 
 ### 长期文档闭环
 
-涉及长期需求规格时，在 front matter `spec` 字段填写对应 active spec 的 `<slug>`（多个以逗号分隔，见 `task.py specs --json`）并按需更新对应 spec 正文；不触及长期规格的修复或重构留空 `spec: ""` 即可。正式 spike 须有 report、现存 finding、采纳结论、后续 tid 或无需后续理由；finish 会检查这些引用。
+- `docs/specs/inbox_ui_and_search.md`：补充弹层内容超过可用视口高度时在背景内纵向滚动、不溢出背景的约定。

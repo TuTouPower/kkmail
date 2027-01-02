@@ -212,6 +212,8 @@
   box-shadow: var(--shadow-popover);
   backdrop-filter: var(--popover-backdrop);
   -webkit-backdrop-filter: var(--popover-backdrop);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .context-menu-item,

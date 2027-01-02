@@ -1,0 +1,11 @@
+{
+  "tid": "t0296",
+  "status": "done",
+  "delivery_mode": "direct",
+  "base_sha": "9a2c8cd9cdff402848e69bd28b167fcd5dc2d035",
+  "tests": "`npx vitest run src/design-system/usePopover.test.tsx src/design-system/motion.test.tsx` 12 项通过；`npx tsc -b`、`npm run lint`、`npm run css:check`、`npm run build` 通过；`git diff --check` 通过。",
+  "blackbox": "真实 FastAPI + Worker + PostgreSQL + 生产 SPA 全栈 E2E（`scripts/run_full_stack_e2e.py`）18 项通过，其中窄屏更多菜单用例确认全部菜单项位于弹层背板内；stubApi 快速 E2E 42 项通过（含 360px 窄屏 13 项操作菜单几何断言）。证据：`.scratch/e2e_t0296/full_stack.log`、`.scratch/e2e_t0296/stub_e2e_all.log`、`.scratch/e2e_t0296/stub_reader_toolbar.log`。",
+  "review": "无（delivery_mode=direct，跳过独立审阅）",
+  "follow_up_tasks": [],
+  "findings": []
+}

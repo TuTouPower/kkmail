@@ -156,7 +156,7 @@ describe('usePopover', () => {
       { width: 160, height: 200 },
       { width: 800, height: 600 },
       { matchAnchorWidth: true },
-    )).toEqual({ top: 140, left: 20, width: 160, maxHeight: 320, placement: 'bottom' })
+    )).toEqual({ top: 140, left: 20, width: 160, maxHeight: 452, placement: 'bottom' })
 
     const flipped = computePopoverPlacement(
       { top: 500, left: 700, width: 160, bottom: 536 },

@@ -275,6 +275,29 @@ test('t0292 AC-0002/AC-0003: 窄屏全部动作进入更多菜单，点击正文
     await expect(menu.getByRole('button', { name, exact: true })).toBeVisible()
   }
   await expect(menu.getByRole('button', { name: /单封模式|查看会话/ })).toBeVisible()
+  const menuGeometry = await menu.evaluate((surface) => {
+    const box = surface.getBoundingClientRect()
+    const buttons = [...surface.querySelectorAll('button')].map(button => {
+      const rect = button.getBoundingClientRect()
+      return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }
+    })
+    return {
+      box: { top: box.top, bottom: box.bottom, left: box.left, right: box.right },
+      buttons,
+      clientHeight: surface.clientHeight,
+      scrollHeight: surface.scrollHeight,
+      overflowY: getComputedStyle(surface).overflowY,
+    }
+  })
+  expect(menuGeometry.buttons).toHaveLength(13)
+  for (const button of menuGeometry.buttons) {
+    expect(button.top, '菜单项超出弹层背板上边缘').toBeGreaterThanOrEqual(menuGeometry.box.top - 1)
+    expect(button.bottom, '菜单项超出弹层背板下边缘').toBeLessThanOrEqual(menuGeometry.box.bottom + 1)
+    expect(button.left, '菜单项超出弹层背板左边缘').toBeGreaterThanOrEqual(menuGeometry.box.left - 1)
+    expect(button.right, '菜单项超出弹层背板右边缘').toBeLessThanOrEqual(menuGeometry.box.right + 1)
+  }
+  expect(menuGeometry.scrollHeight).toBeLessThanOrEqual(menuGeometry.clientHeight + 1)
+  expect(['auto', 'scroll']).toContain(menuGeometry.overflowY)
 
   await menu.getByRole('button', { name: '单封模式', exact: true }).click()
   await expect(menu).toHaveCount(0)

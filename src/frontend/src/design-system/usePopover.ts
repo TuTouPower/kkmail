@@ -38,7 +38,7 @@ export interface PopoverViewport {
 const DEFAULT_LAYOUT: Required<PopoverLayoutOptions> = {
   gap: 4,
   margin: 8,
-  maxHeight: 320,
+  maxHeight: 520,
   matchAnchorWidth: false,
   align: 'start',
 }
