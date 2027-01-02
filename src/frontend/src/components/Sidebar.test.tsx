@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Sidebar from './Sidebar'
 import { buildSidebarMemberships, isSidebarLayoutReady } from '../lib/sidebar_layout'
 import { useMailStore } from '../store/mailStore'
+import { configurePreferenceSync, resetPreferenceSync } from '../store/preferences'
 import { queryClient, queryKeys, setReadOptimistic } from '../api/queries'
 import { __resetCsrfForTests, type AccountSummary } from '../api/client'
 import { createThrottledInvalidator } from '../hooks/useMailCoreRealtime'
@@ -269,6 +270,7 @@ describe('<Sidebar />', () => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
     __resetCsrfForTests()
+    resetPreferenceSync()
     localStorage.clear()
   })
 
@@ -1368,6 +1370,8 @@ describe('<Sidebar />', () => {
 
   it('p062: conforms to sidebar action bar ordering and toggles all folder trees with parent linkage', async () => {
     const calls = mockApi({})
+    const preferencePatch = vi.fn().mockResolvedValue({})
+    configurePreferenceSync({ transport: preferencePatch, onError: vi.fn(), onSuccess: vi.fn() })
     const { container } = await render(<Sidebar />)
     await waitFor(() => expect(container.querySelector('[data-group-id="group-1"]')).not.toBeNull())
 
@@ -1395,6 +1399,10 @@ describe('<Sidebar />', () => {
     // Parent group should be auto-expanded and acc-1 folder tree expanded
     expect(useMailStore.getState().expandedSidebarGroups).toContain('group-1')
     expect(useMailStore.getState().expandedSidebarAccounts).toContain('acc-1')
+    await waitFor(() => expect(preferencePatch).toHaveBeenCalledWith(expect.objectContaining({
+      expandedSidebarAccounts: ['acc-1'],
+      expandedSidebarGroups: ['group-1'],
+    })))
 
     // Button label switches to "全部折叠"
     await waitFor(() => expect(groupHead.querySelector('button[aria-label="全部折叠 税务归档 目录"]')).not.toBeNull())

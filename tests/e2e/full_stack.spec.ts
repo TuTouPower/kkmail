@@ -32,6 +32,91 @@ async function dragAndSaveLayout(page: import('@playwright/test').Page, source: 
   return body
 }
 
+
+type ServerPreferences = {
+  initialized: boolean
+  preferences: {
+    hide_codes: boolean
+    theme: string
+    mail_body_dark_mode: string
+    account_icon_mode: string
+    ui_reference_enabled: boolean
+    ui_reference_shortcut: unknown
+    sidebar_width: number
+    list_width: number
+    sidebar_collapsed: boolean
+    sort_newest: boolean
+    sidebar_sections: { all_accounts: boolean; account_list: boolean }
+    expanded_sidebar_groups: string[]
+    expanded_sidebar_categories: string[]
+    expanded_sidebar_accounts: string[]
+  }
+}
+
+async function readServerPreferences(page: import('@playwright/test').Page): Promise<ServerPreferences> {
+  return await page.evaluate(async () => await (await fetch('/api/preferences')).json()) as ServerPreferences
+}
+
+async function patchServerPreferences(
+  page: import('@playwright/test').Page,
+  preferences: Record<string, unknown>,
+  onlyIfUninitialized = false,
+) {
+  await page.evaluate(async ({ preferences, onlyIfUninitialized }) => {
+    const me = await (await fetch('/api/auth/me')).json() as { csrf_token?: string }
+    const res = await fetch('/api/preferences', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': me.csrf_token ?? '' },
+      body: JSON.stringify({ preferences, only_if_uninitialized: onlyIfUninitialized }),
+    })
+    if (!res.ok) throw new Error('preferences patch failed: ' + res.status)
+  }, { preferences, onlyIfUninitialized })
+}
+
+const DEFAULT_PREFERENCES_PATCH = {
+  hide_codes: true,
+  theme: 'system',
+  mail_body_dark_mode: 'smart',
+  account_icon_mode: 'brand',
+  ui_reference_enabled: true,
+  ui_reference_shortcut: null,
+  sidebar_width: 260,
+  list_width: 360,
+  sidebar_collapsed: false,
+  sort_newest: true,
+  sidebar_sections: { all_accounts: true, account_list: true },
+  expanded_sidebar_groups: [],
+  expanded_sidebar_categories: [],
+  expanded_sidebar_accounts: [],
+}
+
+async function loginFullStack(page: import('@playwright/test').Page) {
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  await expect(page.getByRole('button', { name: '所有收件箱', exact: true })).toBeVisible({ timeout: 15000 })
+}
+
+test.beforeEach(async ({ page }) => {
+  // 偏好已改为服务端权威后，用例间需恢复默认值，避免前一个用例展开的分组或改动的主题影响后续用例。
+  const login = await page.request.post('/api/auth/login', { data: { password: E2E_PASSWORD } })
+  expect(login.status()).toBe(200)
+  const csrf = ((await (await page.request.get('/api/auth/me')).json()) as { csrf_token: string }).csrf_token
+  try {
+    const current = await (await page.request.get('/api/preferences')).json() as ServerPreferences
+    if (current.initialized) {
+      const res = await page.request.patch('/api/preferences', {
+        data: { preferences: DEFAULT_PREFERENCES_PATCH, only_if_uninitialized: false },
+        headers: { 'x-csrf-token': csrf },
+      })
+      expect(res.status()).toBe(200)
+    }
+  } finally {
+    const logout = await page.request.post('/api/auth/logout', { headers: { 'x-csrf-token': csrf } })
+    expect(logout.status()).toBe(200)
+  }
+})
+
 test.beforeAll(async ({ browser }) => {
   // Append a synthetic fixture directly to the disposable IMAP service, without SMTP.
   if (IMAP_HOST !== '127.0.0.1' || !process.env.MAIL_CORE_IMAP_PORT || IMAP_USER !== 'alice@kkmail.test') {
@@ -90,6 +175,96 @@ with imaplib.IMAP4('127.0.0.1', int(port), timeout=10) as mailbox:
         message.set_content(body)
         assert mailbox.append('INBOX', None, None, message.as_bytes())[0] == 'OK'
 `], { input: JSON.stringify([IMAP_PORT, IMAP_USER, IMAP_PASS, pdf.toString("base64")]) })
+})
+
+test('t0294: 用户偏好后端持久化、首次迁移与服务端权威', async ({ page, browser }) => {
+  test.setTimeout(150000)
+  let other: import('@playwright/test').BrowserContext | undefined
+  await page.addInitScript(() => {
+    if (localStorage.getItem('t0294-legacy-seeded')) return
+    localStorage.setItem('t0294-legacy-seeded', '1')
+    localStorage.setItem('mail-ui-storage', JSON.stringify({
+      version: 0,
+      state: {
+        hideCodes: false, theme: 'dark', mailBodyDarkMode: 'original', accountIconMode: 'initials',
+        sidebarWidth: 320, listWidth: 420, expandedSidebarCategories: ['all:inbox'],
+        uiReferenceEnabled: false,
+      },
+    }))
+  })
+  await loginFullStack(page)
+  try {
+    await expect.poll(async () => {
+      const value = await readServerPreferences(page)
+      return {
+        initialized: value.initialized,
+        hide: value.preferences.hide_codes,
+        theme: value.preferences.theme,
+        body: value.preferences.mail_body_dark_mode,
+        icon: value.preferences.account_icon_mode,
+        sidebar: value.preferences.sidebar_width,
+        list: value.preferences.list_width,
+        uiRef: value.preferences.ui_reference_enabled,
+        expanded: value.preferences.expanded_sidebar_categories,
+      }
+    }).toEqual({
+      initialized: true,
+      hide: false,
+      theme: 'dark',
+      body: 'original',
+      icon: 'initials',
+      sidebar: 320,
+      list: 420,
+      uiRef: false,
+      expanded: ['all:inbox'],
+    })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect.poll(async () => page.evaluate(() => {
+      const app = document.querySelector('.app') as HTMLElement | null
+      return {
+        sidebar: app?.style.getPropertyValue('--sidebar-w'),
+        list: app?.style.getPropertyValue('--list-w'),
+      }
+    })).toEqual({ sidebar: '320px', list: '420px' })
+
+    await page.getByRole('button', { name: '排序：最新优先' }).click()
+    await expect(page.getByRole('button', { name: '排序：最早优先' })).toBeVisible()
+    await expect.poll(async () => (await readServerPreferences(page)).preferences.sort_newest).toBe(false)
+
+    await page.evaluate(() => {
+      localStorage.setItem('mail-ui-storage', JSON.stringify({
+        version: 0,
+        state: { theme: 'light', sidebarWidth: 200, hideCodes: true, sortNewest: true },
+      }))
+    })
+    await page.reload()
+    await expect(page.getByRole('button', { name: '所有收件箱', exact: true })).toBeVisible({ timeout: 15000 })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect(page.getByRole('button', { name: '排序：最早优先' })).toBeVisible()
+    await expect.poll(async () => page.evaluate(() => {
+      const app = document.querySelector('.app') as HTMLElement | null
+      return {
+        sidebar: app?.style.getPropertyValue('--sidebar-w'),
+        list: app?.style.getPropertyValue('--list-w'),
+      }
+    })).toEqual({ sidebar: '320px', list: '420px' })
+    const authoritative = await readServerPreferences(page)
+    expect(authoritative.preferences.hide_codes).toBe(false)
+    expect(authoritative.preferences.theme).toBe('dark')
+
+    other = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    const second = await other.newPage()
+    await loginFullStack(second)
+    await expect(second.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect(second.getByRole('button', { name: '排序：最早优先' })).toBeVisible()
+    await expect.poll(async () => second.evaluate(() => {
+      const app = document.querySelector('.app') as HTMLElement | null
+      return app?.style.getPropertyValue('--sidebar-w')
+    })).toBe('320px')
+  } finally {
+    if (other) await other.close()
+    await patchServerPreferences(page, DEFAULT_PREFERENCES_PATCH)
+  }
 })
 
 test.describe('全栈端到端真实测试 (Full Stack E2E)', () => {
@@ -893,6 +1068,41 @@ test('搜索清理只删除专用记录，保留高亮、完整发件地址命�
   await expect(page.getByRole('toolbar',{name:'多选操作'})).toBeHidden()
 })
 
+test('t0294: 偏好保存失败显示可见提示并可重试成功', async ({ page }) => {
+  test.setTimeout(90000)
+  await loginFullStack(page)
+  await patchServerPreferences(page, { hide_codes: true })
+  try {
+    let failedWrites = 0
+    const handler = async (route: import('@playwright/test').Route) => {
+      if (route.request().method() === 'PATCH') {
+        failedWrites += 1
+        await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: '模拟偏好保存失败' }) })
+        return
+      }
+      await route.continue()
+    }
+    await page.route('**/api/preferences', handler)
+    await page.getByRole('button', { name: '验证码', exact: true }).click()
+    const pane = page.getByRole('region', { name: '验证码列表' })
+    await expect(pane.locator('article').first()).toBeVisible({ timeout: 15000 })
+    const toggle = pane.locator('.list-title-row label.code-hidden-toggle input[type="checkbox"]')
+    await expect(toggle).toBeChecked()
+    await toggle.uncheck()
+    const notice = page.locator('.preference-sync-notice[role="alert"]')
+    await expect(notice).toContainText('偏好保存失败')
+    expect(failedWrites).toBe(1)
+    expect((await readServerPreferences(page)).preferences.hide_codes).toBe(true)
+
+    await page.unroute('**/api/preferences', handler)
+    await notice.getByRole('button', { name: '重试' }).click()
+    await expect(notice).toHaveCount(0)
+    await expect.poll(async () => (await readServerPreferences(page)).preferences.hide_codes).toBe(false)
+  } finally {
+    await patchServerPreferences(page, DEFAULT_PREFERENCES_PATCH)
+  }
+})
+
 test('验证码目录入口与原信详情：隐藏开关在写信左侧，正文上方不重复验证码条', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-write','clipboard-read'])
   await page.goto('/')
@@ -956,6 +1166,80 @@ test('验证码目录入口与原信详情：隐藏开关在写信左侧，正�
   await expect(pane.locator('.list-title-row .list-primary-actions label.code-hidden-toggle')).toBeVisible()
   await first.getByRole('button',{name:/打开原信/}).click()
   await expect(page).toHaveURL(url)
+})
+
+test('t0294: 隐藏验证码偏好跨刷新与另一浏览器保持', async ({ page, browser }) => {
+  test.setTimeout(120000)
+  let other: import('@playwright/test').BrowserContext | undefined
+  await loginFullStack(page)
+  const ensureCodes = async (target: import('@playwright/test').Page) => {
+    await expect.poll(async () => {
+      const res = await target.request.get('/api/mail/verification-codes?limit=50')
+      const body = await res.json() as { indexing?: boolean; items?: Array<{ verification?: { codes?: string[] } }> }
+      return body.indexing === false && (body.items || []).some(item => item.verification?.codes?.includes('001234'))
+    }, { timeout: 30000 }).toBe(true)
+  }
+  try {
+    await ensureCodes(page)
+    const openCodes = async (target: import('@playwright/test').Page) => {
+      await target.getByRole('button', { name: '验证码', exact: true }).click()
+      const pane = target.getByRole('region', { name: '验证码列表' })
+      await expect(pane.locator('article').first()).toBeVisible({ timeout: 15000 })
+      return pane
+    }
+    const pane = await openCodes(page)
+    const toggle = pane.locator('.list-title-row label.code-hidden-toggle input[type="checkbox"]')
+    await expect(toggle).toBeChecked()
+    await expect(pane.locator('.code-digits')).toHaveCount(0)
+    await toggle.uncheck()
+    await expect(pane.locator('.code-digits').first()).toHaveText('001234')
+    await expect.poll(async () => (await readServerPreferences(page)).preferences.hide_codes).toBe(false)
+
+    await page.reload()
+    await expect(page.getByRole('button', { name: '所有收件箱', exact: true })).toBeVisible({ timeout: 15000 })
+    const reloadedPane = await openCodes(page)
+    const reloadedToggle = reloadedPane.locator('.list-title-row label.code-hidden-toggle input[type="checkbox"]')
+    await expect(reloadedToggle).not.toBeChecked()
+    await expect(reloadedPane.locator('.code-digits').first()).toHaveText('001234')
+
+    other = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+    const second = await other.newPage()
+    await loginFullStack(second)
+    await ensureCodes(second)
+    const secondPane = await openCodes(second)
+    const secondToggle = secondPane.locator('.list-title-row label.code-hidden-toggle input[type="checkbox"]')
+    await expect(secondToggle).not.toBeChecked()
+    await expect(secondPane.locator('.code-digits').first()).toHaveText('001234')
+
+    await secondToggle.check()
+    await expect.poll(async () => (await readServerPreferences(second)).preferences.hide_codes).toBe(true)
+    await second.reload()
+    await expect(second.getByRole('button', { name: '所有收件箱', exact: true })).toBeVisible({ timeout: 15000 })
+    const secondReloaded = await openCodes(second)
+    await expect(secondReloaded.locator('.list-title-row label.code-hidden-toggle input[type="checkbox"]')).toBeChecked()
+    await expect(secondReloaded.locator('.code-digits')).toHaveCount(0)
+  } finally {
+    if (other) await other.close()
+    await patchServerPreferences(page, DEFAULT_PREFERENCES_PATCH)
+  }
+})
+
+test('t0294: 侧栏账号目录批量展开偏好跨刷新保持', async ({ page }) => {
+  await loginFullStack(page)
+  const accounts = ((await (await page.request.get('/api/accounts?limit=200&offset=0')).json()).accounts) as Array<{ id: string; email: string }>
+  const alice = accounts.find((account) => account.email === 'alice@kkmail.test')
+  expect(alice).toBeTruthy()
+  const expandAll = page.getByRole('button', { name: '全部展开账号列表目录', exact: true })
+  await expect(expandAll).toBeVisible({ timeout: 15000 })
+  await expandAll.click()
+  await expect.poll(async () => (await readServerPreferences(page)).preferences.expanded_sidebar_accounts)
+    .toContain(alice!.id)
+  await page.reload()
+  const collapseAll = page.getByRole('button', { name: '全部折叠账号列表目录', exact: true })
+  await expect(collapseAll).toBeVisible({ timeout: 15000 })
+  await collapseAll.click()
+  await expect.poll(async () => (await readServerPreferences(page)).preferences.expanded_sidebar_accounts)
+    .not.toContain(alice!.id)
 })
 
 test('t0292: 窄屏全部阅读操作收入更多菜单，点击正文收起弹层', async ({ page }) => {

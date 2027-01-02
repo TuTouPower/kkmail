@@ -589,6 +589,31 @@ describe('<MessageReader />', () => {
     expect(container.querySelector('[aria-label^="复制验证码"]')).toBeNull()
   })
 
+  it('masks and reveals verification codes immediately in the reader title', async () => {
+    const originalFetch = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const target = String(url)
+      if (target === '/api/mail/messages/m-code') {
+        return json({
+          id: 'm-code', account_id: 'acc-1', subject: 'Your code 123456', from_address: 'ann@x.test', from_name: 'Ann',
+          from: 'Ann <ann@x.test>', to: 'box@x.test', cc: '', date: '2026-10-20T08:00:00Z', is_read: true,
+          is_flagged: false, has_attachments: false, snippet: null, body: 'Your verification code is 123456.',
+          body_type: 'text', parse_error: null, verification: { codes: ['123456'] }, attachments: [],
+        })
+      }
+      return originalFetch(url, init)
+    }))
+    const codeItem = { ...item, id: 'm-code', subject: 'Your code 123456', codes: ['123456'] }
+    queryClient.setQueryData(queryKeys.inbox(ALL_ACCOUNTS), [codeItem])
+    useMailStore.setState({ selectedKey: 'm-code', hideCodes: true })
+    const { container } = await render(<MessageReader />)
+    await waitFor(() => expect(container.querySelector('[data-ui="MR05"]')?.textContent).toBe('Your code ••••••'))
+    act(() => useMailStore.getState().setHideCodes(false))
+    await waitFor(() => expect(container.querySelector('[data-ui="MR05"]')?.textContent).toBe('Your code 123456'))
+    act(() => useMailStore.getState().setHideCodes(true))
+    await waitFor(() => expect(container.querySelector('[data-ui="MR05"]')?.textContent).toBe('Your code ••••••'))
+  })
+
   it('does not run DOMPurify sanitization or classification for a plain-text body (A255)', async () => {
     const sanitize = vi.spyOn(DOMPurify, 'sanitize')
     try {

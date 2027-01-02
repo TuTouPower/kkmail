@@ -109,7 +109,7 @@ export function CodeFolder({ active = true, sidebarToggleRef }: { active?: boole
           onClick={wide ? store.toggleSidebar : store.toggleMobileSidebar}><PanelLeft size={16}/></button>
         <strong>验证码</strong>
         <div className="list-primary-actions">
-          <label className="code-hidden-toggle"><input type="checkbox" checked={hidden} onChange={() => useMailStore.setState({ hideCodes: !hidden })}/>隐藏验证码</label>
+          <label className="code-hidden-toggle"><input type="checkbox" checked={hidden} onChange={() => useMailStore.getState().setHideCodes(!hidden)}/>隐藏验证码</label>
           <ComposeButton/>
           <button className="list-primary-btn" aria-label="刷新验证码" disabled={records.isFetching}
             onClick={() => { setError(''); void records.refetch() }}><RefreshCw size={16}/></button>

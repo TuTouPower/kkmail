@@ -2057,3 +2057,36 @@
 .code-origin strong,
 .code-origin span { overflow-wrap: anywhere; }
 .code-origin small { color: var(--muted); }
+
+.preference-sync-notice {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: var(--z-overlay-toast);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-popover);
+  font-size: 12px;
+}
+
+.preference-sync-notice button {
+  flex: none;
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.preference-sync-notice button:hover {
+  background: var(--surface-hover);
+}

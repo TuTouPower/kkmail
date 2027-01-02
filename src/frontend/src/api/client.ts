@@ -17,7 +17,10 @@ import type {
   OAuthStartIn,
   OAuthStartOut,
   PasswordChangeIn,
+  PreferencesOut,
+  PreferencesUpdateIn,
   SettingsOut,
+  UserPreferencesPatchIn,
   SidebarLayoutSnapshotOut,
   SyncIntentIn,
   SyncPlanOut,
@@ -303,6 +306,23 @@ export const api = {
   },
   getSettings() {
     return apiRequest<SettingsOut>('/api/settings')
+  },
+  getPreferences(options?: { signal?: AbortSignal }) {
+    return apiRequest<PreferencesOut>('/api/preferences', { signal: options?.signal })
+  },
+  updatePreferences(
+    preferences: UserPreferencesPatchIn,
+    options?: { onlyIfUninitialized?: boolean; signal?: AbortSignal },
+  ) {
+    const body: PreferencesUpdateIn = {
+      preferences,
+      only_if_uninitialized: Boolean(options?.onlyIfUninitialized),
+    }
+    return apiRequest<PreferencesOut>('/api/preferences', {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+      signal: options?.signal,
+    })
   },
   updateSettings(
     settings: Record<string, string>,

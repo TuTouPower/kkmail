@@ -846,6 +846,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Preferences */
+        get: operations["get_preferences_api_preferences_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Preferences */
+        patch: operations["patch_preferences_api_preferences_patch"];
+        trace?: never;
+    };
     "/api/senders": {
         parameters: {
             query?: never;
@@ -1939,6 +1957,21 @@ export interface components {
              */
             success: boolean;
         };
+        /** PreferencesOut */
+        PreferencesOut: {
+            /** Initialized */
+            initialized: boolean;
+            preferences: components["schemas"]["UiPreferences"];
+        };
+        /** PreferencesUpdateIn */
+        PreferencesUpdateIn: {
+            /**
+             * Only If Uninitialized
+             * @default false
+             */
+            only_if_uninitialized: boolean;
+            preferences?: components["schemas"]["UiPreferencesPatch"];
+        };
         /** ReadBody */
         ReadBody: {
             /** Is Read */
@@ -2104,6 +2137,31 @@ export interface components {
             /** Translation Api Key */
             translation_api_key?: string | null;
         };
+        /** Shortcut */
+        Shortcut: {
+            /**
+             * Alt
+             * @default false
+             */
+            alt: boolean;
+            /** Code */
+            code: string;
+            /**
+             * Ctrl
+             * @default false
+             */
+            ctrl: boolean;
+            /**
+             * Meta
+             * @default false
+             */
+            meta: boolean;
+            /**
+             * Shift
+             * @default false
+             */
+            shift: boolean;
+        };
         /** SidebarLayoutIn */
         SidebarLayoutIn: {
             /** Expected Revision */
@@ -2138,6 +2196,26 @@ export interface components {
             revision: string;
             /** Ungrouped Account Ids */
             ungrouped_account_ids: string[];
+        };
+        /** SidebarSections */
+        SidebarSections: {
+            /**
+             * Account List
+             * @default true
+             */
+            account_list: boolean;
+            /**
+             * All Accounts
+             * @default true
+             */
+            all_accounts: boolean;
+        };
+        /** SidebarSectionsPatch */
+        SidebarSectionsPatch: {
+            /** Account List */
+            account_list?: boolean | null;
+            /** All Accounts */
+            all_accounts?: boolean | null;
         };
         /**
          * SseCapacityError
@@ -2294,6 +2372,94 @@ export interface components {
             max_segments: number;
             /** Timeout S */
             timeout_s: number;
+        };
+        /** UiPreferences */
+        UiPreferences: {
+            /**
+             * Account Icon Mode
+             * @default brand
+             * @enum {string}
+             */
+            account_icon_mode: "none" | "brand" | "initials";
+            /** Expanded Sidebar Accounts */
+            expanded_sidebar_accounts?: string[];
+            /** Expanded Sidebar Categories */
+            expanded_sidebar_categories?: string[];
+            /** Expanded Sidebar Groups */
+            expanded_sidebar_groups?: string[];
+            /**
+             * Hide Codes
+             * @default true
+             */
+            hide_codes: boolean;
+            /**
+             * List Width
+             * @default 360
+             */
+            list_width: number;
+            /**
+             * Mail Body Dark Mode
+             * @default smart
+             * @enum {string}
+             */
+            mail_body_dark_mode: "smart" | "original";
+            /**
+             * Sidebar Collapsed
+             * @default false
+             */
+            sidebar_collapsed: boolean;
+            sidebar_sections?: components["schemas"]["SidebarSections"];
+            /**
+             * Sidebar Width
+             * @default 260
+             */
+            sidebar_width: number;
+            /**
+             * Sort Newest
+             * @default true
+             */
+            sort_newest: boolean;
+            /**
+             * Theme
+             * @default system
+             * @enum {string}
+             */
+            theme: "system" | "light" | "dark";
+            /**
+             * Ui Reference Enabled
+             * @default true
+             */
+            ui_reference_enabled: boolean;
+            ui_reference_shortcut?: components["schemas"]["Shortcut"] | null;
+        };
+        /** UiPreferencesPatch */
+        UiPreferencesPatch: {
+            /** Account Icon Mode */
+            account_icon_mode?: ("none" | "brand" | "initials") | null;
+            /** Expanded Sidebar Accounts */
+            expanded_sidebar_accounts?: string[] | null;
+            /** Expanded Sidebar Categories */
+            expanded_sidebar_categories?: string[] | null;
+            /** Expanded Sidebar Groups */
+            expanded_sidebar_groups?: string[] | null;
+            /** Hide Codes */
+            hide_codes?: boolean | null;
+            /** List Width */
+            list_width?: number | null;
+            /** Mail Body Dark Mode */
+            mail_body_dark_mode?: ("smart" | "original") | null;
+            /** Sidebar Collapsed */
+            sidebar_collapsed?: boolean | null;
+            sidebar_sections?: components["schemas"]["SidebarSectionsPatch"] | null;
+            /** Sidebar Width */
+            sidebar_width?: number | null;
+            /** Sort Newest */
+            sort_newest?: boolean | null;
+            /** Theme */
+            theme?: ("system" | "light" | "dark") | null;
+            /** Ui Reference Enabled */
+            ui_reference_enabled?: boolean | null;
+            ui_reference_shortcut?: components["schemas"]["Shortcut"] | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -4145,6 +4311,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OutgoingValidationError"];
+                };
+            };
+        };
+    };
+    get_preferences_api_preferences_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferencesOut"];
+                };
+            };
+        };
+    };
+    patch_preferences_api_preferences_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferencesUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferencesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

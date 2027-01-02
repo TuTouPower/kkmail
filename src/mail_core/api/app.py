@@ -22,6 +22,7 @@ from mail_core.api.senders import configure_smtp, router as senders_router
 from mail_core.api.deps import require_auth
 from mail_core.api.mail import preview_router, router as mail_router
 from mail_core.api.oauth_routes import router as oauth_router
+from mail_core.api.preferences import router as preferences_router
 from mail_core.api.sse import router as sse_router
 
 _RESERVED_SPA_ROOTS = frozenset(
@@ -172,6 +173,7 @@ app.include_router(senders_router)
 app.include_router(outgoing_router)
 app.include_router(oauth_router)
 app.include_router(accounts_router, dependencies=[Depends(require_auth)])
+app.include_router(preferences_router, dependencies=[Depends(require_auth)])
 app.include_router(
     sse_router, prefix="/api", tags=["realtime"], dependencies=[Depends(require_auth)]
 )

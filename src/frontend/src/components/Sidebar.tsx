@@ -354,10 +354,7 @@ function Sidebar() {
         setView({ type: 'allInbox' })
         setListFilter('all')
       }
-      useMailStore.setState((state) => ({
-        expandedSidebarGroups: state.expandedSidebarGroups.filter((id) => id !== groupId),
-        expandedSidebarCategories: state.expandedSidebarCategories.filter((key) => !key.startsWith(`group:${groupId}:`)),
-      }))
+      useMailStore.getState().removeSidebarGroupState(groupId)
       setOpenGroupSearchIds((current) => current.filter((id) => id !== groupId))
       setGroupSearchTerms((current) => {
         if (!(groupId in current)) return current
@@ -417,17 +414,7 @@ function Sidebar() {
 
   function toggleAccountFolderTrees(targetAccountIds: string[], expandParentContainer?: () => void) {
     if (targetAccountIds.length === 0) return
-    const allTargetExpanded = targetAccountIds.every((id) => expandedAccounts.includes(id))
-    if (allTargetExpanded) {
-      const targetSet = new Set(targetAccountIds)
-      useMailStore.setState((s) => ({
-        expandedSidebarAccounts: s.expandedSidebarAccounts.filter((id) => !targetSet.has(id)),
-      }))
-    } else {
-      useMailStore.setState((s) => ({
-        expandedSidebarAccounts: Array.from(new Set([...s.expandedSidebarAccounts, ...targetAccountIds])),
-      }))
-    }
+    useMailStore.getState().toggleSidebarAccountTrees(targetAccountIds)
     if (expandParentContainer) {
       expandParentContainer()
     }

@@ -154,6 +154,8 @@ export interface SetupStubApiOptions {
   groups?: StubGroup[]
   messages?: MockMessage[]
   folderStatsByAccount?: Record<string, StubFolder[] | { error: string }>
+  initialPreferences?: Record<string, unknown>
+  preferencesInitialized?: boolean
 }
 
 export const FAKE_CSRF_TOKEN = 'fake-csrf-token'
@@ -180,6 +182,24 @@ export async function setupStubApi(page: Page, options: SetupStubApiOptions = {}
   let sidebarRevision = 0
   const allowedMessageIds = new Set<string>()
   let allowedSendersList: Array<{ id: string; from_address: string; created_at: string }> = []
+  let preferencesState: Record<string, unknown> = {
+    hide_codes: true,
+    theme: 'system',
+    mail_body_dark_mode: 'smart',
+    account_icon_mode: 'brand',
+    ui_reference_enabled: true,
+    ui_reference_shortcut: null,
+    sidebar_width: 260,
+    list_width: 360,
+    sidebar_collapsed: false,
+    sort_newest: true,
+    sidebar_sections: { all_accounts: true, account_list: true },
+    expanded_sidebar_groups: [],
+    expanded_sidebar_categories: [],
+    expanded_sidebar_accounts: [],
+    ...(options.initialPreferences ?? {}),
+  }
+  let preferencesInitialized = options.preferencesInitialized ?? false
 
   const getSidebarLayout = () => {
     const groupIds = [...currentGroups]
@@ -468,6 +488,36 @@ export async function setupStubApi(page: Page, options: SetupStubApiOptions = {}
       return route.fulfill({
         status: 200,
         json: { settings: { translation_engine: 'auto' }, translation_api_key_configured: false },
+      })
+    }
+
+    if (path === '/api/preferences' && method === 'GET') {
+      return route.fulfill({
+        status: 200,
+        json: { preferences: preferencesState, initialized: preferencesInitialized },
+      })
+    }
+
+    if (path === '/api/preferences' && method === 'PATCH') {
+      const body = (req.postDataJSON() || {}) as {
+        preferences?: Record<string, unknown>
+        only_if_uninitialized?: boolean
+      }
+      if (!(body.only_if_uninitialized && preferencesInitialized)) {
+        const patch = { ...(body.preferences ?? {}) }
+        const currentSections = (preferencesState.sidebar_sections ?? {}) as Record<string, unknown>
+        const patchSections = patch.sidebar_sections as Record<string, unknown> | undefined
+        delete patch.sidebar_sections
+        preferencesState = {
+          ...preferencesState,
+          ...patch,
+          ...(patchSections ? { sidebar_sections: { ...currentSections, ...patchSections } } : {}),
+        }
+        preferencesInitialized = true
+      }
+      return route.fulfill({
+        status: 200,
+        json: { preferences: preferencesState, initialized: preferencesInitialized },
       })
     }
 

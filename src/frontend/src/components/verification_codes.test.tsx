@@ -20,16 +20,18 @@ test('hidden multiple candidates require an explicit choice and preserve leading
   expect(container.textContent).not.toContain('123456')
 })
 
-test('revealing verification codes is temporary and reload always masks them', async () => {
+test('hideCodes preference is mirrored locally for reload and backend sync controls authority', async () => {
   const key = 'mail-ui-storage'
   try {
-    useMailStore.setState({ hideCodes: false })
+    useMailStore.getState().setHideCodes(false)
     expect(useMailStore.getState().hideCodes).toBe(false)
-    expect(JSON.parse(localStorage.getItem(key)!).state).not.toHaveProperty('hideCodes')
+    expect(JSON.parse(localStorage.getItem(key)!).state.hideCodes).toBe(false)
     localStorage.setItem(key, JSON.stringify({ version: 0, state: { theme: 'light', hideCodes: false } }))
     vi.resetModules()
     const { useMailStore: reloaded } = await import('../store/mailStore')
-    expect(reloaded.getState()).toMatchObject({ theme: 'light', hideCodes: true })
+    expect(reloaded.getState()).toMatchObject({ theme: 'light', hideCodes: false })
+    reloaded.getState().setHideCodes(true)
+    expect(JSON.parse(localStorage.getItem(key)!).state.hideCodes).toBe(true)
   } finally {
     useMailStore.setState({ hideCodes: true })
     localStorage.removeItem(key)
