@@ -296,7 +296,7 @@ class Message(Base):
             text("code_dirty DESC"),
             text("sort_time DESC NULLS LAST"),
             text("id DESC"),
-            postgresql_where=text("has_code IS NULL"),
+            postgresql_where=text("has_code IS NULL AND scan_eligible IS TRUE"),
         ),
         Index("ix_messages_codes_time", text("sort_time DESC NULLS LAST"), text("id DESC"),
               postgresql_where=text("has_code IS TRUE")),
@@ -322,6 +322,9 @@ class Message(Base):
     remote_id: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     has_code: Mapped[Optional[bool]] = mapped_column(Boolean)
     code_dirty: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    scan_eligible: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     internet_message_id: Mapped[Optional[str]] = mapped_column(String(998))

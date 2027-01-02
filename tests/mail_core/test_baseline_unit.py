@@ -54,7 +54,7 @@ def _plan_for(revision: str, *, context: baseline.RevisionContext | None = None)
 
 
 def test_plan_newer_than_code_for_future_dated_revision():
-    plan = _plan_for("20270101_0001")
+    plan = _plan_for("20991231_0001")
     assert plan.action is baseline.MigrationAction.NEWER_THAN_CODE
     assert "newer than current build heads" in plan.message
 
