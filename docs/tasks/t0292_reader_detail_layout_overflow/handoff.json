@@ -1,0 +1,16 @@
+{
+  "tid": "t0292",
+  "attempt": 1,
+  "execution_id": "5721ec71b426474083deb9c67313f78d",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0292_reader_detail_layout_overflow",
+  "base_sha": "ea956524daaf4b1a24a17930fbddc187843fc57a",
+  "spec_source_sha": "fd7bc3c70b19c8413b806bd01b0276e10fb361a6",
+  "tests": "`cd src/frontend && npx vitest run src/components/MessageReader.test.tsx src/components/correspondence.test.tsx src/components/reader_image_toolbar.test.tsx src/design-system/usePopover.test.tsx` 全部通过（86 项）；`npx tsc -b`、`npm run lint`、`npm run openapi:check`、`npm run css:check`、`npm run build` 通过；`BASE_URL=http://127.0.0.1:4174 node scripts/run_e2e.mjs` 42 项通过（含 reader_toolbar 8 项）；完整 `npm test` 的既有 `usePopover` 顶部 Escape 用例偶发失败与主仓基线一致。",
+  "blackbox": "运行 `python3 scripts/run_full_stack_e2e.py`（真实 FastAPI + Worker + PostgreSQL + SPA，隔离测试库），18 项全通过，含「t0292: 窄屏全部阅读操作收入更多菜单，点击正文收起弹层」；验证 360px 工具栏仅保留更多按钮、菜单包含回复/回复全部/转发/会话切换/翻译/已读未读/删除/标星、切换会话即时影响历史显示、点击正文收起菜单。证据：`.scratch/e2e_t0292/full_stack.log`、`.scratch/e2e_t0292/stub_e2e_all.log`、`.scratch/e2e_t0292/reader_toolbar_stub.log`。",
+  "review": "PASS（`review_general.md`，Round 2：Round 1 的 1 critical + 1 important + 2 minor 全部已修复核，0 条新 finding）",
+  "review_scope": "cdab26c35854b89a",
+  "follow_up_tasks": [],
+  "findings": []
+}

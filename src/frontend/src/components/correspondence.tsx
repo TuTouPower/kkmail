@@ -1,10 +1,10 @@
 import { createPortal } from 'react-dom'
-import { Reply, Forward, MessagesSquare } from 'lucide-react'
+import { Reply, ReplyAll, Forward, MessagesSquare } from 'lucide-react'
 import { usePopover } from '../design-system/usePopover'
 import { PopoverSurface } from '../design-system/PopoverSurface'
 import { maskCodes } from '../lib/mask_codes'
 import type { schemas } from '../api/schemaTypes'
-import { useState } from 'react'
+import { createContext, useContext, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { apiRequest } from '../api/client'
 import { errorMessage } from '../lib/actions'
@@ -16,17 +16,32 @@ type Action = 'reply' | 'all' | 'forward'
 type Original = Omit<schemas['OriginalDraft'], 'draft'> & { draft: Draft }
 type Entry = schemas['ConversationEntry']
 
-export default function Correspondence({ id, target }: { id: string; target?: HTMLElement | null }) {
-  const thread = useMailStore(s=>s.threadEnabled)
-  const hidden = useMailStore(s=>s.hideCodes)
-  const { open: menuOpen, anchorRef: menuAnchorRef, popoverRef: menuPopoverRef, placement: menuPlacement, transformOrigin: menuTransformOrigin, portalTarget: menuPortalTarget, toggle: menuToggle, hide: menuHide } = usePopover<HTMLButtonElement>({initialFocus:'first-menuitem'})
+interface CorrespondenceController {
+  busy: boolean
+  label: string
+  thread: boolean
+  hasHistory: boolean
+  compose: (action: Action) => Promise<void>
+  toggleThread: () => void
+}
+
+const CorrespondenceContext = createContext<CorrespondenceController | null>(null)
+
+export function CorrespondenceProvider({ id, target, active = true, children }: {
+  id: string
+  target?: HTMLElement | null
+  active?: boolean
+  children?: ReactNode
+}) {
+  const thread = useMailStore(s => s.threadEnabled)
+  const hidden = useMailStore(s => s.hideCodes)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const path = '/api/outgoing/original/' + id + '?action='
   const messages = useQuery({
     queryKey: ['mail-core', 'conversation', id],
     queryFn: ({ signal }) => apiRequest<Entry[]>(path + 'conversation', { signal }),
-    enabled: Boolean(id), retry: false, staleTime: 0,
+    enabled: active && Boolean(id), retry: false, staleTime: 0,
   })
   async function compose(action: Action) {
     if (busy) return
@@ -56,7 +71,7 @@ export default function Correspondence({ id, target }: { id: string; target?: HT
     : []
   const hasHistory = messages.isSuccess && history.length > 0
   const label = thread ? '单封模式' : '查看会话'
-  const content = <>
+  const content = !active ? null : <>
     {error && <p role="alert">{error}</p>}
     {messages.isError && <p role="alert">会话读取失败</p>}
     {thread && hasHistory && <div aria-label="邮件会话" style={{maxHeight:'35dvh',overflow:'auto',overflowWrap:'anywhere'}}>
@@ -66,6 +81,28 @@ export default function Correspondence({ id, target }: { id: string; target?: HT
       </details>)}
     </div>}
   </>
+  const controller: CorrespondenceController = {
+    busy, label, thread, hasHistory, compose,
+    toggleThread: () => useMailStore.setState({ threadEnabled: !thread }),
+  }
+  return <CorrespondenceContext.Provider value={controller}>
+    {children}
+    {target ? createPortal(content, target) : content}
+  </CorrespondenceContext.Provider>
+}
+
+export function CorrespondenceControls({ compact = false }: { compact?: boolean }) {
+  const controller = useContext(CorrespondenceContext)
+  const { open: menuOpen, anchorRef: menuAnchorRef, popoverRef: menuPopoverRef, placement: menuPlacement, transformOrigin: menuTransformOrigin, portalTarget: menuPortalTarget, toggle: menuToggle, hide: menuHide } = usePopover<HTMLButtonElement>({initialFocus:'first-menuitem'})
+  if (!controller) return null
+  const { busy, label, thread, hasHistory, compose, toggleThread } = controller
+  if (compact) return <>
+    <button className="reader-action" aria-label="回复" title="回复" disabled={busy} onClick={()=>void compose('reply')}><Reply size={17}/></button>
+    <button className="reader-action" aria-label="回复全部" title="回复全部" disabled={busy} onClick={()=>void compose('all')}><ReplyAll size={17}/></button>
+    <button className="reader-action" aria-label="转发" title="转发" disabled={busy} onClick={()=>void compose('forward')}><Forward size={17}/></button>
+    {hasHistory && <button className="reader-action" title={label} aria-label={label} aria-pressed={thread}
+      onClick={toggleThread}><MessagesSquare size={17}/></button>}
+  </>
   return <>
     <button ref={menuAnchorRef} className="reader-action" aria-label="回复" title="回复" aria-haspopup="menu"
       aria-expanded={menuOpen} disabled={busy} onClick={menuToggle}><Reply size={17}/></button>
@@ -73,9 +110,14 @@ export default function Correspondence({ id, target }: { id: string; target?: HT
       {([['reply','回复'],['all','回复全部']] as const).map(([action,name])=>
         <button key={action} role="menuitem" onClick={()=>{ menuHide(true); void compose(action) }}>{name}</button>)}
     </PopoverSurface>
-    <button className="reader-action" title="转发" aria-label="转发" disabled={busy} onClick={()=>void compose('forward')}><Forward size={17}/></button>
+    <button className="reader-action" aria-label="转发" title="转发" disabled={busy} onClick={()=>void compose('forward')}><Forward size={17}/></button>
     {hasHistory && <button className="reader-action" title={label} aria-label={label} aria-pressed={thread}
-      onClick={()=>useMailStore.setState({threadEnabled:!thread})}><MessagesSquare size={17}/></button>}
-    {target ? createPortal(content,target) : content}
+      onClick={toggleThread}><MessagesSquare size={17}/></button>}
   </>
+}
+
+export default function Correspondence({ id, target }: { id: string; target?: HTMLElement | null }) {
+  return <CorrespondenceProvider id={id} target={target}>
+    <CorrespondenceControls />
+  </CorrespondenceProvider>
 }

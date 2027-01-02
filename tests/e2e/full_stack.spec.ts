@@ -958,6 +958,48 @@ test('验证码目录入口与原信详情：隐藏开关在写信左侧，正�
   await expect(page).toHaveURL(url)
 })
 
+test('t0292: 窄屏全部阅读操作收入更多菜单，点击正文收起弹层', async ({ page }) => {
+  await page.goto('/')
+  await page.locator('#login-password').fill(E2E_PASSWORD)
+  await page.locator('button[type="submit"]').click()
+  await page.setViewportSize({ width: 360, height: 740 })
+  const row = page.locator('.message-row').filter({ hasText: 'Fixture conversation reply' }).first()
+  await expect(row).toBeVisible({ timeout: 15000 })
+  await row.click()
+  const reader = page.locator('.reader-pane')
+  await expect(reader.locator('.detail-subject')).toHaveText('Fixture conversation reply', { timeout: 15000 })
+  await expect(reader.locator('.email-body-text')).toContainText('Reply in fixture conversation.')
+  await expect(reader.locator('.reader-address-row')).toBeVisible()
+  await expect(reader.locator('[aria-label="邮件会话"]')).toContainText('First message in fixture conversation.')
+  await expect(reader.locator('.reader-toolbar-actions > button')).toHaveCount(1)
+  const more = page.getByRole('button', { name: '更多操作' })
+  await expect(more).toBeVisible()
+  await expect(reader.getByRole('button', { name: '回复', exact: true })).toHaveCount(0)
+  await more.click()
+  const menu = page.getByRole('group', { name: '更多邮件操作' })
+  await expect(menu).toBeVisible()
+  for (const name of [
+    '复制邮件链接', '查看原始邮件', '回复', '回复全部', '转发',
+    '翻译邮件正文', '标为未读', '移到废纸篓（删除）', '标记邮件',
+  ]) {
+    await expect(menu.getByRole('button', { name, exact: true })).toBeVisible()
+  }
+  const threadToggle = menu.getByRole('button', { name: /单封模式|查看会话/ })
+  await expect(threadToggle).toBeVisible()
+  const beforeLabel = await threadToggle.getAttribute('aria-label')
+  await threadToggle.click()
+  await expect(menu).toHaveCount(0)
+  if (beforeLabel === '单封模式') await expect(reader.locator('[aria-label="邮件会话"]')).toHaveCount(0)
+  else await expect(reader.locator('[aria-label="邮件会话"]')).toContainText('First message in fixture conversation.')
+  await more.click()
+  const nextLabel = beforeLabel === '单封模式' ? '查看会话' : '单封模式'
+  await expect(page.getByRole('group', { name: '更多邮件操作' }).getByRole('button', { name: nextLabel, exact: true })).toBeVisible()
+  const bodyBox = await reader.locator('.email-body-text').boundingBox()
+  expect(bodyBox).not.toBeNull()
+  await page.mouse.click(bodyBox!.x + 5, bodyBox!.y + 5)
+  await expect(menu).toHaveCount(0)
+})
+
 test('复制邮件链接、隔离原文、浏览器预览及另一设备登录后直达', async ({ page, context, browser }) => {
   test.setTimeout(90000)
   await context.grantPermissions(['clipboard-read','clipboard-write'])

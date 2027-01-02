@@ -131,6 +131,25 @@ describe('usePopover', () => {
     expect(document.activeElement).toBe(firstBtn)
   })
 
+  it('closes when focus moves into an iframe after a pointer-free blur', async () => {
+    const el = await mount()
+    const iframe = document.createElement('iframe')
+    document.body.appendChild(iframe)
+    const btn = trigger(el)
+    const descriptor = Object.getOwnPropertyDescriptor(document, 'activeElement')
+    try {
+      await act(async () => { btn.click() })
+      expect(menu()).not.toBeNull()
+      Object.defineProperty(document, 'activeElement', { configurable: true, get: () => iframe })
+      await act(async () => { window.dispatchEvent(new Event('blur')) })
+      expect(menu()).toBeNull()
+    } finally {
+      if (descriptor) Object.defineProperty(document, 'activeElement', descriptor)
+      else delete (document as unknown as { activeElement?: Element }).activeElement
+      iframe.remove()
+    }
+  })
+
   it('computes fixed placement, flips above a bottom row and clamps horizontally', () => {
     expect(computePopoverPlacement(
       { top: 100, left: 20, width: 160, bottom: 136 },

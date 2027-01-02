@@ -1,6 +1,6 @@
 import { AttachmentLinks, MessageTools } from './message_tools'
 import { maskCodes } from '../lib/mask_codes'
-import Correspondence from './correspondence'
+import { CorrespondenceControls, CorrespondenceProvider } from './correspondence'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Mail, MailOpen, Trash2, Flag, ArrowLeft, RefreshCw, Sun, Moon, Languages, ImageOff, Image as ImageIcon, Images } from 'lucide-react'
@@ -357,22 +357,50 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
       </div>}
     </PopoverSurface>
   </> : null
+  const compactImageAction = hasRemoteImageButton ? <>
+    {!loadRemoteImages && <button
+      className="reader-action"
+      type="button"
+      title="仅加载本封图片"
+      aria-label="仅加载本封图片"
+      disabled={allowingImages}
+      onClick={() => void handleAllowMessageImages()}
+    ><ImageOff size={17} aria-hidden="true" /></button>}
+    {showSenderMenuItem && <button
+      className="reader-action"
+      type="button"
+      title="始终允许此发件人"
+      aria-label="始终允许此发件人"
+      disabled={allowingImages}
+      onClick={() => void handleAllowSenderImages()}
+    ><Images size={17} aria-hidden="true" /></button>}
+    {loadRemoteImages && !showSenderMenuItem && <div role="note" className="remote-image-menu-status" onClick={event => event.stopPropagation()}>
+      {remoteSenderAllowed ? '已允许此发件人的图片' : '已允许本封图片'}
+    </div>}
+  </> : null
   const alias = detail?.recipientAlias
   const accountEmail = selected.accountEmail?.trim() || ''
   const showAccount = Boolean(accountEmail && !recipientAddressSet(detail).has(accountEmail.toLowerCase()))
   const showAlias = alias && selected.accountEmail && alias.toLowerCase() !== selected.accountEmail.toLowerCase()
+  const toolbarActions = compact ? <>
+    {detail && !isPendingArchive && <CorrespondenceControls compact />}
+    {compactImageAction}
+    {actions}
+  </> : actions
   return (<section className="reader-pane" aria-label="邮件正文">
       <div className="reader-scroll">
         <div data-ui="MR08" className="message-paper">
           <div data-ui="MR01" ref={setToolbar} className="reader-toolbar app-toolbar">
             <button className="reader-action mobile-only" title="返回列表" aria-label="返回列表" onClick={() => setSelectedKey(null)}><ArrowLeft size={18} /></button>
           <div data-ui="MR05" className="detail-subject app-toolbar-primary">{maskCodes(detail?.subject || selected.subject, detail?.codes ?? selected.codes, hideCodes)}</div>
-            <div className="reader-toolbar-actions app-toolbar-actions">
-              {detail && !isPendingArchive && <Correspondence key={selected.id} id={selected.id} target={extras}/>}
-              {imageAction}
-              <MessageTools key={'source-'+selected.id} id={selected.id} syncing={sourceSyncing} target={extras}
-                compact={compact}>{actions}</MessageTools>
-            </div>
+            <CorrespondenceProvider key={selected.id} id={selected.id} target={extras} active={Boolean(detail && !isPendingArchive)}>
+              <div className="reader-toolbar-actions app-toolbar-actions">
+                {!compact && detail && !isPendingArchive && <CorrespondenceControls/>}
+                {!compact && imageAction}
+                <MessageTools key={'source-'+selected.id} id={selected.id} syncing={sourceSyncing} target={extras}
+                  compact={compact}>{toolbarActions}</MessageTools>
+              </div>
+            </CorrespondenceProvider>
           </div>
           {allowImagesError && <div className="remote-image-error reader-image-error" role="alert">{allowImagesError}</div>}
           <div className="detail-sender-line" style={{ fontSize: 12, marginBottom: 8, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
@@ -385,13 +413,15 @@ const MessageReader = memo(function MessageReader() { const themePref = useMailS
           <CollapseDisclosure open={currentTranslation?.status === 'error'}>
             {currentTranslation?.status === 'error' && (<div role="status" className="reader-translation-error">{currentTranslation.error}</div>)}
           </CollapseDisclosure>
-          <div className="reader-address-line reader-sender-address" style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 4 }}>
-            {senderAddress ? <span className="reader-address-item">发件人：<CopyAddress address={senderAddress}>{senderAddress}</CopyAddress></span> : null}
+          <div className="reader-address-row" style={{ color: 'var(--muted)', fontSize: 11, marginBottom: hasCc ? 4 : 16 }}>
+            {senderAddress ? <div className="reader-address-line reader-sender-address">
+              <span className="reader-address-item">发件人：<CopyAddress address={senderAddress}>{senderAddress}</CopyAddress></span>
+            </div> : null}
+            {detail && (<div data-ui="MR07" className="reader-address-line">
+                <span className="reader-address-item">收件人：<RecipientList raw={detail.to} addresses={detail.toAddresses} /></span>
+                {showAccount && <span className="reader-address-item reader-recipient-account">收件账号：<CopyAddress address={accountEmail}>{accountEmail}</CopyAddress></span>}
+              </div>)}
           </div>
-          {detail && (<div data-ui="MR07" className="reader-address-line" style={{ color: 'var(--muted)', fontSize: 11, marginBottom: hasCc ? 4 : 16 }}>
-              <span className="reader-address-item">收件人：<RecipientList raw={detail.to} addresses={detail.toAddresses} /></span>
-              {showAccount && <span className="reader-address-item reader-recipient-account">收件账号：<CopyAddress address={accountEmail}>{accountEmail}</CopyAddress></span>}
-            </div>)}
           {hasCc && detail && (
             <div className="reader-address-line" style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 16 }}>
               <span className="reader-address-item">抄送：<RecipientList raw={detail.cc} addresses={detail.ccAddresses} /></span>

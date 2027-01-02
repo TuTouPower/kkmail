@@ -375,6 +375,45 @@ describe('<MessageReader />', () => {
     }
   })
 
+  it('renders sender and recipient groups inside one wrapping address row', async () => {
+    const { container } = await render(<MessageReader />)
+    await waitFor(() => expect(container.querySelector('[data-ui="MR07"]')?.textContent).toBe('收件人：box@x.test'))
+    const row = container.querySelector('.reader-address-row')
+    expect(row).not.toBeNull()
+    expect(row?.querySelector('.reader-sender-address')?.textContent).toContain('发件人：ann@x.test')
+    expect(row?.querySelector('[data-ui="MR07"]')?.textContent).toBe('收件人：box@x.test')
+  })
+
+  it('collapses every reader toolbar action into the more menu in compact mode', async () => {
+    const original = globalThis.ResizeObserver
+    class CompactResizeObserver {
+      private readonly callback: ResizeObserverCallback
+      constructor(callback: ResizeObserverCallback) { this.callback = callback }
+      observe(target: Element) {
+        this.callback([{ target, contentRect: { width: 360 } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+      }
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', CompactResizeObserver)
+    try {
+      const { container } = await render(<MessageReader />)
+      await waitFor(() => expect(container.querySelector('[aria-label="更多操作"]')).not.toBeNull())
+      const toolbarActions = container.querySelector('.reader-toolbar-actions')!
+      expect([...toolbarActions.querySelectorAll(':scope > button')].map(button => button.getAttribute('aria-label'))).toEqual(['更多操作'])
+      expect(toolbarActions.querySelector('[aria-label="回复"]')).toBeNull()
+      expect(toolbarActions.querySelector('[aria-label="转发"]')).toBeNull()
+      await click(toolbarActions.querySelector('[aria-label="更多操作"]')!)
+      const labels = [...document.body.querySelectorAll('.reader-overflow button')].map(button => button.getAttribute('aria-label'))
+      expect(labels).toEqual(expect.arrayContaining([
+        '复制邮件链接', '查看原始邮件', '回复', '回复全部', '转发',
+        '翻译邮件正文', '标为未读', '移到废纸篓（删除）', '标记邮件',
+      ]))
+    } finally {
+      if (original) vi.stubGlobal('ResizeObserver', original)
+      else vi.unstubAllGlobals()
+    }
+  })
+
   it('re-renders when a cached field outside id/is_flagged/is_read/subject changes (A123)', async () => {
     const { container } = await render(<MessageReader />)
     await waitFor(() => expect(container.querySelector('[data-ui="MR07"]')?.textContent).toBe('收件人：box@x.test'))

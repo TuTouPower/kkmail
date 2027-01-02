@@ -68,11 +68,22 @@ export function useDismissLayer({
       event.stopPropagation()
       onEscapeHandler()
     }
+    // Pointer events inside a sandboxed iframe never reach the parent window.
+    // When focus moves into such an iframe the window blurs and the iframe
+    // becomes the active element, so treat that as an outside dismissal too.
+    const handleWindowBlur = () => {
+      const active = document.activeElement
+      if (active instanceof HTMLIFrameElement && active.isConnected) {
+        latestRef.current.onDismiss(active)
+      }
+    }
     window.addEventListener('pointerdown', handlePointerDown, true)
     window.addEventListener('keydown', handleKeyDown, true)
+    window.addEventListener('blur', handleWindowBlur)
     return () => {
       window.removeEventListener('pointerdown', handlePointerDown, true)
       window.removeEventListener('keydown', handleKeyDown, true)
+      window.removeEventListener('blur', handleWindowBlur)
       const index = layerStack.lastIndexOf(id)
       if (index >= 0) layerStack.splice(index, 1)
     }

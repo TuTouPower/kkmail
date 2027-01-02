@@ -1400,6 +1400,19 @@
   overflow-wrap: anywhere;
 }
 
+.reader-address-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.reader-address-row .reader-address-line {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
 .reader-address-line {
   display: flex;
   flex-wrap: wrap;
@@ -1424,6 +1437,7 @@
 
 .reader-address-line .copy-address-text {
   max-width: 100%;
+  margin: 0;
   white-space: normal;
   overflow-wrap: anywhere;
   word-break: break-word;
