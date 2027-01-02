@@ -1,3 +1,4 @@
+import { act } from 'react'
 import { afterEach, test, vi, expect } from 'vitest'
 import { cleanup, click, render, waitFor } from '../test/render'
 import { useMailStore } from '../store/mailStore'
@@ -6,7 +7,7 @@ import Correspondence from './correspondence'
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
-  useMailStore.setState({ composePanel: null, composeSeed: undefined, threadEnabled:true })
+  useMailStore.setState({ composePanel: null, composeSeed: undefined, threadEnabled:true, hideCodes:true })
 })
 
 test('reply requires a choice and confirmation before exposing a primary address', async () => {
@@ -41,6 +42,10 @@ test('history omits focus, masks codes and does not change target or bypass miss
   expect(container.textContent).not.toContain('current')
   expect(container.querySelector('[aria-label=邮件会话] summary')?.textContent).toContain('••••••')
   expect(container.querySelector('details')?.open).toBe(false)
+  act(() => useMailStore.getState().setHideCodes(false))
+  await waitFor(() => expect(container.querySelector('[aria-label=邮件会话] summary')?.textContent).toContain('123456'))
+  act(() => useMailStore.getState().setHideCodes(true))
+  await waitFor(() => expect(container.querySelector('[aria-label=邮件会话] summary')?.textContent).toContain('••••••'))
   await click(container.querySelector('[aria-label=转发]'))
   await waitFor(()=>expect(confirm).toHaveBeenCalledWith(expect.stringContaining('lost.pdf')))
   expect(useMailStore.getState().composeSeed).toBeUndefined()

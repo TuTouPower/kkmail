@@ -53,6 +53,8 @@ test('revealed codes lead each record and copy the selected candidate from digit
   vi.stubGlobal('fetch', fetch)
   const { container } = await render(<CodeFolder />)
   await waitFor(() => expect(container.querySelectorAll('article')).toHaveLength(1))
+  const listFetches = () => fetch.mock.calls.filter(([url]) => String(url).includes('/api/mail/verification-codes')).length
+  const fetchesBeforeToggle = listFetches()
   expect(container.textContent).not.toContain('正在整理历史邮件')
   expect(container.textContent).not.toContain('001234')
   expect([...container.querySelectorAll('button.code-copy-btn')].map(button => button.textContent))
@@ -70,6 +72,7 @@ test('revealed codes lead each record and copy the selected candidate from digit
   await click(container.querySelectorAll('button.code-value-btn')[1])
   expect(writeText).toHaveBeenCalledWith('002345')
   await waitFor(() => expect(container.textContent).toContain('已复制'))
+  expect(listFetches()).toBe(fetchesBeforeToggle)
 
   const writesBeforeOrigin = writeText.mock.calls.length
   await click(article.querySelector('.code-origin'))
@@ -79,6 +82,9 @@ test('revealed codes lead each record and copy the selected candidate from digit
   await click(container.querySelector('input[type="checkbox"]'))
   expect(container.textContent).not.toContain('001234')
   expect(container.querySelector('.code-digits')).toBeNull()
+  await click(container.querySelector('button.code-copy-btn')!)
+  expect(writeText).toHaveBeenLastCalledWith('001234')
+  expect(listFetches()).toBe(fetchesBeforeToggle)
 })
 
 test('re-entering shows cached results immediately while a slow refresh is pending', async () => {

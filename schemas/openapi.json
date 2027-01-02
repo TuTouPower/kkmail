@@ -2781,6 +2781,38 @@
         "title": "PasswordChangeOut",
         "type": "object"
       },
+      "PreferencesOut": {
+        "properties": {
+          "initialized": {
+            "title": "Initialized",
+            "type": "boolean"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/UiPreferences"
+          }
+        },
+        "required": [
+          "preferences",
+          "initialized"
+        ],
+        "title": "PreferencesOut",
+        "type": "object"
+      },
+      "PreferencesUpdateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "only_if_uninitialized": {
+            "default": false,
+            "title": "Only If Uninitialized",
+            "type": "boolean"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/UiPreferencesPatch"
+          }
+        },
+        "title": "PreferencesUpdateIn",
+        "type": "object"
+      },
       "ReadBody": {
         "properties": {
           "is_read": {
@@ -3167,6 +3199,42 @@
         "title": "SettingsUpdateIn",
         "type": "object"
       },
+      "Shortcut": {
+        "additionalProperties": false,
+        "properties": {
+          "alt": {
+            "default": false,
+            "title": "Alt",
+            "type": "boolean"
+          },
+          "code": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "ctrl": {
+            "default": false,
+            "title": "Ctrl",
+            "type": "boolean"
+          },
+          "meta": {
+            "default": false,
+            "title": "Meta",
+            "type": "boolean"
+          },
+          "shift": {
+            "default": false,
+            "title": "Shift",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "Shortcut",
+        "type": "object"
+      },
       "SidebarLayoutIn": {
         "properties": {
           "expected_revision": {
@@ -3296,6 +3364,52 @@
           "group_account_ids"
         ],
         "title": "SidebarLayoutSnapshotOut",
+        "type": "object"
+      },
+      "SidebarSections": {
+        "additionalProperties": false,
+        "properties": {
+          "account_list": {
+            "default": true,
+            "title": "Account List",
+            "type": "boolean"
+          },
+          "all_accounts": {
+            "default": true,
+            "title": "All Accounts",
+            "type": "boolean"
+          }
+        },
+        "title": "SidebarSections",
+        "type": "object"
+      },
+      "SidebarSectionsPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "account_list": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account List"
+          },
+          "all_accounts": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "All Accounts"
+          }
+        },
+        "title": "SidebarSectionsPatch",
         "type": "object"
       },
       "SseCapacityError": {
@@ -3736,6 +3850,314 @@
           "timeout_s"
         ],
         "title": "TranslationLimitsOut",
+        "type": "object"
+      },
+      "UiPreferences": {
+        "additionalProperties": false,
+        "properties": {
+          "account_icon_mode": {
+            "default": "brand",
+            "enum": [
+              "none",
+              "brand",
+              "initials"
+            ],
+            "title": "Account Icon Mode",
+            "type": "string"
+          },
+          "expanded_sidebar_accounts": {
+            "items": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Expanded Sidebar Accounts",
+            "type": "array"
+          },
+          "expanded_sidebar_categories": {
+            "items": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Expanded Sidebar Categories",
+            "type": "array"
+          },
+          "expanded_sidebar_groups": {
+            "items": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Expanded Sidebar Groups",
+            "type": "array"
+          },
+          "hide_codes": {
+            "default": true,
+            "title": "Hide Codes",
+            "type": "boolean"
+          },
+          "list_width": {
+            "default": 360,
+            "maximum": 560.0,
+            "minimum": 260.0,
+            "title": "List Width",
+            "type": "integer"
+          },
+          "mail_body_dark_mode": {
+            "default": "smart",
+            "enum": [
+              "smart",
+              "original"
+            ],
+            "title": "Mail Body Dark Mode",
+            "type": "string"
+          },
+          "sidebar_collapsed": {
+            "default": false,
+            "title": "Sidebar Collapsed",
+            "type": "boolean"
+          },
+          "sidebar_sections": {
+            "$ref": "#/components/schemas/SidebarSections"
+          },
+          "sidebar_width": {
+            "default": 260,
+            "maximum": 420.0,
+            "minimum": 180.0,
+            "title": "Sidebar Width",
+            "type": "integer"
+          },
+          "sort_newest": {
+            "default": true,
+            "title": "Sort Newest",
+            "type": "boolean"
+          },
+          "theme": {
+            "default": "system",
+            "enum": [
+              "system",
+              "light",
+              "dark"
+            ],
+            "title": "Theme",
+            "type": "string"
+          },
+          "ui_reference_enabled": {
+            "default": true,
+            "title": "Ui Reference Enabled",
+            "type": "boolean"
+          },
+          "ui_reference_shortcut": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Shortcut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "UiPreferences",
+        "type": "object"
+      },
+      "UiPreferencesPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "account_icon_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "brand",
+                  "initials"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Icon Mode"
+          },
+          "expanded_sidebar_accounts": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expanded Sidebar Accounts"
+          },
+          "expanded_sidebar_categories": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expanded Sidebar Categories"
+          },
+          "expanded_sidebar_groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expanded Sidebar Groups"
+          },
+          "hide_codes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hide Codes"
+          },
+          "list_width": {
+            "anyOf": [
+              {
+                "maximum": 560.0,
+                "minimum": 260.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Width"
+          },
+          "mail_body_dark_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "smart",
+                  "original"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mail Body Dark Mode"
+          },
+          "sidebar_collapsed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sidebar Collapsed"
+          },
+          "sidebar_sections": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SidebarSectionsPatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sidebar_width": {
+            "anyOf": [
+              {
+                "maximum": 420.0,
+                "minimum": 180.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sidebar Width"
+          },
+          "sort_newest": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort Newest"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "enum": [
+                  "system",
+                  "light",
+                  "dark"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme"
+          },
+          "ui_reference_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ui Reference Enabled"
+          },
+          "ui_reference_shortcut": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Shortcut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "UiPreferencesPatch",
         "type": "object"
       },
       "ValidationError": {
@@ -7151,6 +7573,82 @@
           }
         ],
         "summary": "Undo"
+      }
+    },
+    "/api/preferences": {
+      "get": {
+        "operationId": "get_preferences_api_preferences_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferencesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Get Preferences",
+        "tags": [
+          "preferences"
+        ]
+      },
+      "patch": {
+        "operationId": "patch_preferences_api_preferences_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferencesUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferencesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Patch Preferences",
+        "tags": [
+          "preferences"
+        ]
       }
     },
     "/api/senders": {

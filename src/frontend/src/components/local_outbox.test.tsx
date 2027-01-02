@@ -22,9 +22,9 @@ async function open() {
 }
 
 test('local outbox does not expose the verification-code hide toggle', async () => {
-  vi.stubGlobal('fetch', async (url: string) => Response.json(url.includes('visible_only') ? [] : item('none')))
+  vi.stubGlobal('fetch', async (url: string) => Response.json(url.includes('visible_only') ? [item('none')] : item('none')))
   const { container, button } = await open()
-  await waitFor(() => expect(button('本地发件箱') || container.querySelector('.list-pane')).toBeTruthy())
+  await waitFor(() => expect(button('none')).toBeTruthy())
   expect(container.textContent).not.toContain('隐藏验证码')
   expect(container.querySelector('.code-hidden-toggle')).toBeNull()
 })

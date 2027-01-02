@@ -4,6 +4,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { AccountIconMode } from './accountIcon'
 import type { Shortcut } from '../lib/ui_shortcut'
+import { queuePreferencePatch, type MailBodyDarkMode, type PreferenceTheme } from './preferences'
 
 export type FavoriteCategory = 'inbox' | 'unread' | 'sent' | 'drafts' | 'trash' | 'junk'
 
@@ -26,10 +27,12 @@ interface MailUiState {
   openOutbox: () => void
   threadEnabled: boolean
   senderId?: string
-  theme: 'dark' | 'light' | 'system'
-  setTheme: (theme: 'dark' | 'light' | 'system') => void
-  mailBodyDarkMode: 'smart' | 'original'
-  setMailBodyDarkMode: (mode: 'smart' | 'original') => void
+  theme: PreferenceTheme
+  setTheme: (theme: PreferenceTheme) => void
+  mailBodyDarkMode: MailBodyDarkMode
+  setMailBodyDarkMode: (mode: MailBodyDarkMode) => void
+  setHideCodes: (hidden: boolean) => void
+  preferencesError: string | null
   accountIconMode: AccountIconMode
   setAccountIconMode: (mode: AccountIconMode) => void
   sidebarCollapsed: boolean
@@ -67,6 +70,8 @@ interface MailUiState {
   toggleSidebarCategory: (key: string) => void
   expandedSidebarAccounts: string[]
   toggleSidebarAccount: (accountId: string) => void
+  toggleSidebarAccountTrees: (accountIds: string[]) => void
+  removeSidebarGroupState: (groupId: string) => void
   selectedIds: string[]
   toggleSelected: (key: string) => void
   clearSelected: () => void
@@ -97,18 +102,22 @@ const navigationReset = () => ({
 
 export const useMailStore = create<MailUiState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       // Default must stay 'system': public/theme_bootstrap.js paints the
       // first frame with the same default before React mounts (A94). If the
       // two drift apart, the UI flashes from one theme to the other.
       theme: 'system',
-      setTheme: (theme) => set({ theme }),
+      setTheme: (theme) => { set({ theme }); queuePreferencePatch({ theme }) },
       mailBodyDarkMode: 'smart',
-      setMailBodyDarkMode: (mode) => set({ mailBodyDarkMode: mode }),
+      setMailBodyDarkMode: (mode) => { set({ mailBodyDarkMode: mode }); queuePreferencePatch({ mailBodyDarkMode: mode }) },
       accountIconMode: 'brand',
-      setAccountIconMode: (mode) => set({ accountIconMode: mode }),
+      setAccountIconMode: (mode) => { set({ accountIconMode: mode }); queuePreferencePatch({ accountIconMode: mode }) },
       sidebarCollapsed: false,
-      toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+      toggleSidebar: () => {
+        const sidebarCollapsed = !get().sidebarCollapsed
+        set({ sidebarCollapsed })
+        queuePreferencePatch({ sidebarCollapsed })
+      },
       mobileSidebarOpen: false,
       toggleMobileSidebar: () => set((s) => ({ mobileSidebarOpen: !s.mobileSidebarOpen })),
       closeMobileSidebar: () => set({ mobileSidebarOpen: false }),
@@ -117,8 +126,18 @@ export const useMailStore = create<MailUiState>()(
       closeSettings: () => set({ settingsOpen: false }),
       sidebarWidth: 260,
       listWidth: 360,
-      setSidebarWidth: (w) => set({ sidebarWidth: Math.min(420, Math.max(180, Math.round(w))) }),
-      setListWidth: (w) => set({ listWidth: Math.min(560, Math.max(260, Math.round(w))) }),
+      setSidebarWidth: (w) => {
+        const sidebarWidth = Math.min(420, Math.max(180, Math.round(w)))
+        if (sidebarWidth === get().sidebarWidth) return
+        set({ sidebarWidth })
+        queuePreferencePatch({ sidebarWidth })
+      },
+      setListWidth: (w) => {
+        const listWidth = Math.min(560, Math.max(260, Math.round(w)))
+        if (listWidth === get().listWidth) return
+        set({ listWidth })
+        queuePreferencePatch({ listWidth })
+      },
       mobileView: 'list',
       setMobileView: (view) => set({ mobileView: view }),
       view: { type: 'allInbox' },
@@ -126,6 +145,8 @@ export const useMailStore = create<MailUiState>()(
       openSmartView: (filter) => set({ ...navigationReset(), view: { type: 'allInbox' }, listFilter: filter }),
       selectedKey: null,
       hideCodes: true,
+      setHideCodes: (hidden) => { set({ hideCodes: hidden }); queuePreferencePatch({ hideCodes: hidden }) },
+      preferencesError: null,
       threadEnabled: true,
       outboxOpen: false,
       codesOpen: false,
@@ -139,29 +160,68 @@ export const useMailStore = create<MailUiState>()(
       listFilter: 'all',
       setListFilter: (f) => set({ listFilter: f, selectedIds: [] }),
       sortNewest: true,
-      toggleSort: () => set((s) => ({ sortNewest: !s.sortNewest })),
+      toggleSort: () => {
+        const sortNewest = !get().sortNewest
+        set({ sortNewest })
+        queuePreferencePatch({ sortNewest })
+      },
       sidebarSections: { allAccounts: true, accountList: true },
-      toggleSidebarSection: (section) => set((s) => ({
-        sidebarSections: { ...s.sidebarSections, [section]: !s.sidebarSections[section] },
-      })),
+      toggleSidebarSection: (section) => {
+        const value = !get().sidebarSections[section]
+        set((s) => ({ sidebarSections: { ...s.sidebarSections, [section]: value } }))
+        queuePreferencePatch({ sidebarSections: { [section]: value } })
+      },
       expandedSidebarGroups: [],
-      toggleSidebarGroup: (groupId) => set((s) => ({
-        expandedSidebarGroups: s.expandedSidebarGroups.includes(groupId)
-          ? s.expandedSidebarGroups.filter((id) => id !== groupId)
-          : [...s.expandedSidebarGroups, groupId],
-      })),
+      toggleSidebarGroup: (groupId) => {
+        const current = get().expandedSidebarGroups
+        const expandedSidebarGroups = current.includes(groupId)
+          ? current.filter((id) => id !== groupId)
+          : [...current, groupId]
+        set({ expandedSidebarGroups })
+        queuePreferencePatch({ expandedSidebarGroups })
+      },
       expandedSidebarCategories: [],
-      toggleSidebarCategory: (key) => set((s) => ({
-        expandedSidebarCategories: s.expandedSidebarCategories.includes(key)
-          ? s.expandedSidebarCategories.filter((item) => item !== key)
-          : [...s.expandedSidebarCategories, key],
-      })),
+      toggleSidebarCategory: (key) => {
+        const current = get().expandedSidebarCategories
+        const expandedSidebarCategories = current.includes(key)
+          ? current.filter((item) => item !== key)
+          : [...current, key]
+        set({ expandedSidebarCategories })
+        queuePreferencePatch({ expandedSidebarCategories })
+      },
       expandedSidebarAccounts: [],
-      toggleSidebarAccount: (accountId) => set((s) => ({
-        expandedSidebarAccounts: s.expandedSidebarAccounts.includes(accountId)
-          ? s.expandedSidebarAccounts.filter((id) => id !== accountId)
-          : [...s.expandedSidebarAccounts, accountId],
-      })),
+      toggleSidebarAccount: (accountId) => {
+        const current = get().expandedSidebarAccounts
+        const expandedSidebarAccounts = current.includes(accountId)
+          ? current.filter((id) => id !== accountId)
+          : [...current, accountId]
+        set({ expandedSidebarAccounts })
+        queuePreferencePatch({ expandedSidebarAccounts })
+      },
+      toggleSidebarAccountTrees: (accountIds) => {
+        if (accountIds.length === 0) return
+        const current = get().expandedSidebarAccounts
+        const targetSet = new Set(accountIds)
+        const allExpanded = accountIds.every((id) => current.includes(id))
+        const expandedSidebarAccounts = allExpanded
+          ? current.filter((id) => !targetSet.has(id))
+          : Array.from(new Set([...current, ...accountIds]))
+        set({ expandedSidebarAccounts })
+        queuePreferencePatch({ expandedSidebarAccounts })
+      },
+      removeSidebarGroupState: (groupId) => {
+        const state = get()
+        const expandedSidebarGroups = state.expandedSidebarGroups.filter((id) => id !== groupId)
+        const expandedSidebarCategories = state.expandedSidebarCategories.filter(
+          (key) => !key.startsWith(`group:${groupId}:`),
+        )
+        if (
+          expandedSidebarGroups.length === state.expandedSidebarGroups.length &&
+          expandedSidebarCategories.length === state.expandedSidebarCategories.length
+        ) return
+        set({ expandedSidebarGroups, expandedSidebarCategories })
+        queuePreferencePatch({ expandedSidebarGroups, expandedSidebarCategories })
+      },
       selectedIds: [],
       toggleSelected: (key) =>
         set((s) => ({
@@ -170,9 +230,9 @@ export const useMailStore = create<MailUiState>()(
       clearSelected: () => set({ selectedIds: [] }),
       selectAll: (keys: string[]) => set({ selectedIds: keys }),
       uiReferenceEnabled: true,
-      setUiReferenceEnabled: (enabled) => set({ uiReferenceEnabled: enabled }),
+      setUiReferenceEnabled: (enabled) => { set({ uiReferenceEnabled: enabled }); queuePreferencePatch({ uiReferenceEnabled: enabled }) },
       uiReferenceShortcut: null,
-      setUiReferenceShortcut: (shortcut) => set({ uiReferenceShortcut: shortcut }),
+      setUiReferenceShortcut: (shortcut) => { set({ uiReferenceShortcut: shortcut }); queuePreferencePatch({ uiReferenceShortcut: shortcut }) },
       viewModeOverrides: {},
       setViewModeOverride: (messageId, mode) =>
         set((s) => ({
@@ -180,13 +240,16 @@ export const useMailStore = create<MailUiState>()(
         })),
     }),
     { name: 'mail-ui-storage',
-      merge: (saved, current) => ({ ...current, ...(saved as Partial<MailUiState>), hideCodes: true }),
+      merge: (saved, current) => ({ ...current, ...(saved as Partial<MailUiState>), preferencesError: null }),
       partialize: (s) => ({
+      hideCodes: s.hideCodes,
       theme: s.theme,
       mailBodyDarkMode: s.mailBodyDarkMode,
       sidebarWidth: s.sidebarWidth,
       listWidth: s.listWidth,
       accountIconMode: s.accountIconMode,
+      sidebarCollapsed: s.sidebarCollapsed,
+      sortNewest: s.sortNewest,
       sidebarSections: s.sidebarSections,
       expandedSidebarGroups: s.expandedSidebarGroups,
       expandedSidebarCategories: s.expandedSidebarCategories,

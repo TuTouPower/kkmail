@@ -29,8 +29,11 @@ describe('browser preference persistence', () => {
     useMailStore.getState().setSearch('not persisted')
     expect(JSON.parse(localStorage.getItem('mail-ui-storage')!)).toEqual({
       state: {
+        hideCodes: true,
         theme: 'light', sidebarWidth: 320, listWidth: 480, accountIconMode: 'initials',
         mailBodyDarkMode: 'original',
+        sidebarCollapsed: false,
+        sortNewest: true,
         sidebarSections: { allAccounts: false, accountList: true },
         expandedSidebarCategories: [],
         expandedSidebarGroups: ['group-1'], expandedSidebarAccounts: ['account-1'],

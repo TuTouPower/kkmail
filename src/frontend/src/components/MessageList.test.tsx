@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MessageList from './MessageList'
 import MessageReader from './MessageReader'
@@ -119,6 +120,36 @@ describe('<MessageList />', () => {
     await waitFor(() => expect(subjects(container)).toEqual(['Subject a', 'Subject b']))
     expect(container.querySelector('.list-count')?.textContent).toContain('2 封邮件 · 1 封未读')
     expect(calls.some((u) => u.startsWith('/api/mail/inbox?limit=100'))).toBe(true)
+  })
+
+  it('masks and reveals verification codes immediately in the list without refetching', async () => {
+    const originalFetch = vi.mocked(fetch)
+    const codeRow = row('code', {
+      subject: '验证码 123456',
+      snippet: '验证码 123456',
+      verification: { codes: ['123456'] },
+    })
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith('/api/mail/inbox')) {
+        calls.push(String(url))
+        return json({ items: [codeRow], next_cursor: null })
+      }
+      return originalFetch(url, init)
+    }))
+    useMailStore.setState({ hideCodes: true })
+    const { container } = await render(<MessageList />)
+    await waitFor(() => expect(subjects(container)).toEqual(['验证码 ••••••']))
+    expect(container.querySelector('[aria-label="复制验证码 1"]')?.textContent).toBe('复制码')
+    const inboxFetches = calls.filter((url) => url.startsWith('/api/mail/inbox')).length
+
+    act(() => useMailStore.getState().setHideCodes(false))
+    await waitFor(() => expect(subjects(container)).toEqual(['验证码 123456']))
+    expect(container.querySelector('[aria-label="复制验证码 1"]')?.textContent).toBe('123456')
+    expect(calls.filter((url) => url.startsWith('/api/mail/inbox')).length).toBe(inboxFetches)
+
+    act(() => useMailStore.getState().setHideCodes(true))
+    await waitFor(() => expect(subjects(container)).toEqual(['验证码 ••••••']))
+    expect(calls.filter((url) => url.startsWith('/api/mail/inbox')).length).toBe(inboxFetches)
   })
 
   it('does not show the verification-code hide toggle in an ordinary message list', async () => {

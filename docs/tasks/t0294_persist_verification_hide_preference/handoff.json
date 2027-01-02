@@ -1,0 +1,16 @@
+{
+  "tid": "t0294",
+  "attempt": 1,
+  "execution_id": "0fb139a6b22148288df2bf1535890d38",
+  "status": "done",
+  "delivery_mode": "standard",
+  "branch": "t0294_persist_verification_hide_preference",
+  "base_sha": "cf278952f1f6ce460e2c7d5c763806f0dbb94cf9",
+  "spec_source_sha": "cf278952f1f6ce460e2c7d5c763806f0dbb94cf9",
+  "tests": "`scripts/run-mail-core-tests.sh run -k test_preferences` 19 passed；`cd src/frontend && npm test`（vitest 803 tests + openapi/css 检查）、`npx tsc -b`、`npm run lint`、`npm run build` 通过。",
+  "blackbox": "真实 FastAPI + Worker + PostgreSQL + SPA 全栈端到端 22 passed，覆盖首次迁移、服务端权威、跨刷新/重新登录/独立浏览器上下文恢复、隐藏验证码跨刷新保持、侧栏账号目录批量展开跨刷新保持、偏好写入失败提示与重试成功；证据 `.scratch/e2e_t0294/full_stack.log`。stubApi 浏览器端到端全部 12 个 spec 共 60 passed；证据 `.scratch/e2e_t0294/stub_e2e_all.log`。",
+  "review": "代码与测试两路独立 review 第 2 轮均为 PASS，前轮 6 条 finding 全部修复并复核消除，本轮零 finding，7/7 AC `TICK-VALID`；见 `review_code.md`、`review_test.md`。",
+  "review_scope": "ffc187421cd40ab8",
+  "follow_up_tasks": [],
+  "findings": []
+}

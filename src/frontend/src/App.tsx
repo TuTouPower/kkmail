@@ -19,6 +19,8 @@ import { useIsWide } from './lib/viewport'
 import { workspaceGridColumns } from './lib/workspaceLayout'
 import { useMailCoreRealtime } from './hooks/useMailCoreRealtime'
 import { resolveTheme } from './lib/theme'
+import { PreferenceSyncNotice } from './components/preference_sync_notice'
+import { startPreferencesSync, stopPreferencesSync } from './store/preferencesSync'
 
 const Composer = lazy(() => import('./components/composer'))
 const Sidebar = lazy(() => import('./components/Sidebar'))
@@ -51,6 +53,19 @@ function App() {
   const consumeOAuthReturn = useCallback(() => setOAuthReturnPending(false), [])
 
   useMailCoreRealtime(authed === true)
+
+  useEffect(() => {
+    if (authed !== true) {
+      stopPreferencesSync()
+      return
+    }
+    const controller = new AbortController()
+    void startPreferencesSync(controller.signal)
+    return () => {
+      controller.abort()
+      stopPreferencesSync()
+    }
+  }, [authed])
 
   useEffect(() => {
     const apply = () => {
@@ -205,6 +220,7 @@ function App() {
   return (
     <MotionConfig reducedMotion="user">
       <MailTarget />
+      <PreferenceSyncNotice />
       <div
         ref={appRef}
         className={['app', drawerOpen ? 'sidebar-open' : '']
